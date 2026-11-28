@@ -39,23 +39,21 @@ export function displayStatus(status) {
 export function vehicleRows(data) {
     return [...data.vehicleByType]
         .map(([id, vs]) => {
-        const buildings = new Set(
-            vs.map(v => v.buildingId)
-            .filter(id =>
-                    data.byBuilding.has(id)
-                   )
-        );
+        const buildings = new Set();
+        let status2 = 0, status6 = 0;
+        for (const v of vs) {
+            if (data.byBuilding.has(v.buildingId)) buildings.add(v.buildingId);
+            const status = displayStatus(v.status);
+            if (status === '2') status2++;
+            if (status === '6') status6++;
+        }
 
         return {
             id,
             name: vs[0].type,
             count: vs.length,
-            status2: vs.filter(
-                v => displayStatus(v.status) === '2'
-            ).length,
-            status6: vs.filter(
-                v => displayStatus(v.status) === '6'
-            ).length,
+            status2,
+            status6,
             avg: buildings.size
             ? vs.length / buildings.size
             : null
@@ -269,3 +267,24 @@ export const extStatus = s =>
     : s.enabled
     ? 'Aktiv'
     : 'Deaktiviert';
+
+// Nur der aktuelle Snapshot wird gecacht. Alle bestätigten Store-Updates
+// invalidieren die Ergebnisse; Aufrufer behandeln die Arrays als lesend.
+export function createStatisticsCache(store) {
+    let revision = -1;
+    const cache = new Map();
+    function get(data, key, compute) {
+        if (data !== store.data || !Number.isSafeInteger(store.revision)) return compute();
+        if (revision !== store.revision) {
+            revision = store.revision;
+            cache.clear();
+        }
+        if (!cache.has(key)) cache.set(key, compute());
+        return cache.get(key);
+    }
+    return {
+        familyRows: data => get(data, 'families', () => familyRows(data)),
+        vehicleRows: data => get(data, 'vehicles', () => vehicleRows(data)),
+        chartData: (data, org, kind) => get(data, JSON.stringify(['chart', org, kind]), () => chartData(data, org, kind))
+    };
+}

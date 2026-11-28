@@ -10,3 +10,10 @@ export function trailerAssignment(v) {
         random: typeof v.tractive_random === 'boolean' ? v.tractive_random : null
     };
 }
+
+export const trailerStatus = {
+        off: 'Nicht geprüft', correct: 'Korrekt', random: 'Zufälliges Zugfahrzeug',
+        missing: 'Nicht zugewiesen', wrong: 'Falsche Zuweisung',
+        duplicate: 'Mehrfachzuweisung', noTow: 'Kein freies passendes Zugfahrzeug',
+        unknown: 'Daten unvollständig'
+    };

@@ -1,6 +1,6 @@
 import { createPersonnelManager } from './modules/personnel.js';
 import { createPersonnelViews } from './ui/views/personnel.js';
-import { createTrailerManager, trailerCatalog, trailerStatus } from './modules/trailers.js';
+import { createTrailerManager, trailerCatalog } from './modules/trailers.js';
 import { createTrailerViews } from './ui/views/trailers.js';
 import { createBuildingManager } from './modules/building-manager.js';
 import { createVehicleManager } from './modules/vehicle-manager.js';
@@ -8,8 +8,8 @@ import { createStatusViews } from './ui/views/status.js';
 import { createExtensionManager } from './modules/extensions.js';
 import { createExtensionViews } from './ui/views/extensions.js';
 import { createActionManager } from './services/action-manager.js';
-import * as Statistics from './modules/statistics.js';
-import { extStatus } from './modules/statistics.js';
+import { createStatisticsCache } from './modules/statistics.js';
+import { buildCSV, downloadCSV } from './services/export.js';
 import { renderOverview, renderStatisticsList } from './ui/views/statistics.js';
 import css from './ui/styles.css';
 import { createShell } from './ui/shell.js';
@@ -83,15 +83,8 @@ import { effectiveBuildingName } from './core/building-data.js';
     };
 
 
-    // Adapter für die noch nicht migrierten Fachansichten und den CSV-Export.
-    const familyRows = () => Statistics.familyRows(state.data);
-    const vehicleRows = () => Statistics.vehicleRows(state.data);
-    const chartData = (org, kind) => Statistics.chartData(state.data, org, kind);
-    const selectedExtensions = () => Statistics.selectedExtensions(state.data, state.center);
-    const extGroups = () => Statistics.extGroups(state.data, state.center);
-    const compareStations = (a, b) => Statistics.compareStations(a, b, stationFilters.stationSort);
-    const stationFilterMatches = s => Statistics.stationFilterMatches(s, stationFilters);
-    const centerFilterMatches = c => Statistics.centerFilterMatches(c, stationFilters);
+    const statistics = createStatisticsCache(dataStore);
+    const chartData = (org, kind) => statistics.chartData(state.data, org, kind);
 
     const { root, $, progress, clearSearch } = createShell({
         css, state, render, load, exportCSV,
@@ -122,10 +115,8 @@ import { effectiveBuildingName } from './core/building-data.js';
 
     const scrollToTop = () => { $('#lssstat-content').scrollTop = 0; };
     const personnelManager = createPersonnelManager({ state, dataStore, actionManager, render, progress, scrollToTop });
-    const { personnelRows, personnelDesiredTarget } = personnelManager;
     const { personnelView, bindPersonnel } = createPersonnelViews({ state, actionManager, personnelManager, pageRows, render });
     const trailerManager = createTrailerManager({ state, trailerUI, statusState, actionManager, dataStore, render, progress, scrollToTop });
-    const { trailerAnalysis, trailerFiltered } = trailerManager;
     const { trailerView, bindTrailers } = createTrailerViews({ state, trailerUI, trailerManager, pageRows, render });
 
     // ==========================================
@@ -264,10 +255,13 @@ import { effectiveBuildingName } from './core/building-data.js';
     // HAUPTANSICHT
     // ==========================================
 
+    let lastNavigationHTML;
+
     function render() {
         const content = $('#lssstat-content');
 
-        $('.tabs').innerHTML = tabs.map(
+        const navigation = $('.tabs');
+        const navigationHTML = tabs.map(
             ([id, n]) => `
        <button
          data-tab="${id}"
@@ -276,6 +270,10 @@ import { effectiveBuildingName } from './core/building-data.js';
        >${n}</button>
      `
    ).join('');
+        if (lastNavigationHTML !== navigationHTML) {
+            navigation.innerHTML = navigationHTML;
+            lastNavigationHTML = navigationHTML;
+        }
 
         $('#lssstat-export').disabled =
             !state.data ||
@@ -369,7 +367,7 @@ import { effectiveBuildingName } from './core/building-data.js';
         } else {
             html += renderStatisticsList({
                 state, stationFilters: stationFilters, charts, filter, pageRows,
-                effectiveBuildingName, statusButton
+                effectiveBuildingName, statusButton, statistics
             });
         }
 
@@ -535,217 +533,8 @@ import { effectiveBuildingName } from './core/building-data.js';
     // ==========================================
 
     function exportCSV() {
-        if (
-            !state.data ||
-            state.tab === 'overview'
-        ) return;
-
-        const d = state.data;
-
-        let heads = [];
-        let rows = [];
-
-        if (state.tab === 'buildingtypes') {
-            heads = [
-                'Gebäudetyp',
-                'Gebäude',
-                'Fahrzeuge',
-                'Personal',
-                'Aktiviert',
-                'Gekauft',
-                'Kleinwachen'
-            ];
-
-            rows = filter(familyRows()).map(r => [
-                r.name,
-                r.count,
-                r.vehicles,
-                r.personal,
-                r.active,
-                r.bought,
-                r.small.count
-            ]);
-
-        } else if (state.tab === 'vehicletypes') {
-            if (state.detail?.kind === 'vehicle') {
-                heads = [
-                    'ID',
-                    'Fahrzeug',
-                    'Typ',
-                    'Status',
-                    'Wache'
-                ];
-
-                rows = (
-                    d.vehicleByType.get(
-                        state.detail.id
-                    ) || []
-                ).map(v => [
-                    v.id,
-                    v.name,
-                    v.type,
-                    v.status,
-                    d.byBuilding.get(
-                        v.buildingId
-                    )?.name
-                ]);
-
-            } else {
-                heads = [
-                    'Fahrzeugtyp',
-                    'Gesamt',
-                    'Status 2',
-                    'Status 6',
-                    'Durchschnitt je Wache'
-                ];
-
-                rows = filter(vehicleRows()).map(r => [
-                    r.name,
-                    r.count,
-                    r.status2,
-                    r.status6,
-                    r.avg
-                ]);
-            }
-
-        } else if (state.tab === 'extensions') {
-            if (state.detail?.kind === 'extension') {
-                heads = [
-                    'Erweiterung',
-                    'Wache',
-                    'Gebäude-ID',
-                    'Leitstellen-ID',
-                    'Status'
-                ];
-
-                const ex = selectedExtensions().find(
-                    x => x.key === state.detail.id
-                );
-
-                rows = (ex?.sites || []).map(s => [
-                    ex.caption,
-                    d.byBuilding.get(s.buildingId)?.name,
-                    s.buildingId,
-                    s.center,
-                    extStatus(s)
-                ]);
-
-            } else {
-                heads = [
-                    'Organisation',
-                    'Gebäudetyp',
-                    'Erweiterung',
-                    'Aktiviert',
-                    'Gekauft'
-                ];
-
-                rows = extGroups().flatMap(g =>
-                                           g.items.map(x => [
-                    g.org,
-                    g.name,
-                    x.caption,
-                    x.active,
-                    x.bought
-                ])
-                                          );
-            }
-
-        } else if (state.tab === 'stations') {
-
-            heads = [
-                'ID',
-                'Wache',
-                'Gebäudetyp',
-                'Kleinwache',
-                'Ausbaustufe',
-                'Maximale Ausbaustufe',
-                'Fehlende Ausbaustufen',
-                'Personal',
-                'Fahrzeuge'
-            ];
-
-            rows = filter(d.stations).filter(stationFilterMatches)
-                .sort(compareStations)
-                .map(s => [
-
-                s.id,
-                s.name,
-                effectiveBuildingName(s),
-                s.small ? 'ja' : 'nein',
-
-                s.maxLevel === 0
-                ? ''
-                : s.level ?? '',
-
-                s.maxLevel === 0
-                ? ''
-                : s.maxLevel ?? '',
-
-                s.maxLevel > 0 &&
-                Number.isFinite(s.level)
-                ? Math.max(0, s.maxLevel - s.level)
-                : '',
-
-                s.personal,
-                s.vehicles
-            ]);
-
-        } else if (state.tab === 'trailers') {
-            const analysis = trailerAnalysis(d);
-            heads = ['ID','Anhänger','Typ','Wache','Ist-Zugfahrzeug-ID','Zufällig','Status','Kein freies Zugfahrzeug','Vorschlag'];
-            rows = trailerFiltered(analysis).map(r => [r.v.id,r.v.name,r.group.type,r.station?.name,r.v.assignment.tow,
-                                                       r.v.assignment.random === null ? '' : r.v.assignment.random ? 'ja' : 'nein',trailerStatus[r.status],r.noTow?'ja':'nein',
-                                                       r.proposal?.random?'Zufällig':r.proposal?.tow ?? '']);
-        } else if (state.tab === 'personnel') {
-            heads = ['ID','Wache','Gebäudetyp','Personal Ist','Personal Soll','Gewünschtes Soll','Automatische Werbung','Werbephase'];
-            rows = personnelRows().map(r => [r.id,r.name,effectiveBuildingName(r),r.personal,r.personalTarget,
-                                             personnelDesiredTarget(r),r.hiringAutomatic === null ? '' : r.hiringAutomatic ? 'ja' : 'nein',r.hiringPhase]);
-        } else if (state.tab === 'centers') {
-            heads = [
-                'ID',
-                'Leitstelle',
-                'Gebäude',
-                'Fahrzeuge'
-            ];
-
-            rows = filter(d.centers).filter(centerFilterMatches).map(c => [
-                c.id,
-                c.name,
-                c.buildings,
-                c.vehicles
-            ]);
-        }
-
-        const csv = '\ufeff' +
-              [heads, ...rows].map(r =>
-                                   r.map(x =>
-                                         '"' +
-                                         String(x ?? '').replace(/"/g, '""') +
-                                         '"'
-                                        ).join(';')
-                                  ).join('\r\n');
-
-        const url = URL.createObjectURL(
-            new Blob([csv], {
-                type: 'text/csv;charset=utf-8'
-            })
-        );
-
-        const a = document.createElement('a');
-        a.href = url;
-
-        a.download =
-            `LSS_Statistik_${state.tab}_` +
-            `${new Date().toISOString().slice(0, 10)}.csv`;
-
-        document.body.append(a);
-        a.click();
-        a.remove();
-
-        setTimeout(
-            () => URL.revokeObjectURL(url),
-            1000
-        );
+        const csv = buildCSV({ state, stationFilters, filter, personnelManager, trailerManager, statistics });
+        downloadCSV(csv, state.tab);
     }
 
 

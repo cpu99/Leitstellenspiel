@@ -60,7 +60,7 @@ export function renderOverview(d) {
     return html;
 }
 
-export function renderStatisticsList({ state, stationFilters, charts, filter, pageRows, effectiveBuildingName, statusButton }) {
+export function renderStatisticsList({ state, stationFilters, charts, filter, pageRows, effectiveBuildingName, statusButton, statistics = { familyRows, vehicleRows } }) {
     const d = state.data;
     let html = '';
             // Diagramme
@@ -75,11 +75,11 @@ export function renderStatisticsList({ state, stationFilters, charts, filter, pa
             let rows = [];
 
             if (state.tab === 'buildingtypes') {
-                rows = familyRows(d);
+                rows = statistics.familyRows(d);
             }
 
             if (state.tab === 'vehicletypes') {
-                rows = vehicleRows(d);
+                rows = statistics.vehicleRows(d);
             }
 
             if (state.tab === 'stations') {

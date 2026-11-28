@@ -88,3 +88,20 @@ test('Trailers: geänderter Serverbestand blockiert weitere Aktionen',async t=>{
     const old=console.error;console.error=()=>{};try{await m.trailerConfirm();}finally{console.error=old;}
     assert.equal(f.calls.length,0);assert.equal(f.state.writeNeedsRefresh,true);assert.match(f.trailerUI.message,/Fehler/);
 });
+
+test('Trailers: Live-Rendering verwendet nach bestätigter Zuweisung keinen alten Analyse-Cache', async t => {
+    const f = fixture(t);
+    const seen = [];
+    let manager;
+    const render = () => {
+        const analysis = manager.trailerAnalysis(f.store.data);
+        seen.push({ writing: f.state.writing, correct: analysis.rows.filter(r => r.status === 'correct').length,
+            proposals: analysis.rows.filter(r => r.proposal).length });
+    };
+    const actionManager = createActionManager({ state: f.state, render, wait: async () => {} });
+    manager = createTrailerManager({ ...f.trailerOptions, actionManager, render });
+    manager.trailerPrepare();
+    await manager.trailerConfirm();
+    assert.ok(seen.some(s => s.writing && s.correct === 1 && s.proposals === 0));
+    assert.equal(f.calls.length, 1);
+});

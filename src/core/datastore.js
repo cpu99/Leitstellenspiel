@@ -427,6 +427,7 @@ function updateLocalExtension(data, s, current) {
 // Serverkontrolle und Rendering bleiben Aufgabe der aufrufenden Funktionen.
 export function createDataStore() {
     let data = null;
+    let revision = 0;
     function building(id) {
         const result = data?.byBuilding.get(String(id));
         if (!result) throw Error('Wache nicht gefunden');
@@ -439,21 +440,26 @@ export function createDataStore() {
     }
     return {
         get data() { return data; },
-        replace(snapshot) { data = snapshot; },
+        get revision() { return revision; },
+        replace(snapshot) { data = snapshot; revision++; },
         updateExtension(site, confirmed) {
             updateLocalExtension(data, site, confirmed);
+            revision++;
         },
         updateBuildingStatus(id, prop, value) {
             if (!['enabled', 'ownMissions'].includes(prop)) throw Error('Unbekannter Gebäudestatus');
             building(id)[prop] = value;
             const center = data.centerById.get(String(id));
             if (center) center[prop] = value;
+            revision++;
         },
         updateVehicleStatus(id, value) {
             vehicle(id).status = value;
+            revision++;
         },
         updateTrailerAssignment(id, assignment) {
             vehicle(id).assignment = assignment;
+            revision++;
         },
         updatePersonnel(id, confirmed) {
             const local = building(id);
@@ -483,6 +489,7 @@ export function createDataStore() {
                 local.hiringPhase =
                     Number(confirmed.hiring_phase);
             }
+            revision++;
         }
     };
 }

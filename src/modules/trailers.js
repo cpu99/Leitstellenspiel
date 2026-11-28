@@ -5,12 +5,7 @@ import { towId, trailerAssignment } from '../core/vehicle-data.js';
 import { trailerLiveStation } from '../core/api.js';
 import { trailerWrite } from '../core/api-writes.js';
 
-export const trailerStatus = {
-        off: 'Nicht geprüft', correct: 'Korrekt', random: 'Zufälliges Zugfahrzeug',
-        missing: 'Nicht zugewiesen', wrong: 'Falsche Zuweisung',
-        duplicate: 'Mehrfachzuweisung', noTow: 'Kein freies passendes Zugfahrzeug',
-        unknown: 'Daten unvollständig'
-    };
+export { trailerStatus } from '../core/vehicle-data.js';
 export function isManagedTrailer(meta) {
     // isTrailer umfasst laut LSSM auch Abrollbehälter.
     // Nur den offiziellen Typnamen verwenden, niemals den eigenen Fahrzeugnamen.
@@ -182,7 +177,21 @@ export function trailerPreflight(plan, live, meta, expectedStation) {
 
 export function createTrailerManager({ state, trailerUI, statusState, actionManager, dataStore, render, progress, scrollToTop = () => {},
     readStation = trailerLiveStation, writeAssignment = trailerWrite }) {
-    const analyze = d => trailerAnalysis(d, trailerUI.prefs);
+    // Die Vorschläge hängen vom Bestand und den gespeicherten Regeln ab,
+    // nicht von Suche, Filter oder der sichtbaren Seite.
+    const cache = new WeakMap();
+    const analyze = d => {
+        if (d !== dataStore.data || !Number.isSafeInteger(dataStore.revision)) {
+            return trailerAnalysis(d, trailerUI.prefs);
+        }
+        const prefsKey = JSON.stringify(trailerUI.prefs);
+        let cached = cache.get(d);
+        if (!cached || cached.revision !== dataStore.revision || cached.prefsKey !== prefsKey) {
+            cached = { revision: dataStore.revision, prefsKey, result: trailerAnalysis(d, trailerUI.prefs) };
+            cache.set(d, cached);
+        }
+        return cached.result;
+    };
     function trailerFiltered(analysis) {
         const q = low(state.search.trim());
         return analysis.rows.filter(r =>
