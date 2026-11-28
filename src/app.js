@@ -1,3 +1,4 @@
+import { createActionManager } from './services/action-manager.js';
 import * as Statistics from './modules/statistics.js';
 import { displayStatus } from './modules/statistics.js';
 import { renderOverview, renderStatisticsList } from './ui/views/statistics.js';
@@ -9,7 +10,7 @@ import { createCharts } from './ui/charts.js';
 
 import {
     PERSONNEL_FALLBACK,
-    ACTION_DELAY_MS, ORGS
+    ORGS
 } from './core/config.js';
 import {
     loadPersonnelDefaults, savePersonnelDefaults,
@@ -99,6 +100,7 @@ import { effectiveBuildingType } from './core/building-data.js';
     const { pageRows } = createPagination(state);
     const filter = createSearchFilter(state);
     const { charts, bindCharts } = createCharts({ state, root, chartData });
+    const actionManager = createActionManager({ state, render, needsReload: () => v24NeedsReload });
 
 
     // ==========================================
@@ -106,7 +108,7 @@ import { effectiveBuildingType } from './core/building-data.js';
     // ==========================================
 
     async function load() {
-        if (state.loading || state.writing || v24Busy) return;
+        if (state.loading || state.writing || actionManager.singleBusy) return;
         trailerUI.pending = null;
 
         state.loading = true;
@@ -269,7 +271,7 @@ import { effectiveBuildingType } from './core/building-data.js';
 
         const blocked = state.writing || state.loading ||
               state.pending || state.writeNeedsRefresh ||
-              v24Busy || v24NeedsReload ||
+              actionManager.singleBusy || v24NeedsReload ||
               state.buildingBulkPending;
 
         const centerOptions = state.data.centers
@@ -438,13 +440,14 @@ import { effectiveBuildingType } from './core/building-data.js';
     }
 
     function beginBuildingBulk(target) {
+        if (actionManager.isBlocked()) return;
         if (
             state.writing ||
             state.loading ||
             state.pending ||
             state.writeNeedsRefresh ||
             state.buildingBulkPending ||
-            v24Busy ||
+            actionManager.singleBusy ||
             v24NeedsReload
         ) {
             return;
@@ -471,97 +474,34 @@ import { effectiveBuildingType } from './core/building-data.js';
 
     async function executeBuildingBulk() {
         const plan = state.buildingBulkPending;
+        if (!plan) return;
 
-        if (!plan || state.writing || state.loading) {
-            return;
-        }
-
-        state.buildingBulkPending = null;
-        state.writing = true;
-        state.stopWrite = false;
-        state.writeLog = [];
-
-        let done = 0;
-        let skipped = 0;
-        let failed = false;
-
-        render();
-
-        for (const id of plan.ids) {
-            if (state.stopWrite) break;
-
-            const station = state.data.byBuilding.get(id);
-
-            try {
+        await actionManager.runBatch({
+            items: plan.ids,
+            onStart: () => { state.buildingBulkPending = null; },
+            execute: async id => {
+                const station = state.data.byBuilding.get(id);
                 if (!station || station.enabled === plan.target) {
-                    skipped++;
-                    continue;
+                    return { changed: false };
                 }
-
-                // Bereits getesteter 2.4.0-Schreibweg.
-                // Prüft den Serverstatus und verwendet /active.
-                await v24ChangeBuilding(
-                    id,
-                    'enabled',
-                    plan.target
-                );
-
-                done++;
-
-                state.writeLog.push(
-                    `OK: ${station.name} (${id})`
-                );
-
-            } catch (error) {
-                failed = true;
-                state.stopWrite = true;
-                state.writeNeedsRefresh = true;
-
-                state.writeLog.push(
-                    `FEHLER ${id}: ${error.message}`
-                );
-
-                console.error(
-                    '[LSS Gebäude-Massenaktion]',
-                    error
-                );
-
-                break;
-
-            } finally {
-                progress(
-                    `Wachen: ${fmt(done)} geändert, ` +
-                    `${fmt(skipped)} übersprungen`
-                );
-
-                render();
+                await v24ChangeBuilding(id, 'enabled', plan.target);
+                return { changed: true, message: `OK: ${station.name} (${id})` };
+            },
+            onProgress: ({ changed, skipped }) => progress(
+                `Wachen: ${fmt(changed)} geändert, ${fmt(skipped)} übersprungen`
+            ),
+            onError: (error, id) => {
+                state.writeLog.push(`FEHLER ${id ?? 'Ausführung'}: ${error.message}`);
+                console.error('[LSS Gebäude-Massenaktion]', error);
+            },
+            onFinish: ({ changed, skipped, failed, aborted }) => {
+                state.writeLog.push(`${failed ? 'Fehler' : aborted ? 'Abgebrochen' : 'Fertig'}: ${fmt(changed)} geändert, ${fmt(skipped)} übersprungen.`);
+                progress(failed ? 'Fehler: Bitte Statistik vollständig neu laden' :
+                    aborted ? `Abgebrochen: ${fmt(changed)} Wachen geändert` :
+                    `Fertig: ${fmt(changed)} Wachen geändert`);
             }
-
-            if (!state.stopWrite) {
-                await sleep(ACTION_DELAY_MS);
-            }
-        }
-
-        state.writing = false;
-
-        state.writeLog.push(
-            `${
-                failed ? 'Fehler' :
-            state.stopWrite ? 'Abgebrochen' : 'Fertig'
-            }: ${fmt(done)} geändert, ` +
-            `${fmt(skipped)} übersprungen.`
-        );
-
-        progress(
-            failed
-            ? 'Fehler: Bitte Statistik vollständig neu laden'
-            : `Fertig: ${fmt(done)} Wachen geändert`
-        );
-
-        render();
+        });
     }
-
-
 
     // ==========================================
     // INTERAKTIVE SVG-KREISDIAGRAMME
@@ -1195,6 +1135,7 @@ ${pageCtl}
 
 
     function beginWrite(sites, target, description) {
+        if (actionManager.isBlocked()) return;
         if (
             state.loading ||
             state.writing ||
@@ -1362,86 +1303,30 @@ ${p.ready.length ? '' : 'disabled'}
 
     async function executeWrites() {
         const p = state.pending;
+        if (!p || !p.ready.length) return;
 
-        if (!p || !p.ready.length || state.writing) {
-            return;
-        }
-
-        state.pending = null;
-        state.writing = true;
-        state.stopWrite = false;
-        state.writeLog = [];
-
-        let done = 0;
-        let skipped = 0;
-        let failed = false;
-
-        render();
-
-        for (const s of p.ready) {
-            if (state.stopWrite) break;
-
-            try {
-                const changed = await postToggle(
-                    s,
-                    p.target
-                );
-
-                if (changed) {
-                    done++;
-                } else {
-                    skipped++;
-                }
-
-                state.writeLog.push(
-                    `${changed ? 'OK' : 'ÜBERSPRUNGEN'}: ` +
-                    `${s.st?.name || s.buildingId}`
-            );
-
-            } catch (error) {
-                failed = true;
-                state.stopWrite = true;
-
-                // Nach unklaren Fehlern können lokale und
-                // serverseitige Daten auseinanderliegen.
-                state.writeNeedsRefresh = true;
-
-                state.writeLog.push(
-                    `FEHLER ${s.buildingId}: ${error.message}`
-            );
-
-                break;
+        await actionManager.runBatch({
+            items: p.ready,
+            onStart: () => { state.pending = null; },
+            execute: async s => {
+                const changed = await postToggle(s, p.target);
+                return { changed, message: `${changed ? 'OK' : 'ÜBERSPRUNGEN'}: ${s.st?.name || s.buildingId}` };
+            },
+            onProgress: ({ changed, skipped }) => progress(
+                `Erweiterungen: ${fmt(changed)} geändert, ${fmt(skipped)} übersprungen`
+            ),
+            onError: (error, s) => {
+                state.writeLog.push(`FEHLER ${s?.buildingId ?? 'Ausführung'}: ${error.message}`);
+            },
+            onFinish: ({ changed, skipped, failed, aborted }) => {
+                state.pending = null;
+                state.writeLog.push(`Beendet: ${fmt(changed)} geändert, ${fmt(skipped)} übersprungen.`);
+                progress(failed ? 'Fehler: Daten bitte vollständig aktualisieren' :
+                    aborted ? `Abgebrochen: ${fmt(changed)} Erweiterungen geändert` :
+                    `Fertig: ${fmt(changed)} Erweiterungen geändert`);
             }
-
-            progress(
-                `Erweiterungen: ${fmt(done)} geändert, ` +
-                `${fmt(skipped)} übersprungen`
-        );
-
-            render();
-
-            if (!state.stopWrite) {
-                await sleep(ACTION_DELAY_MS);
-            }
-        }
-
-        state.writing = false;
-        state.pending = null;
-
-        state.writeLog.push(
-            `Beendet: ${fmt(done)} geändert, ` +
-            `${fmt(skipped)} übersprungen.`
-    );
-
-        progress(
-            failed
-            ? 'Fehler: Daten bitte vollständig aktualisieren'
-            : `Fertig: ${fmt(done)} Erweiterungen geändert`
-    );
-
-        render();
+        });
     }
-
 
     // ==========================================
     // PERSONALVERWALTUNG
@@ -1761,7 +1646,7 @@ ${p.ready.length ? '' : 'disabled'}
               state.pending ||
               state.personnelPending ||
               state.writeNeedsRefresh ||
-              (typeof v24Busy !== 'undefined' && v24Busy);
+              actionManager.singleBusy;
 
         const types = personnelAvailableTypes();
 
@@ -2055,6 +1940,7 @@ ${p.ready.length ? '' : 'disabled'}
 
 
     function personnelPrepare(action, ids) {
+        if (actionManager.isBlocked()) return;
         if (
             state.writing ||
             state.loading ||
@@ -2171,6 +2057,7 @@ ${p.ready.length ? '' : 'disabled'}
 
 
     async function personnelConfirm() {
+        if (actionManager.isBlocked()) return;
         const plan = state.personnelPending;
 
         if (
@@ -2202,22 +2089,13 @@ ${p.ready.length ? '' : 'disabled'}
             return;
         }
 
-        state.personnelPending = null;
-        state.writing = true;
-        state.stopWrite = false;
-        state.writeLog = [];
-        state.personnelMessage = '';
-
-        let changed = 0;
-        let skipped = 0;
-        let failed = false;
-
-        render();
-
-        for (const id of plan.ids) {
-            if (state.stopWrite) break;
-
-            try {
+        await actionManager.runBatch({
+            items: plan.ids,
+            onStart: () => {
+                state.personnelPending = null;
+                state.personnelMessage = '';
+            },
+            execute: async id => {
                 const local =
                       state.data.byBuilding.get(String(id));
 
@@ -2371,57 +2249,23 @@ ${p.ready.length ? '' : 'disabled'}
 
                 dataStore.updatePersonnel(id, confirmed);
 
-                if (skip) {
-                    skipped++;
-                } else {
-                    changed++;
-                }
-
-                state.writeLog.push(
-                    `${skip ? 'ÜBERSPRUNGEN' : 'OK'}: ` +
-                    `${local.name} (${id})`
-            );
-
-            } catch (error) {
-                failed = true;
-                state.stopWrite = true;
-                state.writeNeedsRefresh = true;
-
-                state.writeLog.push(
-                    `FEHLER ${id}: ${error.message}`
-            );
-
-                console.error(
-                    '[LSS Personalverwaltung]',
-                    error
-                );
-
-            } finally {
-                progress(
-                    `Personal: ${fmt(changed)} geändert, ` +
-                    `${fmt(skipped)} übersprungen`
-            );
-
-                render();
+                return { changed: !skip, message: `${skip ? 'ÜBERSPRUNGEN' : 'OK'}: ${local.name} (${id})` };
+            },
+            onProgress: ({ changed, skipped }) => progress(
+                `Personal: ${fmt(changed)} geändert, ${fmt(skipped)} übersprungen`
+            ),
+            onError: (error, id) => {
+                state.writeLog.push(`FEHLER ${id ?? 'Ausführung'}: ${error.message}`);
+                console.error('[LSS Personalverwaltung]', error);
+            },
+            onFinish: ({ changed, skipped, failed, aborted }) => {
+                state.personnelMessage = failed
+                    ? 'Aktion bei einem Fehler angehalten. Bitte Daten vollständig neu laden.'
+                    : aborted
+                    ? `${fmt(changed)} Änderungen durchgeführt; Aktion abgebrochen.`
+                    : `${fmt(changed)} erfolgreich geändert, ${fmt(skipped)} übersprungen.`;
             }
-
-            if (!state.stopWrite) {
-                await sleep(ACTION_DELAY_MS);
-            }
-        }
-
-        state.writing = false;
-
-        state.personnelMessage = failed
-            ? 'Aktion bei einem Fehler angehalten. ' +
-            'Bitte Daten vollständig neu laden.'
-        : state.stopWrite
-            ? `${fmt(changed)} Änderungen durchgeführt; ` +
-            'Aktion abgebrochen.'
-        : `${fmt(changed)} erfolgreich geändert, ` +
-            `${fmt(skipped)} übersprungen.`;
-
-        render();
+        });
     }
 
 
@@ -2437,7 +2281,7 @@ ${p.ready.length ? '' : 'disabled'}
        <button
          data-tab="${id}"
          class="${state.tab === id ? 'active' : ''}"
-         ${state.writing || v24Busy ? 'disabled' : ''}
+         ${state.writing || actionManager.singleBusy ? 'disabled' : ''}
        >${n}</button>
      `
    ).join('');
@@ -2448,7 +2292,7 @@ ${p.ready.length ? '' : 'disabled'}
             state.writing;
 
         $('#lssstat-load').disabled =
-            state.loading || state.writing || v24Busy;
+            state.loading || state.writing || actionManager.singleBusy;
 
         if (!state.data) {
             content.innerHTML = `
@@ -3096,7 +2940,7 @@ ${p.ready.length ? '' : 'disabled'}
 
         c.querySelector('#lssstat-stop')
             ?.addEventListener('click', () => {
-            state.stopWrite = true;
+            if (!actionManager.stop()) return;
             progress(
                 'Wird nach aktueller Anfrage angehalten …'
             );
@@ -3337,7 +3181,6 @@ ${p.ready.length ? '' : 'disabled'}
         center: 'all',
         own: 'all'
     };
-    let v24Busy = false;
     let v24NeedsReload = false;
     let v24Message = '';
 
@@ -3490,8 +3333,9 @@ ${p.ready.length ? '' : 'disabled'}
     }
 
     async function v24Run(button) {
+        if (actionManager.isBlocked()) return;
         if (
-            v24Busy ||
+            actionManager.singleBusy ||
             v24NeedsReload ||
             state.loading ||
             state.writing ||
@@ -3520,43 +3364,24 @@ ${p.ready.length ? '' : 'disabled'}
 
         if (!window.confirm(decision)) return;
 
-        v24Busy = true;
-        v24Message = `Prüfe und ändere: ${label} …`;
-        render();
-
-        try {
-            if (kind === 'vehicle') {
-                await v24ChangeVehicle(
-                    id,
-                    target ? 2 : 6
-                );
-            } else {
-                await v24ChangeBuilding(
-                    id,
-                    kind === 'own'
-                    ? 'generate_own_missions'
-                    : 'enabled',
-                    target
-                );
+        await actionManager.runSingle({
+            onStart: () => { v24Message = `Prüfe und ändere: ${label} …`; },
+            execute: async () => {
+                if (kind === 'vehicle') {
+                    await v24ChangeVehicle(id, target ? 2 : 6);
+                } else {
+                    await v24ChangeBuilding(id,
+                        kind === 'own' ? 'generate_own_missions' : 'enabled', target);
+                }
+            },
+            onSuccess: () => { v24Message = `Erfolgreich bestätigt: ${label}`; },
+            onError: error => {
+                v24Message = `FEHLER bei ${label}: ${error.message} – Bitte Daten vollständig neu laden.`;
+                console.error('[LSS Statistik 2.4]', error);
             }
-
-            v24Message =
-                `Erfolgreich bestätigt: ${label}`;
-
-        } catch (error) {
-            v24Message =
-                `FEHLER bei ${label}: ${error.message}`;
-
-            console.error(
-                '[LSS Statistik 2.4]',
-                error
-            );
-
-        } finally {
-            v24Busy = false;
-            render();
-        }
+        });
     }
+
 
     function v24Button(kind, id, label, current) {
         if (typeof current !== 'boolean') {
@@ -3580,7 +3405,7 @@ ${p.ready.length ? '' : 'disabled'}
         }`;
 
         const disabled =
-              v24Busy ||
+              actionManager.singleBusy ||
               v24NeedsReload ||
               state.loading ||
               state.writing ||
@@ -3759,7 +3584,7 @@ ${p.ready.length ? '' : 'disabled'}
         }
 
         const disabled =
-              v24Busy ||
+              actionManager.singleBusy ||
               v24NeedsReload ||
               state.writing ||
               state.loading ||
@@ -4092,7 +3917,7 @@ ${p.ready.length ? '' : 'disabled'}
     }
 
     function trailerBlocked() {
-        return state.loading || state.writing || state.writeNeedsRefresh || v24Busy || v24NeedsReload ||
+        return state.loading || state.writing || state.writeNeedsRefresh || actionManager.singleBusy || v24NeedsReload ||
             Boolean(state.pending || state.personnelPending || state.buildingBulkPending);
     }
 
@@ -4211,45 +4036,32 @@ ${p.ready.length ? '' : 'disabled'}
     async function trailerConfirm() {
         const plan = trailerUI.pending;
         if (!plan?.length || trailerBlocked()) return;
-        trailerUI.pending = null;
-        state.writing = true; state.stopWrite = false; state.writeLog = [];
-        trailerUI.message = '';
-        const catalog = trailerCatalog(state.data);
-        let changed=0, failed=false;
-        render();
-        try {
-            for (const p of plan) {
-                if (state.stopWrite) break;
+        let catalog;
+        await actionManager.runBatch({
+            items: plan,
+            onStart: () => {
+                trailerUI.pending = null;
+                trailerUI.message = '';
+                catalog = trailerCatalog(state.data);
+            },
+            execute: async (p, isStopped) => {
                 const live = await trailerLiveStation(p.buildingId);
-                trailerPreflight(p,live,state.data.vehicleMeta,catalog.byStation.get(p.buildingId)||[]);
-                if (state.stopWrite) break;
+                trailerPreflight(p, live, state.data.vehicleMeta, catalog.byStation.get(p.buildingId) || []);
+                if (isStopped()) return null;
                 dataStore.updateTrailerAssignment(p.id, await trailerWrite(p));
-                changed++;
-
-                state.writeLog.push(
-                    `OK: ${p.name} (${p.id}) → ${p.targetName}`
-                );
-
-                progress(
-                    `Anhänger: ${fmt(changed)} / ${fmt(plan.length)} bestätigt`
-                );
-
-                // Dashboard nach bestätigter Zuweisung aktualisieren.
-                render();
-
-                await sleep(ACTION_DELAY_MS);
+                return { changed: true, message: `OK: ${p.name} (${p.id}) → ${p.targetName}` };
+            },
+            onProgress: ({ changed }) => progress(`Anhänger: ${fmt(changed)} / ${fmt(plan.length)} bestätigt`),
+            onError: error => {
+                state.writeLog.push(`FEHLER: ${error.message}`);
+                console.error('[LSS Anhänger]', error);
+            },
+            onFinish: ({ changed, failed, aborted }) => {
+                trailerUI.message = `${fmt(changed)} / ${fmt(plan.length)} bestätigt. ` +
+                    (failed ? 'Fehler – bitte Daten vollständig neu laden.' : aborted ? 'Abgebrochen.' : 'Fertig.');
+                progress(trailerUI.message);
             }
-        } catch(error) {
-            failed=true; state.writeNeedsRefresh=true;
-            state.writeLog.push(`FEHLER: ${error.message}`);
-            console.error('[LSS Anhänger]',error);
-        } finally {
-            state.writing=false;
-            trailerUI.message = `${fmt(changed)} / ${fmt(plan.length)} bestätigt. ` +
-                (failed?'Fehler – bitte Daten vollständig neu laden.':state.stopWrite?'Abgebrochen.':'Fertig.');
-            progress(trailerUI.message);
-            render();
-        }
+        });
     }
 
     function bindTrailers(c) {
