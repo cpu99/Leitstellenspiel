@@ -78,7 +78,7 @@ test('ActionManager: UI-Fehler unterbricht Massenaktion und gibt Sperre frei', a
     assert.deepEqual(calls,[1]); assert.equal(r.changed,1); assert.equal(r.failed,true); assert.equal(state.writing,false); assert.equal(state.writeNeedsRefresh,true);
 });
 test('ActionManager: alle fünf Schreibabläufe delegieren Ausführung, keine lokalen Schreibschleifen', async () => {
-    const source=(await Promise.all(['../src/app.js','../src/modules/extensions.js'].map(file=>readFile(new URL(file,import.meta.url),'utf8')))).join('\n');
+    const source=(await Promise.all(['../src/app.js','../src/modules/extensions.js','../src/modules/building-manager.js','../src/ui/views/status.js'].map(file=>readFile(new URL(file,import.meta.url),'utf8')))).join('\n');
     assert.equal((source.match(/actionManager\.runBatch\(/g)||[]).length,4);
     assert.equal((source.match(/actionManager\.runSingle\(/g)||[]).length,1);
     assert.doesNotMatch(source,/state\.(writing|stopWrite)\s*=(?!=)/);

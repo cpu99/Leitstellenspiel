@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { external, allPages, safeNext, readExtensionState, personnelServerBuilding, v24Building, v24Vehicle, trailerLiveStation } from '../src/core/api.js';
+import { external, allPages, safeNext, readExtensionState, personnelServerBuilding, readBuildingStatus, readVehicleStatus, trailerLiveStation } from '../src/core/api.js';
 import { requestExtensionToggle, requestBuildingToggle, requestVehicleStatus, personnelWriteTarget, personnelWritePhase, requestPersonnelAuto, trailerWrite } from '../src/core/api-writes.js';
 
 // Ausschließlich simulierte Antworten; niemals echte Spielserver ansprechen.
@@ -68,9 +68,9 @@ test('API: Einzelgebäude, FMS und Erweiterungsidentität', async t => {
     assert.deepEqual(await readExtensionState(site),extension);
     assert.equal(calls[0].url,'/api/v2/buildings?after=9&limit=1');
     assert.deepEqual(await personnelServerBuilding('10'),{id:10});
-    await assert.rejects(v24Building('10'),/Gebäude-ID/);
-    assert.equal(await v24Vehicle('10'),6);
-    await assert.rejects(v24Vehicle('10'),/Fahrzeug-ID/);
+    await assert.rejects(readBuildingStatus('10'),/Gebäude-ID/);
+    assert.equal(await readVehicleStatus('10'),6);
+    await assert.rejects(readVehicleStatus('10'),/Fahrzeug-ID/);
     await assert.rejects(readExtensionState(site),/nicht eindeutig/);
 });
 

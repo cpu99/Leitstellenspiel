@@ -28,7 +28,7 @@ function context(tab, data=fixture(), extra={}) {
     const state = {tab,data,page:0,search:'',openB:new Set(['fire']), ...extra};
     return {state,stationFilters:{...filters},charts:()=>'<div data-test-chart></div>',filter:createSearchFilter(state),
         pageRows:createPagination(state).pageRows,effectiveBuildingName:s=>s.small?`${s.type} (Kleinwache)`:s.type,
-        v24Button:(kind,id)=>`<button data-test-action="${kind}:${id}"></button>`};
+        statusButton:(kind,id)=>`<button data-test-action="${kind}:${id}"></button>`};
 }
 
 test('Statistics: Gebäudefamilien behalten Normal- und Kleinwachen sowie Summen', () => {

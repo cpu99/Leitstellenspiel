@@ -275,7 +275,7 @@ export async function personnelServerBuilding(id) {
     return building;
 }
 
-export async function v24JSON(url) {
+export async function readStatusJSON(url) {
     const response = await fetch(url, {
         credentials: 'same-origin',
         cache: 'no-store',
@@ -290,14 +290,14 @@ export async function v24JSON(url) {
     return data?.result ?? data;
 }
 
-export async function v24Building(id) {
+export async function readBuildingStatus(id) {
     const numericId = Number(id);
 
     if (!Number.isSafeInteger(numericId) || numericId <= 0) {
         throw Error('Ungültige Gebäude-ID');
     }
 
-    const result = await v24JSON(
+    const result = await readStatusJSON(
         `/api/buildings/${numericId}`
     );
 
@@ -310,14 +310,14 @@ export async function v24Building(id) {
     return result;
 }
 
-export async function v24Vehicle(id) {
+export async function readVehicleStatus(id) {
     const numericId = Number(id);
 
     if (!Number.isSafeInteger(numericId) || numericId <= 0) {
         throw Error('Ungültige Fahrzeug-ID');
     }
 
-    const result = await v24JSON(
+    const result = await readStatusJSON(
         `/api/vehicles/${numericId}`
     );
 

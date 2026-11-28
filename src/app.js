@@ -1,8 +1,11 @@
+import { createBuildingManager } from './modules/building-manager.js';
+import { createVehicleManager } from './modules/vehicle-manager.js';
+import { createStatusViews } from './ui/views/status.js';
 import { createExtensionManager } from './modules/extensions.js';
 import { createExtensionViews } from './ui/views/extensions.js';
 import { createActionManager } from './services/action-manager.js';
 import * as Statistics from './modules/statistics.js';
-import { displayStatus, extStatus } from './modules/statistics.js';
+import { extStatus } from './modules/statistics.js';
 import { renderOverview, renderStatisticsList } from './ui/views/statistics.js';
 import css from './ui/styles.css';
 import { createShell } from './ui/shell.js';
@@ -22,16 +25,15 @@ import { fmt, low, esc, sleep } from './core/utils.js';
 
 import {
     external, allPages, personnelServerBuilding,
-    v24Building, v24Vehicle, trailerLiveStation
+    trailerLiveStation
 } from './core/api.js';
 import {
     personnelWriteTarget, personnelWritePhase, requestPersonnelAuto,
-    v24SubmitBuildingField, requestBuildingToggle,
-    requestVehicleStatus, trailerWrite
+    trailerWrite
 } from './core/api-writes.js';
 import { towId, trailerAssignment } from './core/vehicle-data.js';
 import { compile, createDataStore } from './core/datastore.js';
-import { effectiveBuildingType } from './core/building-data.js';
+import { effectiveBuildingType, effectiveBuildingName } from './core/building-data.js';
 
 (() => {
     'use strict';
@@ -40,6 +42,17 @@ import { effectiveBuildingType } from './core/building-data.js';
         document.getElementById('lssstat-launcher')) return;
 
     const dataStore = createDataStore();
+
+    const stationFilters = {
+        station: 'all',
+        stationCenter: 'all',
+        stationType: 'all',
+        stationSort: 'vehiclesDesc',
+
+        center: 'all',
+        own: 'all'
+    };
+    const statusState = { needsReload: false, message: '' };
 
     const state = {
         get data() { return dataStore.data; },
@@ -77,16 +90,15 @@ import { effectiveBuildingType } from './core/building-data.js';
     };
 
 
-
     // Adapter für die noch nicht migrierten Fachansichten und den CSV-Export.
     const familyRows = () => Statistics.familyRows(state.data);
     const vehicleRows = () => Statistics.vehicleRows(state.data);
     const chartData = (org, kind) => Statistics.chartData(state.data, org, kind);
     const selectedExtensions = () => Statistics.selectedExtensions(state.data, state.center);
     const extGroups = () => Statistics.extGroups(state.data, state.center);
-    const compareStations = (a, b) => Statistics.compareStations(a, b, v24Filter.stationSort);
-    const stationFilterMatches = s => Statistics.stationFilterMatches(s, v24Filter);
-    const centerFilterMatches = c => Statistics.centerFilterMatches(c, v24Filter);
+    const compareStations = (a, b) => Statistics.compareStations(a, b, stationFilters.stationSort);
+    const stationFilterMatches = s => Statistics.stationFilterMatches(s, stationFilters);
+    const centerFilterMatches = c => Statistics.centerFilterMatches(c, stationFilters);
 
     const { root, $, progress, clearSearch } = createShell({
         css, state, render, load, exportCSV,
@@ -95,7 +107,13 @@ import { effectiveBuildingType } from './core/building-data.js';
     const { pageRows } = createPagination(state);
     const filter = createSearchFilter(state);
     const { charts, bindCharts } = createCharts({ state, root, chartData });
-    const actionManager = createActionManager({ state, render, needsReload: () => v24NeedsReload });
+    const actionManager = createActionManager({ state, render, needsReload: () => statusState.needsReload });
+    const buildingManager = createBuildingManager({ state, dataStore, statusState, actionManager, render, progress,
+        scrollToTop: () => { $('#lssstat-content').scrollTop = 0; } });
+    const vehicleManager = createVehicleManager({ state, dataStore, statusState });
+    const { detailFilters, buildingTypeDetail, vehicleDetail, statusButton, decorateStatusViews, bindBuildingActions } = createStatusViews({
+        state, statusState, stationFilters, actionManager, buildingManager, vehicleManager, pageRows, $, render
+    });
     const extensionManager = createExtensionManager({ state, dataStore, actionManager, render, progress });
     const { extOverview, extDetail, writeDialog, bindExtensions } = createExtensionViews({
         state, pageRows, detailFilters, render, clearSearch, extensionManager
@@ -174,8 +192,8 @@ import { effectiveBuildingType } from './core/building-data.js';
 
             dataStore.replace(d);
             state.writeNeedsRefresh = false;
-            v24NeedsReload = false;
-            v24Message = '';
+            statusState.needsReload = false;
+            statusState.message = '';
             trailerUI.message = '';
             state.pending = null;
             state.personnelPending = null;
@@ -235,469 +253,6 @@ import { effectiveBuildingType } from './core/building-data.js';
     ];
 
 
-
-
-    // ==========================================
-    // GEBÄUDETYP-DETAILANSICHT UND MASSENAKTIONEN
-    // ==========================================
-
-    function buildingTypeMatches() {
-        const id = state.detail?.id;
-        const q = low(state.search.trim());
-
-        return state.data.stations.filter(s =>
-                                          s.familyKey === id &&
-                                          (state.buildingCenter === 'all' ||
-                                           s.center === state.buildingCenter) &&
-                                          (state.buildingStatus === 'all' ||
-                                           (state.buildingStatus === 'active'
-                                            ? s.enabled === true : s.enabled === false)) &&
-                                          (state.buildingSize === 'all' ||
-                                           (state.buildingSize === 'small' ? s.small : !s.small)) &&
-                                          (!q || [s.name, s.id, s.type, s.org]
-                                           .some(v => low(v).includes(q)))
-                                         ).sort((a, b) => a.name.localeCompare(b.name, 'de', {
-            numeric: true
-        }));
-    }
-
-    function buildingTypeDetail() {
-        const rows = buildingTypeMatches();
-        const active = rows.filter(s => s.enabled === true).length;
-        const inactive = rows.filter(s => s.enabled === false).length;
-        const unknown = rows.length - active - inactive;
-        const { items, pageCtl } = pageRows(rows);
-
-        const blocked = state.writing || state.loading ||
-              state.pending || state.writeNeedsRefresh ||
-              actionManager.singleBusy || v24NeedsReload ||
-              state.buildingBulkPending;
-
-        const centerOptions = state.data.centers
-        .slice()
-        .sort((a, b) => a.name.localeCompare(b.name, 'de'))
-        .map(c => `
-                <option value="${esc(c.id)}"
-                    ${state.buildingCenter === c.id ? 'selected' : ''}>
-                    ${esc(c.name)}
-                </option>
-            `).join('');
-
-        const option = (value, label, current) => `
-            <option value="${value}"
-                ${value === current ? 'selected' : ''}>
-                ${label}
-            </option>
-        `;
-
-        const pending = state.buildingBulkPending;
-
-        return `
-            <button id="lssstat-back">
-                ← Zurück zu Gebäudetypen
-            </button>
-
-            <h3>${esc(state.detail.name)} – Einzelne Wachen</h3>
-
-            <div class="toolbar" style="margin:12px 0">
-                <label>
-                    Leitstellenbereich:
-                    <select id="lssstat-building-center">
-                        ${option('all', 'Alle Leitstellenbereiche',
-                                 state.buildingCenter)}
-                        ${centerOptions}
-                    </select>
-                </label>
-
-                <label>
-                    Aktivstatus:
-                    <select id="lssstat-building-status">
-                        ${option('all', 'Alle', state.buildingStatus)}
-                        ${option('active', 'Aktiv', state.buildingStatus)}
-                        ${option('inactive', 'Inaktiv', state.buildingStatus)}
-                    </select>
-                </label>
-
-                <label>
-                    Wachengröße:
-                    <select id="lssstat-building-size">
-                        ${option('all', 'Alle', state.buildingSize)}
-                        ${option('normal', 'Normal', state.buildingSize)}
-                        ${option('small', 'Kleinwache', state.buildingSize)}
-                    </select>
-                </label>
-            </div>
-
-            <div class="notice">
-                ${fmt(rows.length)} Treffer ·
-                ${fmt(active)} aktiv ·
-                ${fmt(inactive)} inaktiv
-
-                ${unknown ? `
-                    · ${fmt(unknown)} ohne bekannten Status
-                ` : ''}
-
-                <div class="actions" style="margin-top:10px">
-                    <button data-building-bulk="on"
-                        ${blocked || inactive === 0 ? 'disabled' : ''}>
-                        Alle ${fmt(inactive)} aktivieren
-                    </button>
-
-                    <button data-building-bulk="off"
-                        ${blocked || active === 0 ? 'disabled' : ''}>
-                        Alle ${fmt(active)} deaktivieren
-                    </button>
-                </div>
-
-                <div class="muted"
-                    style="font-size:14px;margin-top:8px">
-                    Aktionen betreffen alle gefilterten Treffer,
-                    auch auf anderen Seiten.
-                </div>
-            </div>
-
-            ${pending ? `
-                <div class="confirmbox"
-                    id="lssstat-building-confirmbox">
-
-                    <h3>Massenaktion bestätigen</h3>
-
-                    <p>
-                        <b>${fmt(pending.ids.length)}</b>
-                        Wachen aus „${esc(pending.description)}“
-                        werden
-                        <b>${pending.target
-            ? 'aktiviert' : 'deaktiviert'}</b>.
-                    </p>
-
-                    <p>
-                        Die Auswahl wurde beim Klick eingefroren.
-                        Bereits passende Serverzustände werden
-                        übersprungen.
-                    </p>
-
-                    <div class="actions">
-                        <button id="lssstat-building-cancel">
-                            Abbrechen
-                        </button>
-
-                        <button class="primary"
-                            id="lssstat-building-confirm">
-                            ${fmt(pending.ids.length)}
-                            Änderungen bestätigen
-                        </button>
-                    </div>
-                </div>
-            ` : ''}
-
-            ${table(
-            [
-                ['Wache'],
-                ['Leitstellenbereich'],
-                ['Gebäudetyp'],
-                ['Status'],
-                ['Aktion']
-            ],
-
-            items.map(s => `
-                    <tr>
-                        <td>${hrefB(s)}</td>
-
-                        <td>
-                            ${esc(state.data.centers.find(c =>
-                                                          c.id === s.center)?.name ||
-                                  'Ohne Leitstelle')}
-                        </td>
-
-                        <td>
-                            ${esc(s.type)}
-                            ${s.small ? ' (Kleinwache)' : ''}
-                        </td>
-
-                        <td>
-                            ${s.enabled === true ? 'Aktiv' :
-                      s.enabled === false ? 'Inaktiv' :
-                      'Unbekannt'}
-                        </td>
-
-                        <td>
-                            ${v24Button(
-                'building',
-                s.id,
-                s.name,
-                s.enabled
-            )}
-                        </td>
-                    </tr>
-                `).join(''),
-
-            ['27%', '23%', '22%', '10%', '18%']
-        )}
-
-            ${pageCtl}
-        `;
-    }
-
-    function beginBuildingBulk(target) {
-        if (actionManager.isBlocked()) return;
-        if (
-            state.writing ||
-            state.loading ||
-            state.pending ||
-            state.writeNeedsRefresh ||
-            state.buildingBulkPending ||
-            actionManager.singleBusy ||
-            v24NeedsReload
-        ) {
-            return;
-        }
-
-        const ids = buildingTypeMatches()
-        .filter(s =>
-                typeof s.enabled === 'boolean' &&
-                s.enabled !== target
-               )
-        .map(s => s.id);
-
-        if (!ids.length) return;
-
-        state.buildingBulkPending = {
-            ids,
-            target,
-            description: state.detail.name
-        };
-
-        render();
-        $('#lssstat-content').scrollTop = 0;
-    }
-
-    async function executeBuildingBulk() {
-        const plan = state.buildingBulkPending;
-        if (!plan) return;
-
-        await actionManager.runBatch({
-            items: plan.ids,
-            onStart: () => { state.buildingBulkPending = null; },
-            execute: async id => {
-                const station = state.data.byBuilding.get(id);
-                if (!station || station.enabled === plan.target) {
-                    return { changed: false };
-                }
-                await v24ChangeBuilding(id, 'enabled', plan.target);
-                return { changed: true, message: `OK: ${station.name} (${id})` };
-            },
-            onProgress: ({ changed, skipped }) => progress(
-                `Wachen: ${fmt(changed)} geändert, ${fmt(skipped)} übersprungen`
-            ),
-            onError: (error, id) => {
-                state.writeLog.push(`FEHLER ${id ?? 'Ausführung'}: ${error.message}`);
-                console.error('[LSS Gebäude-Massenaktion]', error);
-            },
-            onFinish: ({ changed, skipped, failed, aborted }) => {
-                state.writeLog.push(`${failed ? 'Fehler' : aborted ? 'Abgebrochen' : 'Fertig'}: ${fmt(changed)} geändert, ${fmt(skipped)} übersprungen.`);
-                progress(failed ? 'Fehler: Bitte Statistik vollständig neu laden' :
-                    aborted ? `Abgebrochen: ${fmt(changed)} Wachen geändert` :
-                    `Fertig: ${fmt(changed)} Wachen geändert`);
-            }
-        });
-    }
-
-    // ==========================================
-    // INTERAKTIVE SVG-KREISDIAGRAMME
-    // ==========================================
-
-
-
-    function detailFilters(kind, statuses = []) {
-        const options = kind === 'vehicle'
-        ? statuses.map(value => `
-            <option
-value="${esc(value)}"
-${state.detailStatus === value
-                       ? 'selected' : ''}
->${value === '2'
-                       ? 'S2 – Einsatzbereit'
-                       : 'S6 – Nicht einsatzbereit'}</option>
-`).join('')
-        : [
-            ['active', 'Aktiv'],
-            ['inactive', 'Deaktiviert'],
-            ['construction', 'Im Bau']
-        ].map(([value, label]) => `
-            <option
-value="${value}"
-${state.detailStatus === value
-              ? 'selected' : ''}
->${label}</option>
-`).join('');
-
-        return `
-        <div class="toolbar" style="margin:12px 0">
-            <label for="lssstat-detail-status">
-                Status:
-                    </label>
-
-<select id="lssstat-detail-status">
-    <option value="all">Alle Status</option>
-${options}
-</select>
-
-<label for="lssstat-detail-sort">
-    Sortieren nach:
-</label>
-
-<select id="lssstat-detail-sort">
-    <option value="name"
-${state.detailSort === 'name'
-            ? 'selected' : ''}>
-        ${kind === 'vehicle'
-            ? 'Fahrzeugname'
-        : 'Wachenname'}
-</option>
-
-<option value="status"
-${state.detailSort === 'status'
-            ? 'selected' : ''}>
-        Status
-</option>
-
-${kind === 'vehicle' ? `
-                    <option value="station"
-                        ${state.detailSort === 'station'
-            ? 'selected' : ''}>
-                        Wache
-                    </option>
-                ` : ''}
-</select>
-</div>
-`;
-    }
-
-    // ==========================================
-    // FAHRZEUGDETAILS
-    // ==========================================
-
-    function vehicleDetail() {
-        const all =
-              state.data.vehicleByType.get(
-                  state.detail.id
-              ) || [];
-
-        const q = low(state.search.trim());
-
-        const statuses = ['2', '6'];
-
-        const rows = all.filter(v => {
-            const station = state.data.byBuilding.get(
-                v.buildingId
-            );
-
-            const matchesStatus =
-                  state.detailStatus === 'all' ||
-                  displayStatus(v.status) === state.detailStatus;
-
-            const matchesSearch =
-                  !q ||
-                  [
-                      v.name,
-                      v.id,
-                      v.status,
-                      station?.name
-                  ].some(x => low(x).includes(q));
-
-            return matchesStatus && matchesSearch;
-        });
-
-        rows.sort((a, b) => {
-            if (state.detailSort === 'status') {
-                return String(a.status ?? '').localeCompare(
-                    String(b.status ?? ''),
-                    'de',
-                    { numeric: true }
-                );
-            }
-
-            if (state.detailSort === 'station') {
-                const sa = state.data.byBuilding.get(
-                    a.buildingId
-                )?.name ?? '';
-
-                const sb = state.data.byBuilding.get(
-                    b.buildingId
-                )?.name ?? '';
-
-                return sa.localeCompare(sb, 'de');
-            }
-
-            return a.name.localeCompare(b.name, 'de', {
-                numeric: true
-            });
-        });
-
-
-        const { items, pageCtl } = pageRows(rows);
-
-        const body = items.map(v => `
-     <tr>
-    <td>
-    <a
-target="_blank"
-rel="noopener"
-href="/vehicles/${encodeURIComponent(v.id)}"
->${esc(v.name)}</a>
-</td>
-
-<td>
-    ${displayStatus(v.status) === '2'
-                               ? 'S2 – Einsatzbereit'
-                               : displayStatus(v.status) === '6'
-                               ? 'S6 – Nicht einsatzbereit'
-                               : 'Unbekannt'}
-</td>
-
-<td>
-    ${state.data.byBuilding.has(v.buildingId)
-                               ? hrefB(
-            state.data.byBuilding.get(v.buildingId)
-        )
-                               : 'Nicht zugeordnet'}
-</td>
-
-<td class="num">
-    ${esc(v.id)}
-</td>
-</tr>
-`).join('');
-
-        return `
-     <button id="lssstat-back">
-         ← Zurück zu Fahrzeugtypen
-             </button>
-
-<h3>
-             ${esc(state.detail.name)} –
-             ${fmt(rows.length)} Fahrzeuge
-                 </h3>
-
-<div class="notice">
-    FMS-Status zum Zeitpunkt des letzten Ladens.
-        </div>
-${detailFilters('vehicle', statuses)}
-${table(
-            [
-                ['Fahrzeug'],
-                ['Status'],
-                ['Wache'],
-                ['ID', true]
-            ],
-            body,
-            ['32%', '14%', '42%', '12%']
-        )}
-
-${pageCtl}
-`;
-    }
-
     // ==========================================
     // PERSONALVERWALTUNG
     // ==========================================
@@ -745,18 +300,6 @@ ${pageCtl}
 
 
     // Anzeigename unter Berücksichtigung von Kleinwachen.
-    function effectiveBuildingName(station) {
-        const name = station.type;
-
-        if (
-            station.small &&
-            !low(name).includes('kleinwache')
-        ) {
-            return `${name} (Kleinwache)`;
-        }
-
-        return name;
-    }
 
 
     function personnelDesiredTarget(station) {
@@ -1412,9 +955,6 @@ ${pageCtl}
     }
 
 
-
-
-
     async function personnelWriteAuto(id) {
         if (personnelPremium() !== true) {
             throw Error('Premiumstatus nicht bestätigt');
@@ -1747,14 +1287,14 @@ ${pageCtl}
 
         } else {
             html += renderStatisticsList({
-                state, stationFilters: v24Filter, charts, filter, pageRows,
-                effectiveBuildingName, v24Button
+                state, stationFilters: stationFilters, charts, filter, pageRows,
+                effectiveBuildingName, statusButton
             });
         }
 
         content.innerHTML = html;
         bind();
-        v24Decorate();
+        decorateStatusViews();
     }
 
     // ==========================================
@@ -2091,44 +1631,7 @@ ${pageCtl}
             };
         });
 
-        // Filter in der Gebäudetyp-Detailansicht
-        for (const [selector, property] of [
-            ['#lssstat-building-center', 'buildingCenter'],
-            ['#lssstat-building-status', 'buildingStatus'],
-            ['#lssstat-building-size', 'buildingSize']
-        ]) {
-            c.querySelector(selector)
-                ?.addEventListener('change', e => {
-                state[property] = e.target.value;
-                state.page = 0;
-                state.buildingBulkPending = null;
-                render();
-            });
-        }
-
-        // Massenaktion vorbereiten
-        c.querySelectorAll('[data-building-bulk]')
-            .forEach(button => {
-            button.onclick = () => {
-                beginBuildingBulk(
-                    button.dataset.buildingBulk === 'on'
-                );
-            };
-        });
-
-        // Massenaktion abbrechen, bevor sie startet
-        c.querySelector('#lssstat-building-cancel')
-            ?.addEventListener('click', () => {
-            state.buildingBulkPending = null;
-            render();
-        });
-
-        // Bestätigte Massenaktion starten
-        c.querySelector('#lssstat-building-confirm')
-            ?.addEventListener(
-            'click',
-            executeBuildingBulk
-        );
+        bindBuildingActions(c);
 
         // Kleinwachen aufklappen
         c.querySelectorAll('[data-building]')
@@ -2405,581 +1908,6 @@ ${pageCtl}
         );
     }
 
-    // ==========================================================
-    // VERSION 2.4.0 – FAHRZEUGE, WACHEN UND LEITSTELLEN
-    // Statusverwaltung und ergänzende Filter.
-    // ==========================================================
-
-    const v24Filter = {
-        station: 'all',
-        stationCenter: 'all',
-        stationType: 'all',
-        stationSort: 'vehiclesDesc',
-
-        center: 'all',
-        own: 'all'
-    };
-    let v24NeedsReload = false;
-    let v24Message = '';
-
-
-
-
-
-
-    async function v24Verify(check, expected) {
-        for (let i = 0; i < 4; i++) {
-            await sleep(450);
-
-            if (await check() === expected) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-
-    async function v24ChangeBuilding(id, field, target) {
-        const local = state.data.byBuilding.get(String(id));
-
-        if (!local) {
-            throw Error(
-                'Wache/Leitstelle nicht im Statistikmodell'
-            );
-        }
-
-        if (
-            field === 'generate_own_missions' &&
-            local.typeId !== '7'
-        ) {
-            throw Error(
-                'Eigener Einsatzbereich ist nur für ' +
-                'Leitstellen verfügbar'
-            );
-        }
-
-        const prop = field === 'enabled'
-        ? 'enabled' : 'ownMissions';
-
-        const before = await v24Building(id);
-
-        if (typeof before[field] !== 'boolean') {
-            throw Error(`API-Feld ${field} fehlt`);
-        }
-
-        if (before[field] !== local[prop]) {
-            dataStore.updateBuildingStatus(id, prop, before[field]);
-
-            throw Error(
-                'Status wurde extern geändert. ' +
-                'Anzeige korrigiert; erneut prüfen.'
-            );
-        }
-
-        if (before[field] === target) return;
-
-        const name = field === 'enabled'
-        ? 'building[active]'
-        : 'building[generate_own_missions]';
-
-
-        if (field === 'enabled') {
-            await requestBuildingToggle(id);
-
-        } else if (field === 'generate_own_missions') {
-            // Nur der eigene Leitstellenbereich wird
-            // über das Bearbeitungsformular geändert.
-            await v24SubmitBuildingField(
-                id, name, target, before[field]
-            );
-
-        } else {
-            throw new Error(
-                `Unbekannte Gebäudeeinstellung: ${field}`
-    );
-        }
-
-
-        const confirmed = await v24Verify(async () => {
-            const current = await v24Building(id);
-            return current[field];
-        }, target);
-
-        if (!confirmed) {
-            v24NeedsReload = true;
-
-            throw Error(
-                'Schreibzugriff erfolgte, aber neuer ' +
-                'Serverstatus nicht bestätigt. ' +
-                'Bitte alle Daten neu laden.'
-            );
-        }
-
-        dataStore.updateBuildingStatus(id, prop, target);
-    }
-
-    async function v24ChangeVehicle(id, target) {
-        const vehicle = state.data.vehicleById.get(String(id));
-
-        if (!vehicle) {
-            throw Error(
-                'Fahrzeug nicht im Statistikmodell'
-            );
-        }
-
-        const before = await v24Vehicle(id);
-
-        if (before !== Number(vehicle.status)) {
-            dataStore.updateVehicleStatus(id, before);
-
-            throw Error(
-                'FMS wurde extern geändert. ' +
-                'Anzeige korrigiert; erneut prüfen.'
-            );
-        }
-
-        if (![2, 6].includes(before)) {
-            throw Error(
-                `FMS ${before} darf nicht automatisch geändert werden`
-            );
-        }
-
-        if ((before === 2 ? 6 : 2) !== target) {
-            throw Error(
-                'Zielstatus passt nicht zum Ausgangsstatus'
-            );
-        }
-
-        await requestVehicleStatus(id, target);
-
-        const confirmed = await v24Verify(
-            () => v24Vehicle(id),
-            target
-        );
-
-        if (!confirmed) {
-            v24NeedsReload = true;
-
-            throw Error(
-                'FMS-Änderung konnte nicht bestätigt werden. ' +
-                'Bitte Daten neu laden.'
-            );
-        }
-
-        dataStore.updateVehicleStatus(id, target);
-    }
-
-    async function v24Run(button) {
-        if (actionManager.isBlocked()) return;
-        if (
-            actionManager.singleBusy ||
-            v24NeedsReload ||
-            state.loading ||
-            state.writing ||
-            state.pending ||
-            state.buildingBulkPending ||
-            state.writeNeedsRefresh
-        ) return;
-
-        const id = button.dataset.v24Id;
-        const kind = button.dataset.v24Kind;
-        const target =
-              button.dataset.v24Target === 'true';
-        const label = button.dataset.v24Label;
-
-        const decision = kind === 'vehicle'
-        ? `Fahrzeug ${label}: auf FMS ${
-                target ? '2' : '6'
-        } setzen?`
-            : `${label}: ${
-                kind === 'own'
-        ? 'eigenen Einsatzbereich'
-        : 'Gebäude'
-        } ${
-                target ? 'aktivieren' : 'deaktivieren'
-        }?`;
-
-        if (!window.confirm(decision)) return;
-
-        await actionManager.runSingle({
-            onStart: () => { v24Message = `Prüfe und ändere: ${label} …`; },
-            execute: async () => {
-                if (kind === 'vehicle') {
-                    await v24ChangeVehicle(id, target ? 2 : 6);
-                } else {
-                    await v24ChangeBuilding(id,
-                        kind === 'own' ? 'generate_own_missions' : 'enabled', target);
-                }
-            },
-            onSuccess: () => { v24Message = `Erfolgreich bestätigt: ${label}`; },
-            onError: error => {
-                v24Message = `FEHLER bei ${label}: ${error.message} – Bitte Daten vollständig neu laden.`;
-                console.error('[LSS Statistik 2.4]', error);
-            }
-        });
-    }
-
-
-    function v24Button(kind, id, label, current) {
-        if (typeof current !== 'boolean') {
-            return 'Unbekannt';
-        }
-
-        const target = !current;
-
-        const statusClass = current
-        ? 'lssstat-status-active'
-        : 'lssstat-status-inactive';
-
-        const actionName = kind === 'own'
-        ? 'Eigenen Einsatzbereich'
-        : kind === 'vehicle'
-        ? 'Fahrzeug'
-        : 'Gebäude';
-
-        const title = `${actionName} ${
-        target ? 'aktivieren' : 'deaktivieren'
-        }`;
-
-        const disabled =
-              actionManager.singleBusy ||
-              v24NeedsReload ||
-              state.loading ||
-              state.writing ||
-              state.pending ||
-              state.buildingBulkPending ||
-              state.writeNeedsRefresh;
-
-        return `
-        <button
-            type="button"
-            class="${statusClass}"
-            data-v24-kind="${kind}"
-            data-v24-id="${esc(id)}"
-            data-v24-label="${esc(label)}"
-            data-v24-target="${target}"
-            title="${esc(title)}"
-            ${disabled ? 'disabled' : ''}
-        >
-            ${current ? 'Aktiv' : 'Inaktiv'}
-        </button>
-    `;
-    }
-
-
-    function v24FilterUI(kind) {
-        const element = document.createElement('div');
-
-        element.className = 'toolbar';
-        element.style.margin = '10px 0';
-
-        const statusOptions = [
-            ['all', 'Alle'],
-            ['active', 'Aktiv'],
-            ['inactive', 'Inaktiv']
-        ];
-
-        const centerOptions = [
-            ['all', 'Alle Leitstellenbereiche'],
-            ...state.data.centers
-            .slice()
-            .sort((a, b) =>
-                  a.name.localeCompare(b.name, 'de')
-                 )
-            .map(c => [c.id, c.name])
-        ];
-        const buildingTypeOptions = [
-            ['all', 'Alle Gebäudetypen'],
-
-            ...new Map(
-                state.data.stations
-                .filter(s => s.typeId !== '7')
-                .map(s => [
-                    effectiveBuildingType(s),
-                    effectiveBuildingName(s)
-                ])
-            ).entries()
-        ];
-
-        buildingTypeOptions.splice(
-            1,
-            buildingTypeOptions.length - 1,
-
-            ...buildingTypeOptions.slice(1).sort(
-                (a, b) => a[1].localeCompare(b[1], 'de')
-            )
-        );
-
-        const sortOptions = [
-            ['vehiclesDesc', 'Fahrzeuganzahl ↓'],
-            ['vehiclesAsc', 'Fahrzeuganzahl ↑'],
-            ['nameAsc', 'Name A–Z'],
-            ['nameDesc', 'Name Z–A'],
-            ['levelDesc', 'Ausbaustufe ↓'],
-            ['levelAsc', 'Ausbaustufe ↑'],
-            ['missingDesc', 'Fehlende Ausbaustufen ↓'],
-            ['personnelDesc', 'Personalanzahl ↓'],
-            ['personnelAsc', 'Personalanzahl ↑']
-        ];
-        const entries = kind === 'stations'
-        ? [
-            [
-                'stationCenter',
-                'Leitstellenbereich',
-                centerOptions
-            ],
-            [
-                'station',
-                'Aktivstatus',
-                statusOptions
-            ],
-            [
-                'stationType',
-                'Gebäudetyp',
-                buildingTypeOptions
-            ],
-            [
-                'stationSort',
-                'Sortierung',
-                sortOptions
-            ]
-        ]
-        : [
-            [
-                'center',
-                'Aktivstatus',
-                statusOptions
-            ],
-            [
-                'own',
-                'Eigener Bereich',
-                [
-                    ['all', 'Alle'],
-                    ['yes', 'Ja'],
-                    ['no', 'Nein']
-                ]
-            ]
-        ];
-
-        for (const [key, label, options] of entries) {
-            const selectLabel =
-                  document.createElement('label');
-
-            selectLabel.textContent = `${label}: `;
-
-            const select =
-                  document.createElement('select');
-
-            select.setAttribute('aria-label', label);
-
-            for (const [value, text] of options) {
-                const option =
-                      document.createElement('option');
-
-                option.value = value;
-                option.textContent = text;
-
-                select.append(option);
-            }
-
-            select.value = v24Filter[key];
-
-            select.addEventListener('change', () => {
-                v24Filter[key] = select.value;
-
-                state.page = 0;
-                render();
-            });
-
-            selectLabel.append(select);
-            element.append(selectLabel);
-        }
-
-        return element;
-    }
-
-
-    function v24Decorate() {
-        const c = $('#lssstat-content');
-
-        if (!state.data || !c) return;
-
-        if (v24Message) {
-            const notice =
-                  document.createElement('div');
-
-            notice.className =
-                'notice' +
-                (
-                v24Message.startsWith('FEHLER')
-                ? ' error'
-                : ''
-            );
-
-            notice.textContent = v24Message;
-            c.prepend(notice);
-        }
-
-        const disabled =
-              actionManager.singleBusy ||
-              v24NeedsReload ||
-              state.writing ||
-              state.loading ||
-              Boolean(state.pending) ||
-              state.writeNeedsRefresh;
-
-        // ------------------------------------------
-        // FAHRZEUGDETAILS
-        // ------------------------------------------
-
-        if (
-            state.tab === 'vehicletypes' &&
-            state.detail?.kind === 'vehicle'
-        ) {
-            const tableEl =
-                  c.querySelector('.tablebox table');
-
-            if (!tableEl) return;
-
-            const colgroup =
-                  tableEl.querySelectorAll(
-                      'colgroup col'
-                  );
-
-            [27, 25, 28, 9].forEach((w, i) => {
-                if (colgroup[i]) {
-                    colgroup[i].style.width =
-                        `${w}%`;
-                }
-            });
-
-            const col =
-                  document.createElement('col');
-
-            col.style.width = '11%';
-
-            tableEl.querySelector('colgroup')
-                ?.append(col);
-
-            const th =
-                  document.createElement('th');
-
-            th.textContent = 'FMS-Aktion';
-
-            tableEl.querySelector('thead tr')
-                ?.append(th);
-
-            for (
-                const tr of tableEl.querySelectorAll(
-                    'tbody tr'
-                )
-            ) {
-                const link = tr.querySelector(
-                    'a[href^="/vehicles/"]'
-                );
-
-                const id = link
-                ?.getAttribute('href')
-                ?.match(/\/vehicles\/(\d+)/)?.[1];
-
-                if (!id) continue;
-
-                const vehicle = state.data.vehicleById.get(id);
-
-                if (!vehicle) continue;
-
-                const fms = Number(vehicle.status);
-                const statusCell = tr.cells[1];
-
-                if (
-                    statusCell &&
-                    fms !== 2 &&
-                    fms !== 6
-                ) {
-                    statusCell.insertAdjacentHTML(
-                        'beforeend',
-                        `<div
-                            class="muted"
-                            style="font-size:13px"
-                        >
-                            Tatsächlich S${esc(fms)}
-                        </div>`
-                    );
-                }
-
-                const td =
-                      document.createElement('td');
-
-                if ([2, 6].includes(fms)) {
-                    td.innerHTML = `
-                        <button
-                            type="button"
-                            data-v24-kind="vehicle"
-                            data-v24-id="${esc(id)}"
-                            data-v24-label="${
-                                esc(vehicle.name)
-                }"
-                            data-v24-target="${
-                                fms === 6
-                }"
-                            ${
-                                disabled
-                        ? 'disabled' : ''
-                }
-                        >
-                            ${
-                                fms === 2
-                        ? 'Auf S6'
-                    : 'Auf S2'
-                }
-                        </button>
-                    `;
-                } else {
-                    td.textContent =
-                        'Nicht schaltbar';
-
-                    td.className = 'muted';
-                }
-
-                tr.append(td);
-            }
-        }
-
-        // ------------------------------------------
-        // WACHEN UND LEITSTELLEN
-        // ------------------------------------------
-
-        if (
-            state.tab === 'stations' ||
-            state.tab === 'centers'
-        ) {
-            const tableEl =
-                  c.querySelector('.tablebox table');
-
-            if (!tableEl) return;
-            // Zusätzliche CSS-Klasse für die breite Wachenliste
-            if (state.tab === 'stations') {
-                tableEl.classList.add('lssstat-stations-table');
-            }
-
-            tableEl.parentElement.before(
-                v24FilterUI(state.tab)
-            );
-
-        }
-
-        // Klickereignisse für die neuen Buttons
-        c.querySelectorAll('[data-v24-kind]')
-            .forEach(b => {
-            b.addEventListener(
-                'click',
-                () => v24Run(b)
-            );
-        });
-    }
-
-
 
     // ==========================================
     // ANHÄNGERVERWALTUNG (eigene Implementierung)
@@ -2997,7 +1925,6 @@ ${pageCtl}
         open: false, center: 'all', type: 'all', status: 'all',
         pending: null, message: ''
     };
-
 
 
     function isManagedTrailer(meta) {
@@ -3155,7 +2082,7 @@ ${pageCtl}
     }
 
     function trailerBlocked() {
-        return state.loading || state.writing || state.writeNeedsRefresh || actionManager.singleBusy || v24NeedsReload ||
+        return state.loading || state.writing || state.writeNeedsRefresh || actionManager.singleBusy || statusState.needsReload ||
             Boolean(state.pending || state.personnelPending || state.buildingBulkPending);
     }
 
@@ -3242,7 +2169,6 @@ ${pageCtl}
         render();
         $('#lssstat-content').scrollTop = 0;
     }
-
 
 
     function sameTrailerAssignment(a,b) { return a.random === b.random && a.tow === b.tow; }

@@ -1,3 +1,5 @@
+import { low } from './utils.js';
+
 // Effektive Gebäudetyp-ID unter Berücksichtigung von Kleinwachen.
 export function effectiveBuildingType(station) {
     const typeId = String(station.typeId);
@@ -14,3 +16,16 @@ export function effectiveBuildingType(station) {
 
     return typeId;
 }
+
+export function effectiveBuildingName(station) {
+        const name = station.type;
+
+        if (
+            station.small &&
+            !low(name).includes('kleinwache')
+        ) {
+            return `${name} (Kleinwache)`;
+        }
+
+        return name;
+    }

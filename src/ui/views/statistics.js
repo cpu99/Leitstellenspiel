@@ -60,7 +60,7 @@ export function renderOverview(d) {
     return html;
 }
 
-export function renderStatisticsList({ state, stationFilters, charts, filter, pageRows, effectiveBuildingName, v24Button }) {
+export function renderStatisticsList({ state, stationFilters, charts, filter, pageRows, effectiveBuildingName, statusButton }) {
     const d = state.data;
     let html = '';
             // Diagramme
@@ -346,7 +346,7 @@ export function renderStatisticsList({ state, stationFilters, charts, filter, pa
                             'Fahrzeuge'
                         )}
                     </td>
-                    <td>${v24Button('building', r.id, r.name, r.enabled)}</td>
+                    <td>${statusButton('building', r.id, r.name, r.enabled)}</td>
                 </tr>
             `;
                     }).join(''),
@@ -402,8 +402,8 @@ export function renderStatisticsList({ state, stationFilters, charts, filter, pa
                         'Fahrzeuge'
                     )}
              </td>
-             <td>${r.id === 'ohne' ? '—' : v24Button('building', r.id, r.name, r.enabled)}</td>
-             <td>${r.id === 'ohne' ? '—' : v24Button('own', r.id, r.name, r.ownMissions)}</td>
+             <td>${r.id === 'ohne' ? '—' : statusButton('building', r.id, r.name, r.enabled)}</td>
+             <td>${r.id === 'ohne' ? '—' : statusButton('own', r.id, r.name, r.ownMissions)}</td>
            </tr>
          `).join(''),
 

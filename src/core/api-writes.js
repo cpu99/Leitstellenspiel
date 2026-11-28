@@ -101,13 +101,13 @@ export async function requestPersonnelAuto(id) {
     }
 }
 
-const v24Bool = value =>
+const formBoolean = value =>
 value === true || value === 'true' ||
       value === '1' || value === 1;
 
 // Normales Spielformular laden und nur die gewünschte
 // Checkbox verändern. Alle anderen Felder bleiben erhalten.
-export async function v24SubmitBuildingField(
+export async function submitBuildingField(
 id, field, target, before
 ) {
     const edit = await fetch(
@@ -148,8 +148,8 @@ id, field, target, before
         );
     }
 
-    const enabledValue = v24Bool(checkbox.value);
-    const hiddenValue = v24Bool(hidden.value);
+    const enabledValue = formBoolean(checkbox.value);
+    const hiddenValue = formBoolean(hidden.value);
 
     if (enabledValue === hiddenValue) {
         throw Error('Formularwerte sind nicht eindeutig');
