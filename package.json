@@ -1,0 +1,26 @@
+{
+  "name": "leitstellenspiel",
+  "version": "1.0.0",
+  "description": "Ein kostenloses, inoffizielles Tampermonkey-Script für das Browserspiel [Leitstellenspiel.de](https://www.leitstellenspiel.de/).",
+  "main": "LSS-Statistik-Dashboard.user.js",
+  "scripts": {
+    "test": "node --test",
+    "build": "node build.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cpu99/Leitstellenspiel.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/cpu99/Leitstellenspiel/issues"
+  },
+  "homepage": "https://github.com/cpu99/Leitstellenspiel#readme",
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  },
+  "private": true
+}

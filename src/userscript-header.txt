@@ -1,0 +1,53 @@
+// ==UserScript==
+// @name         LSS Statistik-Dashboard
+// @license      MIT
+// @version      2.9.0
+// @author       cpu99 x ChatGPT
+// @description  Statistik-Dashboard und Fahrzeug- & Gebäudemanager mit Statusverwaltung und Personalverwalter, Anhängerzuweisung, Filtern und Diagrammen
+// @namespace    local.lss.statistics
+// @match        https://www.leitstellenspiel.de/
+// @match        https://leitstellenspiel.de/
+// @grant        GM_xmlhttpRequest
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @connect      api.lss-manager.de
+// @run-at       document-idle
+// @updateURL    https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/LSS-Statistik-Dashboard.user.js
+// @downloadURL  https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/LSS-Statistik-Dashboard.user.js
+// ==/UserScript==
+
+/*
+  * ==========================================
+  * HINWEISE & HAFTUNGSAUSSCHLUSS
+  * ==========================================
+  *
+  * Dieses Script wurde mithilfe künstlicher Intelligenz
+  * (OpenAI ChatGPT) auf Grundlage meiner persönlichen
+  * Anforderungen und Prompts erstellt.
+  *
+  * Es handelt sich um ein privates, inoffizielles
+  * Fanprojekt ohne kommerzielle Absichten.
+  *
+  * Das Script wird ohne Gewähr für Richtigkeit,
+  * Vollständigkeit, Aktualität, Zuverlässigkeit
+  * oder Funktionsfähigkeit bereitgestellt.
+  *
+  * Insbesondere können fehlerhafte oder unvollständige
+  * Statistiken, technische Probleme und Inkompatibilitäten
+  * mit zukünftigen Spielversionen nicht ausgeschlossen werden.
+  *
+  * Die Nutzung erfolgt auf eigene Verantwortung.
+  * Eine Haftung für Schäden oder Nachteile wird,
+  * soweit gesetzlich zulässig, ausgeschlossen.
+  * Gesetzlich zwingende Haftungsansprüche bleiben unberührt.
+  *
+  * Es besteht kein Anspruch auf Updates, Fehlerbehebung
+  * oder technischen Support.
+  *
+  * Dieses Script steht in keiner offiziellen Verbindung
+  * zu den Betreibern des Leitstellenspiels oder des
+  * LSS-Managers und wird von diesen nicht unterstützt.
+  *
+  * ==========================================
+  */
+
