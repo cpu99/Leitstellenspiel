@@ -113,7 +113,7 @@ test('Statistik-App: Start und Laden ohne Speicherrechte; sechs Tabs; ausschlie�
 });
 
 
-test('Release: endg체ltige Namen, getrennte Identit채ten und kompatible Update-Pfade', async () => {
+test('Release: endg체ltige Namen, getrennte Identit채ten und eindeutige neue Update-Pfade', async () => {
     const original = await readFile(new URL('../src/userscript-header.txt',import.meta.url),'utf8');
     for (const edition of ['management','statistics']) {
         const info = EDITIONS[edition];
@@ -131,8 +131,10 @@ test('Release: endg체ltige Namen, getrennte Identit채ten und kompatible Update-P
     const management = createHeader(original,'management',{release:true,version:'3.0.0'});
     assert.match(management,/^\/\/ @name\s+LSS Verwaltungs-Dashboard$/m);
     assert.match(management,/^\/\/ @namespace\s+local\.lss\.statistics$/m);
-    assert.equal(EDITIONS.management.filename,'LSS-Statistik-Dashboard.user.js');
-    assert.equal(EDITIONS.statistics.filename,'LSS-Statistik-Dashboard-ReadOnly.user.js');
+    assert.equal(EDITIONS.management.filename,'userscripts/LSS-Verwaltungs-Dashboard.user.js');
+    assert.equal(EDITIONS.statistics.filename,'userscripts/LSS-Statistik-Dashboard.user.js');
+    assert.notEqual(EDITIONS.management.filename, EDITIONS.statistics.filename);
+    assert.notEqual(EDITIONS.statistics.filename, 'LSS-Statistik-Dashboard.user.js');
     assert.notEqual(EDITIONS.management.namespace,EDITIONS.statistics.namespace);
 });
 test('Release: Vorabversionen d체rfen keine produktiven Update-URLs bekommen',async()=>{

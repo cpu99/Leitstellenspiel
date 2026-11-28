@@ -1,16 +1,16 @@
 // Build-Metadaten und überprüfbare Grenze zwischen den Editionen.
-export const VERSION = '3.0.0-rc.1';
+export const VERSION = '3.0.0';
 const BASE_URL = 'https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/';
 export const EDITIONS = {
     management: {
         name: 'LSS Verwaltungs-Dashboard', namespace: 'local.lss.statistics',
         devName: 'LSS Dashboard (Entwicklung)', devNamespace: 'local.lss.dashboard.dev',
-        filename: 'LSS-Statistik-Dashboard.user.js'
+        filename: 'userscripts/LSS-Verwaltungs-Dashboard.user.js'
     },
     statistics: {
         name: 'LSS Statistik-Dashboard', namespace: 'local.lss.statistics.readonly',
         devName: 'LSS Statistik-Dashboard (Entwicklung, nur lesend)', devNamespace: 'local.lss.dashboard.statistics.dev',
-        filename: 'LSS-Statistik-Dashboard-ReadOnly.user.js'
+        filename: 'userscripts/LSS-Statistik-Dashboard.user.js'
     }
 };
 
