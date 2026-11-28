@@ -1,6 +1,6 @@
 import {
     MIN_CHART_COUNT, PAGE_ROWS, PERSONNEL_FALLBACK,
-    ACTION_DELAY_MS, ORGS, COLORS, FAMILIES, orgFor
+    ACTION_DELAY_MS, ORGS, COLORS
 } from './core/config.js';
 import {
     loadPersonnelDefaults, savePersonnelDefaults,
@@ -18,6 +18,8 @@ import {
     requestVehicleStatus, trailerWrite
 } from './core/api-writes.js';
 import { towId, trailerAssignment } from './core/vehicle-data.js';
+import { compile, createDataStore } from './core/datastore.js';
+import { effectiveBuildingType } from './core/building-data.js';
 
 (() => {
     'use strict';
@@ -25,8 +27,10 @@ import { towId, trailerAssignment } from './core/vehicle-data.js';
     if (window.top !== window.self ||
         document.getElementById('lssstat-launcher')) return;
 
+    const dataStore = createDataStore();
+
     const state = {
-        data: null,
+        get data() { return dataStore.data; },
         tab: 'overview',
         detail: null,
         search: '',
@@ -779,354 +783,6 @@ import { towId, trailerAssignment } from './core/vehicle-data.js';
     );
 
     // ==========================================
-    // STATISTIKMODELL
-    // ==========================================
-
-    function compile(
-    buildings,
-     vehicles,
-     bmeta,
-     vmeta
-    ) {
-        const stations = [];
-        const byBuilding = new Map();
-        const families = new Map();
-        const centers = new Map();
-        const extensions = new Map();
-        const vehicleByType = new Map();
-        const vehicleById = new Map();
-
-        const groups = {
-            building: {},
-            vehicle: {}
-        };
-
-        let missing = 0;
-
-        const metaExt = type =>
-        bmeta[type]?.extensions;
-
-        // Gebäude
-        for (const b of buildings) {
-            const typeId = String(b.building_type);
-
-            const type =
-                  bmeta[typeId]?.caption ||
-                  `Gebäudetyp ${typeId}`;
-
-            const f = FAMILIES[typeId];
-            const org = orgFor(typeId);
-
-            const familyKey =
-                  f?.[0] || `type:${typeId}`;
-
-            const familyName =
-                  f?.[1] || type;
-
-            const small = Boolean(
-                b.small_building === true ||
-                f?.[3]
-            );
-
-            // Gebäudetyp für die Ausbaustufen ermitteln.
-            // Kleinwachen besitzen eigene maximale Ausbaustufen.
-
-            const levelType = effectiveBuildingType({typeId, small});
-
-            const rawLevel = b.level;
-
-            const rawMaxLevel =
-                  bmeta[levelType]?.maxLevel;
-
-            const level =
-                  rawLevel != null &&
-                  Number.isInteger(Number(rawLevel)) &&
-                  Number(rawLevel) >= 0
-            ? Number(rawLevel)
-            : null;
-
-            const maxLevel =
-                  rawMaxLevel != null &&
-                  Number.isInteger(Number(rawMaxLevel)) &&
-                  Number(rawMaxLevel) >= 0
-            ? Number(rawMaxLevel)
-            : null;
-
-            const center = String(
-                b.leitstelle_building_id ?? 'ohne'
-            );
-
-            const st = {
-                id: String(b.id),
-                name: String(
-                    b.caption || `Gebäude ${b.id}`
-       ),
-                type,
-                typeId,
-                org,
-                familyKey,
-                familyName,
-                small,
-                center,
-
-                enabled: typeof b.enabled === 'boolean' ? b.enabled : null,
-                ownMissions: typeof b.generate_own_missions === 'boolean' ? b.generate_own_missions : null,
-
-                // Ausbaustufe
-                level,
-                maxLevel,
-
-                vehicles: 0,
-
-                // Personal und Personalwerbung
-                personal: Number(b.personal_count) || 0,
-
-                personalTarget:
-                b.personal_count_target == null
-                ? null
-                : Number(b.personal_count_target),
-
-                hiringAutomatic:
-                typeof b.hiring_automatic === 'boolean'
-                ? b.hiring_automatic
-                : null,
-
-                hiringPhase:
-                b.hiring_phase == null
-                ? null
-                : Number(b.hiring_phase),
-
-                extBought: 0,
-                extActive: 0,
-                byType: {}
-            };
-
-            stations.push(st);
-            byBuilding.set(st.id, st);
-
-            inc(groups.building, org);
-
-            // Gebäudefamilien
-            if (!families.has(familyKey)) {
-                families.set(familyKey, {
-                    key: familyKey,
-                    name: familyName,
-                    org,
-                    count: 0,
-
-                    normal: {
-                        count: 0,
-                        vehicles: 0,
-                        personal: 0,
-                        active: 0,
-                        bought: 0
-                    },
-
-                    small: {
-                        count: 0,
-                        vehicles: 0,
-                        personal: 0,
-                        active: 0,
-                        bought: 0
-                    }
-                });
-            }
-
-            const fam = families.get(familyKey);
-            fam.count++;
-
-            const part =
-                  fam[small ? 'small' : 'normal'];
-
-            part.count++;
-            part.personal += st.personal;
-
-            // Leitstellen
-            if (!centers.has(center)) {
-                centers.set(center, {
-                    id: center,
-                    buildings: 0,
-                    vehicles: 0,
-                    byBuilding: {},
-                    byVehicle: {}
-                });
-            }
-
-            const c = centers.get(center);
-            c.buildings++;
-            inc(c.byBuilding, type);
-
-            // Erweiterungen
-            const seen = new Set();
-
-            for (
-                const x of Array.isArray(b.extensions)
-                ? b.extensions
-                : []
-            ) {
-                if (!x || typeof x !== 'object') {
-                    continue;
-                }
-
-                const caption = String(
-                    x.caption ||
-                    `Erweiterung ${x.type_id ?? '?'}`
-       );
-
-                const typeKey =
-                      String(x.type_id ?? '?');
-
-                const key =
-                      `${familyKey}::${typeId}::${typeKey}`;
-
-                if (seen.has(key)) continue;
-                seen.add(key);
-
-                // Der Index der Schreibroute ist nicht
-                // zwingend mit type_id identisch.
-                const definitions = metaExt(typeId);
-                let index = null;
-
-                if (Array.isArray(definitions)) {
-                    const matches = definitions
-                    .map((m, i) => ({ m, i }))
-                    .filter(({ m }) =>
-                            m && String(m.caption) === caption
-                           );
-
-                    if (matches.length === 1) {
-                        index = matches[0].i;
-                    }
-                }
-
-                if (!extensions.has(key)) {
-                    extensions.set(key, {
-                        key,
-                        caption,
-                        org,
-                        familyKey,
-                        familyName,
-                        typeId,
-                        typeKey,
-                        sites: []
-                    });
-                }
-
-                const ex = extensions.get(key);
-
-                const site = {
-                    buildingId: st.id,
-                    center,
-                    available: x.available === true,
-                    enabled: x.enabled === true,
-                    metaIndex: index,
-                    caption,
-                    typeKey
-                };
-
-                ex.sites.push(site);
-
-                st.extBought++;
-                part.bought++;
-
-                if (site.available && site.enabled) {
-                    st.extActive++;
-                    part.active++;
-                }
-            }
-        }
-
-        // Fahrzeuge
-        const compactVehicles = [];
-
-        for (const v of vehicles) {
-            const typeId = String(v.vehicle_type);
-
-            const type =
-                  vmeta[typeId]?.caption ||
-                  `Fahrzeugtyp ${typeId}`;
-
-            const buildingId =
-                  String(v.building_id ?? '');
-
-            const st = byBuilding.get(buildingId);
-
-            const cv = {
-                id: String(v.id),
-                name: String(
-                    v.caption || `${type} #${v.id}`
-       ),
-                type,
-                typeId,
-                buildingId,
-                assignment: trailerAssignment(v),
-                status:
-                v.fms_real ??
-                v.fms ??
-                v.state ??
-                null
-            };
-
-            compactVehicles.push(cv);
-            vehicleById.set(cv.id, cv);
-
-            if (!vehicleByType.has(typeId)) {
-                vehicleByType.set(typeId, []);
-            }
-
-            vehicleByType.get(typeId).push(cv);
-
-            inc(
-                groups.vehicle,
-                st?.org || 'Weitere'
-            );
-
-            if (st) {
-                st.vehicles++;
-                inc(st.byType, type);
-
-                families
-                    .get(st.familyKey)[
-                    st.small ? 'small' : 'normal'
-                ].vehicles++;
-
-                const c = centers.get(st.center);
-                c.vehicles++;
-                inc(c.byVehicle, type);
-
-            } else {
-                missing++;
-            }
-        }
-
-        return {
-            stations,
-            byBuilding,
-            families: [...families.values()],
-            centers: [...centers.values()].map(c => ({
-                ...c,
-                enabled: byBuilding.get(c.id)?.enabled ?? null,
-                ownMissions: byBuilding.get(c.id)?.ownMissions ?? null,
-                name: c.id === 'ohne'
-                ? 'Ohne Leitstellenzuordnung'
-                : byBuilding.get(c.id)?.name ||
-                `Leitstelle ${c.id}`
-     })),
-            extensions: [...extensions.values()],
-            vehicleByType,
-            vehicleById,
-            vehicleMeta: vmeta,
-            compactVehicles,
-            groups,
-            buildings: buildings.length,
-            vehicles: vehicles.length,
-            missing,
-            loadedAt: new Date(),
-            warnings: []
-        };
-    }
-
-    // ==========================================
     // DATEN LADEN
     // ==========================================
 
@@ -1196,7 +852,7 @@ import { towId, trailerAssignment } from './core/vehicle-data.js';
        );
             }
 
-            state.data = d;
+            dataStore.replace(d);
             state.writeNeedsRefresh = false;
             v24NeedsReload = false;
             v24Message = '';
@@ -2971,75 +2627,6 @@ ${p.ready.length ? '' : 'disabled'}
 
 
 
-    function updateLocalExtension(s, current) {
-        const newAvailable = current.available === true;
-        const newEnabled = current.enabled === true;
-
-        // Originaldatensatz im Statistikmodell suchen.
-        // Nicht nur die Kopie aus actionPlan() ändern!
-        const matches = state.data.extensions.flatMap(ex =>
-                                                      ex.sites.filter(site =>
-                                                                      String(site.buildingId) === String(s.buildingId) &&
-                                                                      String(site.typeKey) === String(s.typeKey) &&
-                                                                      String(site.caption) === String(s.caption)
-                                                                     )
-                                                     );
-
-        if (matches.length !== 1) {
-            throw new Error(
-                'Lokale Erweiterung nicht eindeutig gefunden. ' +
-                'Bitte Daten neu laden.'
-            );
-        }
-
-        const original = matches[0];
-
-        const oldActive =
-              original.available === true &&
-              original.enabled === true;
-
-        const newActive = newAvailable && newEnabled;
-
-        const difference =
-              Number(newActive) - Number(oldActive);
-
-        // Tatsächlich gespeicherte Erweiterung aktualisieren
-        original.available = newAvailable;
-        original.enabled = newEnabled;
-
-        // Gebäude-Statistik aktualisieren
-        const station = state.data.byBuilding.get(
-            String(s.buildingId)
-        );
-
-        if (station && difference !== 0) {
-            station.extActive += difference;
-
-            // Statistik der Gebäudefamilie aktualisieren
-            const family = state.data.families.find(
-                f => f.key === station.familyKey
-            );
-
-            if (family) {
-                const section = family[
-                    station.small ? 'small' : 'normal'
-                ];
-
-                section.active += difference;
-            }
-        }
-
-        console.log(
-            '[LSS Statistik] Erweiterung aktualisiert:',
-            s.caption,
-            'Gebäude:',
-            s.buildingId,
-            'Aktiv:',
-            newActive
-        );
-    }
-
-
     async function postToggle(s, target) {
         const token = document.querySelector(
             'meta[name="csrf-token"]'
@@ -3070,7 +2657,7 @@ ${p.ready.length ? '' : 'disabled'}
         if (before.enabled === target) {
             // Bereits im gewünschten Zustand:
             // Kein Umschalt-Aufruf erforderlich.
-            updateLocalExtension(s, before);
+            dataStore.updateExtension(s, before);
             return false;
         }
 
@@ -3089,7 +2676,7 @@ ${p.ready.length ? '' : 'disabled'}
                 current.available === true &&
                 current.enabled === target
             ) {
-                updateLocalExtension(s, current);
+                dataStore.updateExtension(s, current);
                 verified = true;
                 break;
             }
@@ -3241,26 +2828,7 @@ ${p.ready.length ? '' : 'disabled'}
     }
 
 
-    // Effektive Gebäudetyp-ID unter Berücksichtigung
-    // der Unterscheidung zwischen Normal- und Kleinwachen.
-
-    function effectiveBuildingType(station) {
-        const typeId = String(station.typeId);
-
-        if (station.small) {
-            const smallTypes = {
-                '0': '18',
-                '2': '20',
-                '6': '19'
-            };
-
-            return smallTypes[typeId] ?? typeId;
-        }
-
-        return typeId;
-    }
-
-
+    // Anzeigename unter Berücksichtigung von Kleinwachen.
     function effectiveBuildingName(station) {
         const name = station.type;
 
@@ -4153,32 +3721,7 @@ ${p.ready.length ? '' : 'disabled'}
                     );
                 }
 
-                if (
-                    confirmed.personal_count_target != null &&
-                    Number.isFinite(
-                        Number(confirmed.personal_count_target)
-                    )
-                ) {
-                    local.personalTarget =
-                        Number(confirmed.personal_count_target);
-                }
-
-                if (
-                    typeof confirmed.hiring_automatic === 'boolean'
-                ) {
-                    local.hiringAutomatic =
-                        confirmed.hiring_automatic;
-                }
-
-                if (
-                    confirmed.hiring_phase != null &&
-                    Number.isInteger(
-                        Number(confirmed.hiring_phase)
-                    )
-                ) {
-                    local.hiringPhase =
-                        Number(confirmed.hiring_phase);
-                }
+                dataStore.updatePersonnel(id, confirmed);
 
                 if (skip) {
                     skipped++;
@@ -5591,15 +5134,7 @@ ${p.ready.length ? '' : 'disabled'}
         }
 
         if (before[field] !== local[prop]) {
-            local[prop] = before[field];
-
-            const center = state.data.centers.find(
-                x => x.id === String(id)
-            );
-
-            if (center) {
-                center[prop] = before[field];
-            }
+            dataStore.updateBuildingStatus(id, prop, before[field]);
 
             throw Error(
                 'Status wurde extern geändert. ' +
@@ -5646,15 +5181,7 @@ ${p.ready.length ? '' : 'disabled'}
             );
         }
 
-        local[prop] = target;
-
-        const center = state.data.centers.find(
-            x => x.id === String(id)
-        );
-
-        if (center) {
-            center[prop] = target;
-        }
+        dataStore.updateBuildingStatus(id, prop, target);
     }
 
     async function v24ChangeVehicle(id, target) {
@@ -5669,7 +5196,7 @@ ${p.ready.length ? '' : 'disabled'}
         const before = await v24Vehicle(id);
 
         if (before !== Number(vehicle.status)) {
-            vehicle.status = before;
+            dataStore.updateVehicleStatus(id, before);
 
             throw Error(
                 'FMS wurde extern geändert. ' +
@@ -5705,7 +5232,7 @@ ${p.ready.length ? '' : 'disabled'}
             );
         }
 
-        vehicle.status = target;
+        dataStore.updateVehicleStatus(id, target);
     }
 
     async function v24Run(button) {
@@ -6260,15 +5787,12 @@ ${p.ready.length ? '' : 'disabled'}
 
     function trailerCatalog(d) {
         const groups = new Map();
-        const byId = new Map();
-        const byStation = new Map();
+        const byId = d.vehicleById;
+        const byStation = d.vehiclesByBuilding;
         const occupied = new Map();
         const uncertain = new Set();
         const presentTypes = new Map();
         for (const v of d.compactVehicles) {
-            byId.set(v.id, v);
-            if (!byStation.has(v.buildingId)) byStation.set(v.buildingId, []);
-            byStation.get(v.buildingId).push(v);
             presentTypes.set(v.typeId, v.type);
             const meta = d.vehicleMeta[v.typeId];
             if (!meta || (meta.isTrailer === true && v.assignment.random === null)) {
@@ -6536,11 +6060,10 @@ ${p.ready.length ? '' : 'disabled'}
         try {
             for (const p of plan) {
                 if (state.stopWrite) break;
-                const local = catalog.byId.get(p.id);
                 const live = await trailerLiveStation(p.buildingId);
                 trailerPreflight(p,live,state.data.vehicleMeta,catalog.byStation.get(p.buildingId)||[]);
                 if (state.stopWrite) break;
-                local.assignment = await trailerWrite(p);
+                dataStore.updateTrailerAssignment(p.id, await trailerWrite(p));
                 changed++;
 
                 state.writeLog.push(
