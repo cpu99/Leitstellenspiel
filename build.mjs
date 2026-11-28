@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 // PROJEKTKONFIGURATION
 // ==========================================
 
-const VERSION = "3.0.0-dev.5";
+const VERSION = "3.0.0-dev.6";
 
 // ==========================================
 // USERSCRIPT-METADATEN

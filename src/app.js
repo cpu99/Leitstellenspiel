@@ -1,3 +1,6 @@
+import * as Statistics from './modules/statistics.js';
+import { displayStatus } from './modules/statistics.js';
+import { renderOverview, renderStatisticsList } from './ui/views/statistics.js';
 import css from './ui/styles.css';
 import { createShell } from './ui/shell.js';
 import { hrefB, table, detailEntries, buildingLevelView, personnelSelect, createPagination } from './ui/tables.js';
@@ -5,14 +8,14 @@ import { createSearchFilter } from './ui/filters.js';
 import { createCharts } from './ui/charts.js';
 
 import {
-    MIN_CHART_COUNT, PAGE_ROWS, PERSONNEL_FALLBACK,
+    PERSONNEL_FALLBACK,
     ACTION_DELAY_MS, ORGS
 } from './core/config.js';
 import {
     loadPersonnelDefaults, savePersonnelDefaults,
     loadTrailerPreferences, saveTrailerPreferences
 } from './core/storage.js';
-import { fmt, low, esc, inc, sorted, sleep } from './core/utils.js';
+import { fmt, low, esc, sleep } from './core/utils.js';
 
 import {
     external, allPages, readExtensionState, personnelServerBuilding,
@@ -71,6 +74,16 @@ import { effectiveBuildingType } from './core/building-data.js';
     };
 
 
+
+    // Adapter für die noch nicht migrierten Fachansichten und den CSV-Export.
+    const familyRows = () => Statistics.familyRows(state.data);
+    const vehicleRows = () => Statistics.vehicleRows(state.data);
+    const chartData = (org, kind) => Statistics.chartData(state.data, org, kind);
+    const selectedExtensions = () => Statistics.selectedExtensions(state.data, state.center);
+    const extGroups = () => Statistics.extGroups(state.data, state.center);
+    const compareStations = (a, b) => Statistics.compareStations(a, b, v24Filter.stationSort);
+    const stationFilterMatches = s => Statistics.stationFilterMatches(s, v24Filter);
+    const centerFilterMatches = c => Statistics.centerFilterMatches(c, v24Filter);
 
     const extStatus = s =>
     !s.available
@@ -221,23 +234,6 @@ import { effectiveBuildingType } from './core/building-data.js';
     ];
 
 
-    function familyRows() {
-        return state.data.families.map(f => ({
-            ...f,
-            vehicles:
-            f.normal.vehicles + f.small.vehicles,
-            personal:
-            f.normal.personal + f.small.personal,
-            active:
-            f.normal.active + f.small.active,
-            bought:
-            f.normal.bought + f.small.bought
-        })).sort(
-            (a, b) =>
-            b.count - a.count ||
-            a.name.localeCompare(b.name, 'de')
-        );
-    }
 
 
     // ==========================================
@@ -565,106 +561,12 @@ import { effectiveBuildingType } from './core/building-data.js';
         render();
     }
 
-    function displayStatus(status) {
-        const value = Number(status);
 
-        if (value === 6) {
-            return '6';
-        }
-
-        if ([1, 2, 3, 4, 5, 7, 8, 9].includes(value)) {
-            return '2';
-        }
-
-        return 'Unbekannt';
-    }
-
-    function vehicleRows() {
-        return [...state.data.vehicleByType]
-            .map(([id, vs]) => {
-            const buildings = new Set(
-                vs.map(v => v.buildingId)
-                .filter(id =>
-                        state.data.byBuilding.has(id)
-                       )
-            );
-
-            return {
-                id,
-                name: vs[0].type,
-                count: vs.length,
-                status2: vs.filter(
-                    v => displayStatus(v.status) === '2'
-                ).length,
-                status6: vs.filter(
-                    v => displayStatus(v.status) === '6'
-                ).length,
-                avg: buildings.size
-                ? vs.length / buildings.size
-                : null
-            };
-        })
-            .sort(
-            (a, b) =>
-            b.count - a.count ||
-            a.name.localeCompare(b.name, 'de')
-        );
-    }
 
     // ==========================================
     // INTERAKTIVE SVG-KREISDIAGRAMME
     // ==========================================
 
-    function chartData(org, kind) {
-        const counts = {};
-        const small = {};
-
-        if (kind === 'buildingtypes') {
-            for (const f of state.data.families) {
-                if (f.org === org) {
-                    inc(counts, f.name, f.count);
-                    inc(small, f.name, f.small.count);
-                }
-            }
-        } else {
-            for (const v of state.data.compactVehicles) {
-                const st = state.data.byBuilding.get(
-                    v.buildingId
-                );
-
-                if ((st?.org || 'Weitere') === org) {
-                    inc(counts, v.type);
-                }
-            }
-        }
-
-        const rows = [];
-        let other = 0;
-        let otherSmall = 0;
-
-        for (const [name, n] of sorted(counts)) {
-            if (n < MIN_CHART_COUNT) {
-                other += n;
-                otherSmall += small[name] || 0;
-            } else {
-                rows.push({
-                    name,
-                    n,
-                    small: small[name] || 0
-                });
-            }
-        }
-
-        if (other) {
-            rows.push({
-                name: 'Sonstige',
-                n: other,
-                small: otherSmall
-            });
-        }
-
-        return rows;
-    }
 
 
     // ==========================================
@@ -708,52 +610,7 @@ ${state.data.centers
 `;
     }
 
-    function selectedExtensions() {
-        return state.data.extensions
-            .map(ex => {
-            const sites = state.center === 'all'
-            ? ex.sites
-            : ex.sites.filter(
-                s => s.center === state.center
-            );
 
-            return {
-                ...ex,
-                sites,
-                bought: sites.length,
-                active: sites.filter(
-                    s => s.available && s.enabled
-                ).length
-            };
-        })
-            .filter(x => x.bought);
-    }
-
-    function extGroups() {
-        const map = new Map();
-
-        for (const ex of selectedExtensions()) {
-            const key =
-                  ex.org + '::' + ex.familyKey;
-
-            if (!map.has(key)) {
-                map.set(key, {
-                    key,
-                    org: ex.org,
-                    name: ex.familyName,
-                    items: []
-                });
-            }
-
-            map.get(key).items.push(ex);
-        }
-
-        return [...map.values()].sort(
-            (a, b) =>
-            a.org.localeCompare(b.org, 'de') ||
-            a.name.localeCompare(b.name, 'de')
-        );
-    }
 
     // ==========================================
     // ERWEITERUNGSÜBERSICHT
@@ -2669,410 +2526,16 @@ ${p.ready.length ? '' : 'disabled'}
 
             // Hauptübersicht
         } else if (state.tab === 'overview') {
-            html += `
-       <div class="notice">
-         Stand:
-         ${esc(d.loadedAt.toLocaleString('de-DE'))}.
-         Alle Werte sind eine Momentaufnahme.
-       </div>
-
-       <div class="metrics">
-         ${[
-                ['Gebäude', d.buildings],
-                ['Fahrzeuge', d.vehicles],
-                ['Fahrzeugtypen', d.vehicleByType.size],
-                ['Leitstellenbereiche', d.centers.length]
-            ].map(([name, n]) => `
-           <div class="metric">
-             ${name}
-             <strong>${fmt(n)}</strong>
-           </div>
-         `).join('')}
-       </div>
-     `;
-
-            for (
-                const [title, group] of [
-                    [
-                        'Gebäude nach Organisation',
-                        d.groups.building
-                    ],
-                    [
-                        'Fahrzeuge nach Organisation ihrer Wache',
-                        d.groups.vehicle
-                    ]
-                ]
-            ) {
-                html += `
-         <h3>${title}</h3>
-       ` + table(
-                    [
-                        ['Organisation'],
-                        ['Anzahl', true]
-                    ],
-                    sorted(group).map(([name, n]) => `
-           <tr>
-             <td>${esc(name)}</td>
-             <td class="num">${fmt(n)}</td>
-           </tr>
-         `).join(''),
-                    ['75%', '25%']
-                );
-            }
+            html += renderOverview(d);
 
         } else if (state.tab === 'extensions') {
             html += extOverview();
 
         } else {
-            // Diagramme
-            if (
-                ['buildingtypes', 'vehicletypes'].includes(
-                    state.tab
-                )
-            ) {
-                html += charts();
-            }
-
-            let rows = [];
-
-            if (state.tab === 'buildingtypes') {
-                rows = familyRows();
-            }
-
-            if (state.tab === 'vehicletypes') {
-                rows = vehicleRows();
-            }
-
-            if (state.tab === 'stations') {
-                rows = d.stations.filter(stationFilterMatches)
-                    .map(s => ({
-                    ...s,
-                    count: s.vehicles
-                }))
-                    .sort(compareStations);
-            }
-
-            if (state.tab === 'centers') {
-                rows = d.centers.filter(centerFilterMatches)
-                    .map(c => ({
-                    ...c,
-                    count: c.vehicles
-                }))
-                    .sort((a, b) => b.count - a.count);
-            }
-
-            rows = filter(rows);
-
-            const { items, pageCtl } = pageRows(rows);
-
-            html += `
-       <div class="notice">
-         ${fmt(rows.length)} Einträge ·
-         ${PAGE_ROWS} pro Seite ·
-         Stand:
-         ${esc(d.loadedAt.toLocaleString('de-DE'))}
-       </div>
-     `;
-
-            // ======================================
-            // GEBÄUDETYPEN
-            // ======================================
-
-            if (state.tab === 'buildingtypes') {
-                let body = '';
-
-                for (const r of items) {
-                    const can = [
-                        'fire',
-                        'rescue',
-                        'police'
-                    ].includes(r.key);
-
-                    const open = state.openB.has(r.key);
-
-                    const stations = d.stations.filter(
-                        s => s.familyKey === r.key
-                    );
-
-                    const active = list =>
-                    list.filter(s => s.enabled === true).length;
-
-                    const cells = (p, list) => `
-                        <td class="num">
-                            ${fmt(p.count)}
-                        </td>
-
-                        <td class="num">
-                            ${fmt(active(list))} / ${fmt(p.count)}
-                        </td>
-
-                        <td class="num">
-                            ${fmt(p.vehicles)}
-                        </td>
-
-                        <td class="num">
-                            ${fmt(p.personal)}
-                        </td>
-
-                        <td class="num">
-                            ${fmt(p.active)} / ${fmt(p.bought)}
-                        </td>
-                    `;
-
-                    body += `
-    <tr>
-        <td>
-            ${can ? `
-                <button
-                   class="linkbtn"
-                    data-building="${esc(r.key)}"
-                    title="Normal- und Kleinwachen aufklappen"
-                >
-                    ${open ? '▾' : '▸'} ${esc(r.name)}
-                </button>
-
-                <button
-                    class="lssstat-detail-btn"
-                    data-building-detail="${esc(r.key)}"
-                    title="Alle einzelnen Wachen anzeigen"
-                >
-                    Wachen anzeigen
-                </button>
-            ` : `
-                <button
-                    class="linkbtn"
-                    data-building-detail="${esc(r.key)}"
-                >
-                    ${esc(r.name)}
-                </button>
-            `}
-        </td>
-
-        ${cells(r, stations)}
-    </tr>
-`;
-
-
-                    if (can && open) {
-                        for (const [key, label] of [
-                            ['normal', 'normal'],
-                            ['small', 'Kleinwache']
-                        ]) {
-                            const part = stations.filter(
-                                s => s.small === (key === 'small')
-                            );
-
-                            body += `
-                                <tr class="subrow">
-                                    <td class="indent">
-                                        ↳ ${esc(label)}
-                                    </td>
-
-                                    ${cells(r[key], part)}
-                                </tr>
-                            `;
-                        }
-                    }
-                }
-
-                html += table(
-                    [
-                        ['Gebäudetyp'],
-                        ['Gebäude', true],
-                        ['Aktiv / Gesamt', true],
-                        ['Fahrzeuge', true],
-                        ['Personal', true],
-                        ['Erweiterungen Aktiv / Gekauft', true]
-                    ],
-
-                    body,
-
-                    ['29%','10%','15%','11%','12%','23%']
-                );
-            }
-
-
-
-            // ======================================
-            // FAHRZEUGTYPEN
-            // ======================================
-
-            if (state.tab === 'vehicletypes') {
-                html += table(
-                    [
-                        ['Fahrzeugtyp'],
-                        ['Gesamt', true],
-                        ['Status 2', true],
-                        ['Status 6', true],
-                        ['Ø je Wache', true]
-                    ],
-
-                    items.map(r => `
-           <tr>
-             <td>
-               <button
-                 class="linkbtn"
-                 data-vehicle="${esc(r.id)}"
-               >${esc(r.name)}</button>
-             </td>
-
-             <td class="num">
-               ${fmt(r.count)}
-             </td>
-
-             <td class="num">
-               ${fmt(r.status2)}
-             </td>
-
-             <td class="num">
-               ${fmt(r.status6)}
-             </td>
-
-             <td class="num">
-               ${r.avg === null
-                              ? '—'
-                              : r.avg.toLocaleString('de-DE', {
-                        maximumFractionDigits: 2
-                    })}
-             </td>
-           </tr>
-         `).join(''),
-
-                    ['39%', '14%', '14%', '14%', '19%']
-                );
-            }
-
-            // ======================================
-            // EINZELNE WACHEN
-            // ======================================
-
-
-            if (state.tab === 'stations') {
-                html += table(
-                    [
-                        ['Wache'], ['Gebäudetyp'], ['Ausbaustufe'],
-                        ['Fahrzeuge', true], ['Personal Ist / Soll', true],
-                        ['Personalwerbung'], ['Zusammensetzung'], ['Aktivstatus']
-                    ],
-
-                    items.map(r => {
-                        const target =
-                              r.personalTarget === null ||
-                              !Number.isFinite(r.personalTarget)
-                        ? '—'
-                        : fmt(r.personalTarget);
-
-                        const hiring =
-                              r.hiringAutomatic === true
-                        ? 'Automatisch'
-                        : r.hiringAutomatic === false
-                        ? 'Manuell'
-                        : 'Unbekannt';
-
-                        const phase =
-                              r.hiringPhase !== null &&
-                              Number.isInteger(r.hiringPhase) &&
-                              r.hiringPhase >= 0 &&
-                              r.hiringPhase <= 3
-                        ? `Phase ${r.hiringPhase}`
-                    : 'Phase unbekannt';
-
-                        return `
-                <tr>
-                    <td>${hrefB(r)}</td>
-
-                    <td>${esc(effectiveBuildingName(r))}</td>
-
-                    <td>${buildingLevelView(r)}</td>
-
-                    <td class="num">
-                        ${fmt(r.count)}
-                    </td>
-
-                    <td class="num">
-                        ${fmt(r.personal)} / ${target}
-                    </td>
-
-                    <td>
-                        <div>${hiring}</div>
-                        <div class="muted"
-                            style="font-size:14px">
-                            ${phase}
-                        </div>
-                    </td>
-
-                    <td>
-                        ${detailEntries(
-                            r.byType,
-                            'Fahrzeuge'
-                        )}
-                    </td>
-                    <td>${v24Button('building', r.id, r.name, r.enabled)}</td>
-                </tr>
-            `;
-                    }).join(''),
-
-                    ['24%','16%','10%','7%','12%','12%','11%','8%']
-                );
-            }
-
-
-            // ======================================
-            // LEITSTELLENBEREICHE
-            // ======================================
-
-            if (state.tab === 'centers') {
-                html += table(
-                    [
-                        ['Leitstellenbereich'],
-                        ['Gebäude', true],
-                        ['Fahrzeuge', true],
-                        ['Zusammensetzung'], ['Aktivstatus'], ['Eigener Bereich']
-                    ],
-
-                    items.map(r => `
-           <tr>
-             <td>
-               ${r.id === 'ohne'
-                              ? esc(r.name)
-                              : `
-                   <a
-                     href="/buildings/${encodeURIComponent(r.id)}"
-                     target="_blank"
-                     rel="noopener"
-                   >${esc(r.name)}</a>
-                 `}
-             </td>
-
-             <td class="num">
-               ${fmt(r.buildings)}
-             </td>
-
-             <td class="num">
-               ${fmt(r.vehicles)}
-             </td>
-
-             <td>
-               ${detailEntries(
-                        r.byBuilding,
-                        'Gebäude'
-                    )}
-
-               ${detailEntries(
-                        r.byVehicle,
-                        'Fahrzeuge'
-                    )}
-             </td>
-             <td>${r.id === 'ohne' ? '—' : v24Button('building', r.id, r.name, r.enabled)}</td>
-             <td>${r.id === 'ohne' ? '—' : v24Button('own', r.id, r.name, r.ownMissions)}</td>
-           </tr>
-         `).join(''),
-
-                    ['25%', '9%', '9%', '25%', '16%', '16%']
-                );
-            }
-
-            html += pageCtl;
+            html += renderStatisticsList({
+                state, stationFilters: v24Filter, charts, filter, pageRows,
+                effectiveBuildingName, v24Button
+            });
         }
 
         content.innerHTML = html;
@@ -4141,90 +3604,6 @@ ${p.ready.length ? '' : 'disabled'}
     `;
     }
 
-    function compareStations(a, b) {
-
-        const byName = () =>
-        a.name.localeCompare(b.name, 'de', {
-            numeric: true
-        });
-
-        const byNumber = (x, y, descending = false) => {
-
-            const validX = Number.isFinite(x);
-            const validY = Number.isFinite(y);
-
-            // Unbekannte bzw. nicht anwendbare
-            // Werte immer am Ende anzeigen.
-            if (!validX && !validY) return 0;
-            if (!validX) return 1;
-            if (!validY) return -1;
-
-            return descending ? y - x : x - y;
-        };
-
-        const usableLevel = s =>
-        s.maxLevel === 0 ? null : s.level;
-
-        const missingLevels = s =>
-        Number.isFinite(s.level) &&
-              Number.isFinite(s.maxLevel) &&
-              s.maxLevel > 0
-        ? Math.max(0, s.maxLevel - s.level)
-        : null;
-
-        let result = 0;
-
-        switch (v24Filter.stationSort) {
-
-            case 'nameAsc':
-                return byName();
-
-            case 'nameDesc':
-                return -byName();
-
-            case 'levelAsc':
-                result = byNumber(
-                    usableLevel(a),
-                    usableLevel(b)
-                );
-                break;
-
-            case 'levelDesc':
-                result = byNumber(
-                    usableLevel(a),
-                    usableLevel(b),
-                    true
-                );
-                break;
-
-            case 'missingDesc':
-                result = byNumber(
-                    missingLevels(a),
-                    missingLevels(b),
-                    true
-                );
-                break;
-
-            case 'vehiclesAsc':
-                result = a.vehicles - b.vehicles;
-                break;
-
-            case 'personnelAsc':
-                result = a.personal - b.personal;
-                break;
-
-            case 'personnelDesc':
-                result = b.personal - a.personal;
-                break;
-
-            case 'vehiclesDesc':
-            default:
-                result = b.vehicles - a.vehicles;
-                break;
-        }
-
-        return result || byName();
-    }
 
     function v24FilterUI(kind) {
         const element = document.createElement('div');
@@ -4537,17 +3916,7 @@ ${p.ready.length ? '' : 'disabled'}
         });
     }
 
-    function stationFilterMatches(s) {
-        return s.typeId !== '7' &&
-            (v24Filter.station === 'all' || s.enabled === (v24Filter.station === 'active')) &&
-            (v24Filter.stationCenter === 'all' || s.center === v24Filter.stationCenter) &&
-            (v24Filter.stationType === 'all' || effectiveBuildingType(s) === v24Filter.stationType);
-    }
 
-    function centerFilterMatches(c) {
-        return (v24Filter.center === 'all' || c.enabled === (v24Filter.center === 'active')) &&
-            (v24Filter.own === 'all' || c.ownMissions === (v24Filter.own === 'yes'));
-    }
 
     // ==========================================
     // ANHÄNGERVERWALTUNG (eigene Implementierung)
