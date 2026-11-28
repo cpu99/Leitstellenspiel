@@ -1,0 +1,19 @@
+import { createPersonnelManager } from '../modules/personnel.js';
+import { createPersonnelViews } from '../ui/views/personnel.js';
+import { createTrailerManager, trailerCatalog } from '../modules/trailers.js';
+import { createTrailerViews } from '../ui/views/trailers.js';
+import { createBuildingManager } from '../modules/building-manager.js';
+import { createVehicleManager } from '../modules/vehicle-manager.js';
+import { createExtensionManager } from '../modules/extensions.js';
+import { createActionManager } from '../services/action-manager.js';
+import {
+    loadPersonnelDefaults, loadTrailerPreferences
+} from '../core/storage.js';
+import { startApp } from '../app.js';
+import css from '../ui/styles.css';
+
+startApp({ css, management: {
+    createPersonnelManager, createPersonnelViews, createTrailerManager, trailerCatalog,
+    createTrailerViews, createBuildingManager, createVehicleManager, createExtensionManager,
+    createActionManager, loadPersonnelDefaults, loadTrailerPreferences
+} });

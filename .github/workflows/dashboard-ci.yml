@@ -1,0 +1,31 @@
+name: Dashboard CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: node --check dist/management.user.js
+      - run: node --check dist/statistics.user.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dashboard-test-builds
+          path: |
+            dist/management.user.js
+            dist/statistics.user.js
+          if-no-files-found: error

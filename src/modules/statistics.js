@@ -1,5 +1,5 @@
 import { MIN_CHART_COUNT } from '../core/config.js';
-import { inc, sorted } from '../core/utils.js';
+import { inc, sorted, low } from '../core/utils.js';
 import { effectiveBuildingType } from '../core/building-data.js';
 
 // Statistikberechnungen ohne DOM, Netzwerk oder globalen App-Zustand.
@@ -287,4 +287,20 @@ export function createStatisticsCache(store) {
         vehicleRows: data => get(data, 'vehicles', () => vehicleRows(data)),
         chartData: (data, org, kind) => get(data, JSON.stringify(['chart', org, kind]), () => chartData(data, org, kind))
     };
+}
+
+// Gemeinsame Gebäudedetailfilter für beide Editionen.
+export function buildingTypeMatches(state) {
+    const id = state.detail?.id;
+    const q = low(state.search.trim());
+
+    return state.data.stations.filter(s =>
+        s.familyKey === id &&
+        (state.buildingCenter === 'all' || s.center === state.buildingCenter) &&
+        (state.buildingStatus === 'all' ||
+            (state.buildingStatus === 'active' ? s.enabled === true : s.enabled === false)) &&
+        (state.buildingSize === 'all' ||
+            (state.buildingSize === 'small' ? s.small : !s.small)) &&
+        (!q || [s.name, s.id, s.type, s.org].some(v => low(v).includes(q)))
+    ).sort((a, b) => a.name.localeCompare(b.name, 'de', { numeric: true }));
 }

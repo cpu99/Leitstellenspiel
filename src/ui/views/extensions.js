@@ -4,10 +4,10 @@ import * as Statistics from '../../modules/statistics.js';
 import { extStatus } from '../../modules/statistics.js';
 
 // HTML und Ereignisse der Erweiterungsverwaltung; keine Netzwerkzugriffe.
-export function createExtensionViews({ state, pageRows, detailFilters, render, clearSearch, extensionManager }) {
+export function createExtensionViews({ state, pageRows, detailFilters, render, clearSearch, extensionManager, readOnly = false }) {
     const selectedExtensions = () => Statistics.selectedExtensions(state.data, state.center);
     const extGroups = () => Statistics.extGroups(state.data, state.center);
-    const { beginWrite, executeWrites } = extensionManager;
+    const { beginWrite, executeWrites } = extensionManager ?? {};
 
     // ==========================================
     // LEITSTELLENFILTER
@@ -115,7 +115,7 @@ data-expand="org:${esc(org)}"
 <td class="num">
     <b>${fmt(active)} / ${fmt(bought)}</b>
         </td>
-<td></td>
+${readOnly ? '' : '<td></td>'}
 </tr>
 `;
 
@@ -150,7 +150,7 @@ ${esc(g.name)}
 <td class="num">
     ${fmt(a)} / ${fmt(b)}
 </td>
-<td></td>
+${readOnly ? '' : '<td></td>'}
 </tr>
 `;
 
@@ -193,6 +193,7 @@ data-extension="${esc(x.key)}"
     ${fmt(x.active)} / ${fmt(x.bought)}
 </td>
 
+${readOnly ? '' : `
 <td>
         <div class="actions">
             <button
@@ -217,6 +218,7 @@ ${locked || !canDeactivate
         </button>
 </div>
 </td>
+`}
 </tr>
 `;
                     }
@@ -230,17 +232,16 @@ ${locked || !canDeactivate
     <div class="notice">
         Gezählt werden gekaufte Erweiterungen.
         Nur verfügbare und eingeschaltete Erweiterungen
-        gelten als aktiviert. Änderungen erfolgen
-        ausschließlich nach Bestätigung.
+        gelten als aktiviert.${readOnly ? '' : ' Änderungen erfolgen ausschließlich nach Bestätigung.'}
             </div>
 ` + table(
             [
                 ['Organisation / Gebäudetyp / Erweiterung'],
                 ['Aktiviert / Gekauft', true],
-                ['Aktionen']
+                ...(!readOnly ? [['Aktionen']] : [])
             ],
             body,
-            ['42%', '17%', '41%']
+            readOnly ? ['75%', '25%'] : ['42%', '17%', '41%']
         );
 
     }
@@ -378,6 +379,7 @@ ${active &&
 </span>
 </td>
 
+${readOnly ? '' : `
 <td>
     <div class="actions">
         ${x.available ? `
@@ -397,6 +399,7 @@ ${active &&
            ` : 'Im Bau'}
 </div>
 </td>
+`}
 </tr>
 `).join('');
 
@@ -411,17 +414,17 @@ ${active &&
                  ${fmt(ex.bought)} gekauft
                      </h3>
 
-${buttons}
+${readOnly ? '' : buttons}
 ${detailFilters('extension')}
 ${table(
             [
                 ['Wache'],
                 ['Gebäudetyp'],
                 ['Status'],
-                ['Aktion']
+                ...(!readOnly ? [['Aktion']] : [])
             ],
             body,
-            ['35%', '25%', '18%', '22%']
+            readOnly ? ['45%', '35%', '20%'] : ['35%', '25%', '18%', '22%']
         )}
 
 ${pageCtl}
@@ -429,6 +432,7 @@ ${pageCtl}
     }
 
     function writeDialog() {
+        if (readOnly) return '';
         const p = state.pending;
 
         if (!p) return '';
@@ -519,6 +523,8 @@ ${p.ready.length ? '' : 'disabled'}
             state.pending = null;
             render();
         });
+
+        if (readOnly) return;
 
         const ex =
               state.detail?.kind === 'extension'

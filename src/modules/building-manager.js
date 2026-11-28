@@ -1,4 +1,5 @@
-import { fmt, low, sleep } from '../core/utils.js';
+import { buildingTypeMatches as matchBuildings } from './statistics.js';
+import { fmt, sleep } from '../core/utils.js';
 import { readBuildingStatus } from '../core/api.js';
 import { requestBuildingToggle, submitBuildingField } from '../core/api-writes.js';
 import { verifyStatus } from './status-verification.js';
@@ -7,25 +8,7 @@ import { verifyStatus } from './status-verification.js';
 export function createBuildingManager({ state, dataStore, statusState, actionManager, render, progress,
     scrollToTop = () => {}, readBuilding = readBuildingStatus, toggleBuilding = requestBuildingToggle,
     submitField = submitBuildingField, wait = sleep }) {
-    function buildingTypeMatches() {
-        const id = state.detail?.id;
-        const q = low(state.search.trim());
-
-        return state.data.stations.filter(s =>
-                                          s.familyKey === id &&
-                                          (state.buildingCenter === 'all' ||
-                                           s.center === state.buildingCenter) &&
-                                          (state.buildingStatus === 'all' ||
-                                           (state.buildingStatus === 'active'
-                                            ? s.enabled === true : s.enabled === false)) &&
-                                          (state.buildingSize === 'all' ||
-                                           (state.buildingSize === 'small' ? s.small : !s.small)) &&
-                                          (!q || [s.name, s.id, s.type, s.org]
-                                           .some(v => low(v).includes(q)))
-                                         ).sort((a, b) => a.name.localeCompare(b.name, 'de', {
-            numeric: true
-        }));
-    }
+    const buildingTypeMatches = () => matchBuildings(state);
 
     async function changeBuildingStatus(id, field, target) {
         const local = state.data.byBuilding.get(String(id));

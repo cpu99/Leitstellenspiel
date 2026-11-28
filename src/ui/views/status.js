@@ -1,12 +1,13 @@
 import { fmt, low, esc } from '../../core/utils.js';
 import { hrefB, table } from '../tables.js';
-import { displayStatus } from '../../modules/statistics.js';
+import { displayStatus, buildingTypeMatches as matchBuildings } from '../../modules/statistics.js';
 import { effectiveBuildingType, effectiveBuildingName } from '../../core/building-data.js';
 
 export function createStatusViews({ state, statusState, stationFilters, actionManager,
-    buildingManager, vehicleManager, pageRows, $, render }) {
-    const { buildingTypeMatches, beginBuildingBulk, executeBuildingBulk, changeBuildingStatus } = buildingManager;
-    const { changeVehicleStatus } = vehicleManager;
+    buildingManager, vehicleManager, pageRows, $, render, readOnly = false }) {
+    const { beginBuildingBulk, executeBuildingBulk, changeBuildingStatus } = buildingManager ?? {};
+    const buildingTypeMatches = readOnly ? () => matchBuildings(state) : buildingManager.buildingTypeMatches;
+    const { changeVehicleStatus } = vehicleManager ?? {};
 
     function detailFilters(kind, statuses = []) {
         const options = kind === 'vehicle'
@@ -149,6 +150,7 @@ ${kind === 'vehicle' ? `
                     · ${fmt(unknown)} ohne bekannten Status
                 ` : ''}
 
+                ${readOnly ? '' : `
                 <div class="actions" style="margin-top:10px">
                     <button data-building-bulk="on"
                         ${blocked || inactive === 0 ? 'disabled' : ''}>
@@ -166,9 +168,10 @@ ${kind === 'vehicle' ? `
                     Aktionen betreffen alle gefilterten Treffer,
                     auch auf anderen Seiten.
                 </div>
+                `}
             </div>
 
-            ${pending ? `
+            ${!readOnly && pending ? `
                 <div class="confirmbox"
                     id="lssstat-building-confirmbox">
 
@@ -208,7 +211,7 @@ ${kind === 'vehicle' ? `
                 ['Leitstellenbereich'],
                 ['Gebäudetyp'],
                 ['Status'],
-                ['Aktion']
+                ...(!readOnly ? [['Aktion']] : [])
             ],
 
             items.map(s => `
@@ -232,6 +235,7 @@ ${kind === 'vehicle' ? `
                       'Unbekannt'}
                         </td>
 
+                        ${readOnly ? '' : `
                         <td>
                             ${statusButton(
                 'building',
@@ -240,10 +244,11 @@ ${kind === 'vehicle' ? `
                 s.enabled
             )}
                         </td>
+                        `}
                     </tr>
                 `).join(''),
 
-            ['27%', '23%', '22%', '10%', '18%']
+            readOnly ? ['35%', '27%', '25%', '13%'] : ['27%', '23%', '22%', '10%', '18%']
         )}
 
             ${pageCtl}
@@ -372,6 +377,7 @@ ${pageCtl}
     }
 
     async function runStatusAction(button) {
+        if (readOnly) return;
         if (actionManager.isBlocked()) return;
         if (
             actionManager.singleBusy ||
@@ -425,6 +431,8 @@ ${pageCtl}
         if (typeof current !== 'boolean') {
             return 'Unbekannt';
         }
+
+        if (readOnly) return current ? 'Aktiv' : 'Inaktiv';
 
         const target = !current;
 
@@ -640,33 +648,35 @@ ${pageCtl}
 
             if (!tableEl) return;
 
-            const colgroup =
-                  tableEl.querySelectorAll(
-                      'colgroup col'
-                  );
+            if (!readOnly) {
+                const colgroup =
+                      tableEl.querySelectorAll(
+                          'colgroup col'
+                      );
 
-            [27, 25, 28, 9].forEach((w, i) => {
-                if (colgroup[i]) {
-                    colgroup[i].style.width =
-                        `${w}%`;
-                }
-            });
+                [27, 25, 28, 9].forEach((w, i) => {
+                    if (colgroup[i]) {
+                        colgroup[i].style.width =
+                            `${w}%`;
+                    }
+                });
 
-            const col =
-                  document.createElement('col');
+                const col =
+                      document.createElement('col');
 
-            col.style.width = '11%';
+                col.style.width = '11%';
 
-            tableEl.querySelector('colgroup')
-                ?.append(col);
+                tableEl.querySelector('colgroup')
+                    ?.append(col);
 
-            const th =
-                  document.createElement('th');
+                const th =
+                      document.createElement('th');
 
-            th.textContent = 'FMS-Aktion';
+                th.textContent = 'FMS-Aktion';
 
-            tableEl.querySelector('thead tr')
-                ?.append(th);
+                tableEl.querySelector('thead tr')
+                    ?.append(th);
+            }
 
             for (
                 const tr of tableEl.querySelectorAll(
@@ -706,6 +716,7 @@ ${pageCtl}
                     );
                 }
 
+                if (readOnly) continue;
                 const td =
                       document.createElement('td');
 
@@ -768,6 +779,7 @@ ${pageCtl}
         }
 
         // Klickereignisse für die neuen Buttons
+        if (readOnly) return;
         c.querySelectorAll('[data-status-action-kind]')
             .forEach(b => {
             b.addEventListener(
@@ -792,6 +804,8 @@ ${pageCtl}
                 render();
             });
         }
+
+        if (readOnly) return;
 
         // Massenaktion vorbereiten
         c.querySelectorAll('[data-building-bulk]')

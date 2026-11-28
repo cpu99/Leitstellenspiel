@@ -1,4 +1,4 @@
-export function createShell({ css, state, render, load, exportCSV, onSearchChange }) {
+export function createShell({ css, state, render, load, exportCSV, onSearchChange, title = 'LSS Statistik-Dashboard' }) {
     const style = document.createElement('style');
     style.textContent = css;
     document.head.append(style);
@@ -32,12 +32,12 @@ export function createShell({ css, state, render, load, exportCSV, onSearchChang
     root.setAttribute('role', 'dialog');
     root.setAttribute(
         'aria-label',
-        'LSS Statistik-Dashboard'
+        title
     );
 
     root.innerHTML = `
    <header>
-     <h2>📊 LSS Statistik-Dashboard</h2>
+     <h2>📊 ${title}</h2>
      <button id="lssstat-close">✕ Schließen</button>
    </header>
 

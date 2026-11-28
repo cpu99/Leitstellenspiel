@@ -1,25 +1,13 @@
-import { createPersonnelManager } from './modules/personnel.js';
-import { createPersonnelViews } from './ui/views/personnel.js';
-import { createTrailerManager, trailerCatalog } from './modules/trailers.js';
-import { createTrailerViews } from './ui/views/trailers.js';
-import { createBuildingManager } from './modules/building-manager.js';
-import { createVehicleManager } from './modules/vehicle-manager.js';
 import { createStatusViews } from './ui/views/status.js';
-import { createExtensionManager } from './modules/extensions.js';
 import { createExtensionViews } from './ui/views/extensions.js';
-import { createActionManager } from './services/action-manager.js';
 import { createStatisticsCache } from './modules/statistics.js';
 import { buildCSV, downloadCSV } from './services/export.js';
 import { renderOverview, renderStatisticsList } from './ui/views/statistics.js';
-import css from './ui/styles.css';
 import { createShell } from './ui/shell.js';
 import { createPagination } from './ui/tables.js';
 import { createSearchFilter } from './ui/filters.js';
 import { createCharts } from './ui/charts.js';
 
-import {
-    loadPersonnelDefaults, loadTrailerPreferences
-} from './core/storage.js';
 import { fmt, esc } from './core/utils.js';
 
 import {
@@ -28,8 +16,9 @@ import {
 import { compile, createDataStore } from './core/datastore.js';
 import { effectiveBuildingName } from './core/building-data.js';
 
-(() => {
+export function startApp(options) {
     'use strict';
+    const { css, management = null } = options;
 
     if (window.top !== window.self ||
         document.getElementById('lssstat-launcher')) return;
@@ -74,7 +63,7 @@ import { effectiveBuildingName } from './core/building-data.js';
         personnelType: 'all',
         personnelFilter: 'all',
         personnelTarget: null,
-        personnelDefaults: loadPersonnelDefaults(),
+        personnelDefaults: management?.loadPersonnelDefaults() ?? {},
         personnelDefaultsOpen: false,
         personnelPhase: 3,
         personnelPending: null,
@@ -88,36 +77,37 @@ import { effectiveBuildingName } from './core/building-data.js';
 
     const { root, $, progress, clearSearch } = createShell({
         css, state, render, load, exportCSV,
+        title: management ? 'LSS Verwaltungs-Dashboard' : 'LSS Statistik-Dashboard (nur lesend)',
         onSearchChange: () => { trailerUI.pending = null; }
     });
     const { pageRows } = createPagination(state);
     const filter = createSearchFilter(state);
     const { charts, bindCharts } = createCharts({ state, root, chartData });
-    const actionManager = createActionManager({ state, render, needsReload: () => statusState.needsReload });
-    const buildingManager = createBuildingManager({ state, dataStore, statusState, actionManager, render, progress,
+    const actionManager = management?.createActionManager({ state, render, needsReload: () => statusState.needsReload }) ?? { singleBusy: false };
+    const buildingManager = management?.createBuildingManager({ state, dataStore, statusState, actionManager, render, progress,
         scrollToTop: () => { $('#lssstat-content').scrollTop = 0; } });
-    const vehicleManager = createVehicleManager({ state, dataStore, statusState });
+    const vehicleManager = management?.createVehicleManager({ state, dataStore, statusState });
     const { detailFilters, buildingTypeDetail, vehicleDetail, statusButton, decorateStatusViews, bindBuildingActions } = createStatusViews({
-        state, statusState, stationFilters, actionManager, buildingManager, vehicleManager, pageRows, $, render
+        readOnly: !management, state, statusState, stationFilters, actionManager, buildingManager, vehicleManager, pageRows, $, render
     });
-    const extensionManager = createExtensionManager({ state, dataStore, actionManager, render, progress });
+    const extensionManager = management?.createExtensionManager({ state, dataStore, actionManager, render, progress });
     const { extOverview, extDetail, writeDialog, bindExtensions } = createExtensionViews({
-        state, pageRows, detailFilters, render, clearSearch, extensionManager
+        readOnly: !management, state, pageRows, detailFilters, render, clearSearch, extensionManager
     });
 
 
     const trailerUI = {
-        prefs: loadTrailerPreferences(),
+        prefs: management?.loadTrailerPreferences() ?? {},
         open: false, center: 'all', type: 'all', status: 'all',
         pending: null, message: ''
     };
 
 
     const scrollToTop = () => { $('#lssstat-content').scrollTop = 0; };
-    const personnelManager = createPersonnelManager({ state, dataStore, actionManager, render, progress, scrollToTop });
-    const { personnelView, bindPersonnel } = createPersonnelViews({ state, actionManager, personnelManager, pageRows, render });
-    const trailerManager = createTrailerManager({ state, trailerUI, statusState, actionManager, dataStore, render, progress, scrollToTop });
-    const { trailerView, bindTrailers } = createTrailerViews({ state, trailerUI, trailerManager, pageRows, render });
+    const personnelManager = management?.createPersonnelManager({ state, dataStore, actionManager, render, progress, scrollToTop });
+    const { personnelView, bindPersonnel } = management?.createPersonnelViews({ state, actionManager, personnelManager, pageRows, render }) ?? {};
+    const trailerManager = management?.createTrailerManager({ state, trailerUI, statusState, actionManager, dataStore, render, progress, scrollToTop });
+    const { trailerView, bindTrailers } = management?.createTrailerViews({ state, trailerUI, trailerManager, pageRows, render }) ?? {};
 
     // ==========================================
     // DATEN LADEN
@@ -177,9 +167,9 @@ import { effectiveBuildingName } from './core/building-data.js';
                 meta.some(x => x.status === 'rejected')
             ) {
                 d.warnings.push(
-                    'Metadaten teilweise nicht geladen. ' +
-                    'Erweiterungen ohne eindeutige Zuordnung ' +
-                    'sind nicht schaltbar.'
+                    'Metadaten teilweise nicht geladen. ' + (management
+                    ? 'Erweiterungen ohne eindeutige Zuordnung sind nicht schaltbar.'
+                    : 'Typbezeichnungen können unvollständig sein.')
                 );
             }
 
@@ -197,9 +187,11 @@ import { effectiveBuildingName } from './core/building-data.js';
             state.pending = null;
             state.personnelPending = null;
             state.buildingBulkPending = null;
-            const groups = new Set(trailerCatalog(d).groups.map(g => g.key));
-            if (!groups.has(trailerUI.type)) trailerUI.type = 'all';
-            if (!d.centers.some(c => c.id === trailerUI.center)) trailerUI.center = 'all';
+            if (management) {
+                const groups = new Set(management.trailerCatalog(d).groups.map(g => g.key));
+                if (!groups.has(trailerUI.type)) trailerUI.type = 'all';
+                if (!d.centers.some(c => c.id === trailerUI.center)) trailerUI.center = 'all';
+            }
             state.detail = null;
             state.page = 0;
 
@@ -246,8 +238,7 @@ import { effectiveBuildingName } from './core/building-data.js';
         ['vehicletypes', 'Fahrzeugtypen'],
         ['extensions', 'Erweiterungen'],
         ['stations', 'Einzelne Wachen'],
-        ['personnel', 'Personalverwaltung'],
-        ['trailers', 'Anhängerzuweisung'],
+        ...(management ? [['personnel', 'Personalverwaltung'], ['trailers', 'Anhängerzuweisung']] : []),
         ['centers', 'Leitstellenbereiche']
     ];
 
@@ -302,7 +293,7 @@ import { effectiveBuildingName } from './core/building-data.js';
      </div>
    `).join('');
 
-        if (state.writing) {
+        if (management && state.writing) {
             html += `
        <div class="notice">
          Änderungen laufen …
@@ -313,7 +304,7 @@ import { effectiveBuildingName } from './core/building-data.js';
      `;
         }
 
-        if (state.writeLog.length) {
+        if (management && state.writeLog.length) {
             html += `
        <details>
          <summary>
@@ -327,13 +318,13 @@ import { effectiveBuildingName } from './core/building-data.js';
      `;
         }
 
-        if (state.pending) {
+        if (management && state.pending) {
             html += writeDialog();
         }
         // Personal- und Anhängerverwaltung
-        if (state.tab === 'trailers') {
+        if (management && state.tab === 'trailers') {
             html += trailerView();
-        } else if (state.tab === 'personnel') {
+        } else if (management && state.tab === 'personnel') {
             html += personnelView();
 
             // Gebäudetyp-Detailansicht
@@ -382,9 +373,9 @@ import { effectiveBuildingName } from './core/building-data.js';
 
     function bind() {
         const c = $('#lssstat-content');
-        if (state.tab === 'trailers') bindTrailers(c);
+        if (management && state.tab === 'trailers') bindTrailers(c);
 
-        if (state.tab === 'personnel') bindPersonnel(c);
+        if (management && state.tab === 'personnel') bindPersonnel(c);
 
         $('.tabs')
             .querySelectorAll('[data-tab]')
@@ -517,7 +508,7 @@ import { effectiveBuildingName } from './core/building-data.js';
 
         bindExtensions(c);
 
-        c.querySelector('#lssstat-stop')
+        if (management) c.querySelector('#lssstat-stop')
             ?.addEventListener('click', () => {
             if (!actionManager.stop()) return;
             progress(
@@ -539,4 +530,4 @@ import { effectiveBuildingName } from './core/building-data.js';
 
 
     render();
-})();
+}
