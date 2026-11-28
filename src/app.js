@@ -1,5 +1,5 @@
 import {
-    MIN_CHART_COUNT, PAGE_LIMIT, PAGE_ROWS, PERSONNEL_FALLBACK,
+    MIN_CHART_COUNT, PAGE_ROWS, PERSONNEL_FALLBACK,
     ACTION_DELAY_MS, ORGS, COLORS, FAMILIES, orgFor
 } from './core/config.js';
 import {
@@ -7,6 +7,17 @@ import {
     loadTrailerPreferences, saveTrailerPreferences
 } from './core/storage.js';
 import { fmt, low, esc, inc, sorted, sleep } from './core/utils.js';
+
+import {
+    external, allPages, readExtensionState, personnelServerBuilding,
+    v24Building, v24Vehicle, trailerLiveStation
+} from './core/api.js';
+import {
+    personnelWriteTarget, personnelWritePhase, requestPersonnelAuto,
+    v24SubmitBuildingField, requestExtensionToggle, requestBuildingToggle,
+    requestVehicleStatus, trailerWrite
+} from './core/api-writes.js';
+import { towId, trailerAssignment } from './core/vehicle-data.js';
 
 (() => {
     'use strict';
@@ -768,187 +779,6 @@ import { fmt, low, esc, inc, sorted, sleep } from './core/utils.js';
     );
 
     // ==========================================
-    // NETZWERKANFRAGEN
-    // ==========================================
-
-    const external = url =>
-    new Promise((ok, fail) =>
-                GM_xmlhttpRequest({
-        method: 'GET',
-        url,
-        timeout: 18000,
-
-        onload: r => {
-            try {
-                if (r.status !== 200) {
-                    throw Error(`HTTP ${r.status}`);
-                }
-                ok(JSON.parse(r.responseText));
-            } catch (e) {
-                fail(e);
-            }
-        },
-
-        onerror: () =>
-        fail(Error('Metadaten-Netzwerkfehler')),
-
-        ontimeout: () =>
-        fail(Error('Metadaten-Timeout'))
-    })
-               );
-
-    async function fetchJSON(url, signal) {
-        let last;
-
-        for (let i = 0; i < 3; i++) {
-            if (signal.aborted) {
-                throw Error('Abgebrochen');
-            }
-
-            try {
-                const r = await fetch(url, {
-                    credentials: 'same-origin',
-                    cache: 'no-store',
-                    signal: AbortSignal.any([
-                        signal,
-                        AbortSignal.timeout(30000)
-                    ]),
-                    headers: {
-                        Accept: 'application/json'
-                    }
-                });
-
-                if (!r.ok) {
-                    throw Error('HTTP ' + r.status);
-                }
-
-                return await r.json();
-
-            } catch (e) {
-                if (signal.aborted) throw e;
-                last = e;
-
-                if (i < 2) {
-                    await sleep(700 * (i + 1));
-                }
-            }
-        }
-
-        throw last;
-    }
-
-    function safeNext(url) {
-        if (!url) return null;
-
-        const u = new URL(url, location.origin);
-
-        if (
-            u.origin !== location.origin ||
-            !/^\/api\/v2\/(buildings|vehicles)(?:\.json)?$/.test(
-                u.pathname
-            )
-        ) {
-            throw Error('Ungültiger Seitenverweis');
-        }
-
-        return u.pathname + u.search;
-    }
-
-    async function allPages(kind, signal) {
-        let url =
-            `/api/v2/${kind}?limit=${PAGE_LIMIT}` +
-            (kind === 'vehicles'
-             ? '&include_image_url=false'
-             : '');
-
-        const rows = [];
-        const ids = new Set();
-        const pages = new Set();
-        let total = null;
-
-        for (
-            let page = 1;
-            url && page <= 10000;
-            page++
-        ) {
-            if (pages.has(url)) {
-                throw Error('Wiederholte API-Seite');
-            }
-
-            pages.add(url);
-
-            progress(
-                `${kind === 'vehicles' ? 'Fahrzeuge' : 'Gebäude'}: ` +
-                `Seite ${page}, ${fmt(rows.length)} geladen`
-     );
-
-            const data = await fetchJSON(url, signal);
-
-            const list = Array.isArray(data)
-            ? data
-            : data.result;
-
-            if (!Array.isArray(list)) {
-                throw Error('Unerwartetes API-Format');
-            }
-
-            const paging =
-                  data.paging || data.pagination || {};
-
-            if (
-                paging.count_total != null &&
-                Number.isFinite(+paging.count_total)
-            ) {
-                total = +paging.count_total;
-            }
-
-            for (const row of list) {
-                if (
-                    row?.id == null ||
-                    ids.has(String(row.id))
-                ) {
-                    throw Error('Ungültige oder doppelte ID');
-                }
-
-                ids.add(String(row.id));
-                rows.push(row);
-            }
-
-            url = safeNext(paging.next_page);
-
-            if (!list.length && url) {
-                throw Error('Leere Folgeseite');
-            }
-
-            if (
-                !url &&
-                total !== null &&
-                rows.length !== total
-            ) {
-                throw Error(
-                    `Unvollständige Antwort: ${rows.length}/${total}`
-       );
-            }
-
-            if (
-                !url &&
-                total === null &&
-                list.length === PAGE_LIMIT
-            ) {
-                throw Error(
-                    'Vollständigkeit nicht prüfbar'
-                );
-            }
-        }
-
-        if (url) {
-            throw Error('Zu viele Seiten');
-        }
-
-        return rows;
-    }
-
-    // ==========================================
     // STATISTIKMODELL
     // ==========================================
 
@@ -1334,12 +1164,14 @@ import { fmt, low, esc, inc, sorted, sleep } from './core/utils.js';
 
             const b = await allPages(
                 'buildings',
-                state.loadAbort.signal
+                state.loadAbort.signal,
+                progress
             );
 
             const v = await allPages(
                 'vehicles',
-                state.loadAbort.signal
+                state.loadAbort.signal,
+                progress
             );
 
             if (state.loadAbort.signal.aborted) {
@@ -3136,76 +2968,6 @@ ${p.ready.length ? '' : 'disabled'}
 
 
 
-    async function readExtensionState(s) {
-        const id = Number(s.buildingId);
-
-        if (!Number.isSafeInteger(id) || id <= 0) {
-            throw new Error('Ungültige Gebäude-ID');
-        }
-
-        // Die V2-API liefert Gebäude nach ID sortiert.
-        // "after" gibt die untere ID-Grenze an.
-        const url =
-              `/api/v2/buildings?after=${id - 1}&limit=1`;
-
-        const response = await fetch(url, {
-            credentials: 'same-origin',
-            cache: 'no-store',
-            headers: {
-                Accept: 'application/json'
-            }
-        });
-
-        if (!response.ok) {
-            throw new Error(
-                `Gebäudeprüfung: HTTP ${response.status}`
-        );
-        }
-
-        const payload = await response.json();
-
-        const buildings = Array.isArray(payload)
-        ? payload
-        : payload.result;
-
-        if (!Array.isArray(buildings)) {
-            throw new Error(
-                'Unerwartetes Format der Gebäude-API'
-            );
-        }
-
-        const building = buildings.find(
-            b => String(b.id) === String(s.buildingId)
-        );
-
-        // Niemals den Zustand einer anderen Wache
-        // als Bestätigung akzeptieren.
-        if (!building) {
-            throw new Error(
-                'Gebäude wurde in der V2-Antwort ' +
-                'nicht gefunden. Aktion abgebrochen.'
-            );
-        }
-
-        if (!Array.isArray(building.extensions)) {
-            throw new Error(
-                'Erweiterungsdaten fehlen in der API'
-            );
-        }
-
-        const matches = building.extensions.filter(x =>
-                                                   String(x.type_id) === String(s.typeKey) &&
-                                                   String(x.caption) === String(s.caption)
-                                                  );
-
-        if (matches.length !== 1) {
-            throw new Error(
-                'Erweiterung nicht eindeutig zuordenbar'
-            );
-        }
-
-        return matches[0];
-    }
 
 
 
@@ -3312,40 +3074,7 @@ ${p.ready.length ? '' : 'disabled'}
             return false;
         }
 
-        const url =
-              `/buildings/${encodeURIComponent(s.buildingId)}` +
-              `/extension_ready/${s.metaIndex}/` +
-              encodeURIComponent(s.buildingId);
-
-        const body = new URLSearchParams({
-            authenticity_token: token,
-            _method: 'post'
-        });
-
-        const response = await fetch(url, {
-            method: 'POST',
-            credentials: 'same-origin',
-            redirect: 'follow',
-            headers: {
-                'Content-Type':
-                'application/x-www-form-urlencoded; charset=UTF-8',
-                'X-CSRF-Token': token,
-                'X-Requested-With': 'XMLHttpRequest'
-            },
-            body
-        });
-
-        if (
-            !response.ok ||
-            new URL(
-                response.url,
-                location.origin
-            ).pathname.includes('sign_in')
-        ) {
-            throw Error(
-                `Änderung fehlgeschlagen: HTTP ${response.status}`
-        );
-        }
+        await requestExtensionToggle(s, token);
 
         // Nach der Änderung den tatsächlichen Status
         // aus der Einzelgebäude-API kontrollieren.
@@ -4211,130 +3940,17 @@ ${p.ready.length ? '' : 'disabled'}
     }
 
 
-    async function personnelServerBuilding(id) {
-        const response = await fetch(
-            `/api/buildings/${encodeURIComponent(id)}`,
-            {
-                credentials: 'same-origin',
-                cache: 'no-store',
-                headers: { Accept: 'application/json' }
-            }
-        );
 
-        if (!response.ok) {
-            throw Error(`Gebäude-API: HTTP ${response.status}`);
-        }
 
-        const data = await response.json();
-        const building = data.result ?? data;
-
-        if (String(building.id) !== String(id)) {
-            throw Error('Falsche Gebäude-ID zurückgegeben');
-        }
-
-        return building;
-    }
-
-    async function personnelWriteTarget(id, target) {
-        const token = document.querySelector(
-            'meta[name="csrf-token"]'
-        )?.content;
-
-        if (!token) throw Error('CSRF-Token fehlt');
-
-        const body = new URLSearchParams({
-            utf8: '✓',
-            _method: 'put',
-            authenticity_token: token,
-            'building[personal_count_target]': String(target)
-        });
-
-        const response = await fetch(
-            `/buildings/${encodeURIComponent(id)}` +
-            '?personal_count_target_only=1',
-            {
-                method: 'POST',
-                credentials: 'same-origin',
-                redirect: 'follow',
-                headers: {
-                    'Content-Type':
-                    'application/x-www-form-urlencoded; charset=UTF-8',
-                    'X-CSRF-Token': token,
-                    'X-Requested-With': 'XMLHttpRequest'
-                },
-                body
-            }
-        );
-
-        if (
-            !response.ok ||
-            new URL(response.url).pathname.includes('sign_in')
-        ) {
-            throw Error(
-                `Personalziel speichern: HTTP ${response.status}`
-            );
-        }
-    }
-
-    async function personnelWritePhase(id, days) {
-        const numericId = Number(id);
-
-        if (
-            !Number.isSafeInteger(numericId) ||
-            numericId <= 0 ||
-            ![1, 2, 3].includes(days)
-        ) {
-            throw new Error(
-                'Ungültige Gebäude-ID oder Werbedauer'
-            );
-        }
-
-        // Spielinterne Aktion zum Start einer
-        // manuellen Personalwerbephase.
-        const response = await fetch(
-            `/buildings/${numericId}/hire_do/${days}`,
-            {
-                method: 'GET',
-                credentials: 'same-origin',
-                cache: 'no-store',
-                redirect: 'follow'
-            }
-        );
-
-        if (
-            !response.ok ||
-            new URL(response.url)
-            .pathname.includes('sign_in')
-        ) {
-            throw new Error(
-                `Werbephase konnte nicht gestartet werden: ` +
-                `HTTP ${response.status}`
-        );
-        }
-    }
 
     async function personnelWriteAuto(id) {
         if (personnelPremium() !== true) {
             throw Error('Premiumstatus nicht bestätigt');
         }
 
-        const response = await fetch(
-            `/buildings/${encodeURIComponent(id)}/hire_do/automatic`,
-            {
-                credentials: 'same-origin',
-                cache: 'no-store',
-                redirect: 'follow'
-            }
-        );
+        await requestPersonnelAuto(id);
 
-        if (
-            !response.ok ||
-            new URL(response.url).pathname.includes('sign_in')
-        ) {
-            throw Error(
-                `Automatische Werbung: HTTP ${response.status}`
-            );
-        }
+
     }
 
 
@@ -5928,74 +5544,10 @@ ${p.ready.length ? '' : 'disabled'}
     let v24NeedsReload = false;
     let v24Message = '';
 
-    const v24Bool = value =>
-    value === true || value === 'true' ||
-          value === '1' || value === 1;
 
-    async function v24JSON(url) {
-        const response = await fetch(url, {
-            credentials: 'same-origin',
-            cache: 'no-store',
-            headers: { Accept: 'application/json' }
-        });
 
-        if (!response.ok) {
-            throw Error(`HTTP ${response.status}: ${url}`);
-        }
 
-        const data = await response.json();
-        return data?.result ?? data;
-    }
 
-    async function v24Building(id) {
-        const numericId = Number(id);
-
-        if (!Number.isSafeInteger(numericId) || numericId <= 0) {
-            throw Error('Ungültige Gebäude-ID');
-        }
-
-        const result = await v24JSON(
-            `/api/buildings/${numericId}`
-        );
-
-        if (String(result?.id) !== String(id)) {
-            throw Error(
-                'Gebäude-ID der API-Antwort stimmt nicht überein'
-            );
-        }
-
-        return result;
-    }
-
-    async function v24Vehicle(id) {
-        const numericId = Number(id);
-
-        if (!Number.isSafeInteger(numericId) || numericId <= 0) {
-            throw Error('Ungültige Fahrzeug-ID');
-        }
-
-        const result = await v24JSON(
-            `/api/vehicles/${numericId}`
-        );
-
-        if (String(result?.id) !== String(id)) {
-            throw Error(
-                'Fahrzeug-ID der API-Antwort stimmt nicht überein'
-            );
-        }
-
-        const status =
-              result.fms_real ?? result.fms ?? result.state;
-
-        if (
-            status == null ||
-            !Number.isFinite(Number(status))
-        ) {
-            throw Error('FMS-Status konnte nicht gelesen werden');
-        }
-
-        return Number(status);
-    }
 
     async function v24Verify(check, expected) {
         for (let i = 0; i < 4; i++) {
@@ -6009,123 +5561,6 @@ ${p.ready.length ? '' : 'disabled'}
         return false;
     }
 
-    // Normales Spielformular laden und nur die gewünschte
-    // Checkbox verändern. Alle anderen Felder bleiben erhalten.
-    async function v24SubmitBuildingField(
-    id, field, target, before
-    ) {
-        const edit = await fetch(
-            `/buildings/${encodeURIComponent(id)}/edit`,
-            {
-                credentials: 'same-origin',
-                cache: 'no-store'
-            }
-        );
-
-        if (!edit.ok) {
-            throw Error(
-                `Bearbeitungsseite: HTTP ${edit.status}`
-            );
-        }
-
-        const html = await edit.text();
-        const doc = new DOMParser().parseFromString(
-            html, 'text/html'
-        );
-
-        const inputs = [...doc.querySelectorAll('input')]
-        .filter(input => input.name === field);
-
-        const checkbox = inputs.find(
-            input => input.type === 'checkbox'
-        );
-
-        const hidden = inputs.find(
-            input => input.type === 'hidden'
-        );
-
-        const form = checkbox?.form;
-
-        if (!form || !hidden) {
-            throw Error(
-                'Erwartetes Bearbeitungsformular nicht gefunden'
-            );
-        }
-
-        const enabledValue = v24Bool(checkbox.value);
-        const hiddenValue = v24Bool(hidden.value);
-
-        if (enabledValue === hiddenValue) {
-            throw Error('Formularwerte sind nicht eindeutig');
-        }
-
-        const formCurrent = checkbox.checked
-        ? enabledValue : hiddenValue;
-
-        if (formCurrent !== before) {
-            throw Error(
-                'Formular und API widersprechen sich. ' +
-                'Kein Schreibzugriff.'
-            );
-        }
-
-        checkbox.checked = enabledValue === target;
-
-        const action = new URL(
-            form.getAttribute('action') ||
-            `/buildings/${id}`,
-            location.origin
-        );
-
-        const allowedPath = new RegExp(
-            `^/buildings/${id}(?:/edit)?$`
-        );
-
-        if (
-            action.origin !== location.origin ||
-            !allowedPath.test(action.pathname)
-        ) {
-            throw Error(
-                'Unerwartete Formularadresse: ' +
-                'Schreibaktion abgebrochen'
-            );
-        }
-
-        if (form.method.toUpperCase() !== 'POST') {
-            throw Error('Unbekannte Formularmethode');
-        }
-
-        const token = document.querySelector(
-            'meta[name="csrf-token"]'
-        )?.content;
-
-        if (!token) {
-            throw Error('CSRF-Token fehlt');
-        }
-
-        const response = await fetch(
-            action.pathname + action.search,
-            {
-                method: 'POST',
-                credentials: 'same-origin',
-                redirect: 'follow',
-                headers: {
-                    'X-CSRF-Token': token
-                },
-                body: new FormData(form)
-            }
-        );
-
-        if (
-            !response.ok ||
-            new URL(response.url)
-            .pathname.includes('sign_in')
-        ) {
-            throw Error(
-                `Speichern fehlgeschlagen: HTTP ${response.status}`
-            );
-        }
-    }
 
     async function v24ChangeBuilding(id, field, target) {
         const local = state.data.byBuilding.get(String(id));
@@ -6180,28 +5615,7 @@ ${p.ready.length ? '' : 'disabled'}
 
 
         if (field === 'enabled') {
-            // Einheitlicher Aktivierungsschalter für alle Gebäude,
-            // einschließlich Leitstellen.
-            const response = await fetch(
-                `/buildings/${encodeURIComponent(id)}/active`,
-                {
-                    method: 'GET',
-                    credentials: 'same-origin',
-                    cache: 'no-store',
-                    redirect: 'follow'
-                }
-            );
-
-            if (
-                !response.ok ||
-                new URL(response.url)
-                .pathname.includes('sign_in')
-            ) {
-                throw new Error(
-                    `Gebäude-Umschaltung fehlgeschlagen: ` +
-                    `HTTP ${response.status}`
-        );
-            }
+            await requestBuildingToggle(id);
 
         } else if (field === 'generate_own_missions') {
             // Nur der eigene Leitstellenbereich wird
@@ -6275,24 +5689,7 @@ ${p.ready.length ? '' : 'disabled'}
             );
         }
 
-        const response = await fetch(
-            `/vehicles/${encodeURIComponent(id)}/set_fms/${target}`,
-            {
-                credentials: 'same-origin',
-                cache: 'no-store'
-            }
-        );
-
-        if (
-            !response.ok ||
-            new URL(response.url)
-            .pathname.includes('sign_in')
-        ) {
-            throw Error(
-                `FMS-Umschaltung fehlgeschlagen: ` +
-                `HTTP ${response.status}`
-            );
-        }
+        await requestVehicleStatus(id, target);
 
         const confirmed = await v24Verify(
             () => v24Vehicle(id),
@@ -6851,17 +6248,7 @@ ${p.ready.length ? '' : 'disabled'}
         pending: null, message: ''
     };
 
-    function towId(value) {
-        return Number.isSafeInteger(Number(value)) && Number(value) > 0
-            ? String(Number(value)) : null;
-    }
 
-    function trailerAssignment(v) {
-        return {
-            tow: towId(v.tractive_vehicle_id),
-            random: typeof v.tractive_random === 'boolean' ? v.tractive_random : null
-        };
-    }
 
     function isManagedTrailer(meta) {
         // isTrailer umfasst laut LSSM auch Abrollbehälter.
@@ -7109,29 +6496,7 @@ ${p.ready.length ? '' : 'disabled'}
         $('#lssstat-content').scrollTop = 0;
     }
 
-    async function trailerJSON(url) {
-        const response = await fetch(url,{credentials:'same-origin',cache:'no-store',
-                                          signal:AbortSignal.timeout(30000),headers:{Accept:'application/json'}});
-        if (!response.ok) throw Error(`HTTP ${response.status}`);
-        return response.json();
-    }
 
-    async function trailerLiveStation(id) {
-        const result = await trailerJSON(`/api/v2/buildings/${encodeURIComponent(id)}/vehicles`);
-        const list = Array.isArray(result) ? result : result.result;
-        if (!Array.isArray(list) || result.paging?.next_page || result.pagination?.next_page ||
-            (result.paging?.count_total != null && Number(result.paging.count_total) !== list.length) ||
-            (result.pagination?.count_total != null && Number(result.pagination.count_total) !== list.length)) {
-            throw Error('Wachenbestand nicht vollständig lesbar');
-        }
-        const seen = new Set();
-        for (const v of list) {
-            const vid = towId(v.id);
-            if (!vid || seen.has(vid) || String(v.building_id)!==id) throw Error('Ungültiger Wachenbestand');
-            seen.add(vid);
-        }
-        return list;
-    }
 
     function sameTrailerAssignment(a,b) { return a.random === b.random && a.tow === b.tow; }
 
@@ -7158,31 +6523,6 @@ ${p.ready.length ? '' : 'disabled'}
             throw Error('Zugfahrzeug inzwischen belegt');
     }
 
-    async function trailerWrite(plan) {
-        const token = document.querySelector('meta[name="csrf-token"]')?.content;
-        if (!token) throw Error('CSRF-Token fehlt');
-        const body = new URLSearchParams();
-        body.set('_method','put');
-        body.set('authenticity_token',token);
-        body.set('vehicle[tractive_random]',plan.target.random?'1':'0');
-        // Feste Zuordnung ist durch die Referenz belegt; Zufallsmodus separat prüfen.
-        if (!plan.target.random) body.set('vehicle[tractive_vehicle_id]',plan.target.tow);
-        const response = await fetch(`/vehicles/${encodeURIComponent(plan.id)}`,{
-            method:'POST',credentials:'same-origin',redirect:'follow',signal:AbortSignal.timeout(30000),
-            headers:{'Content-Type':'application/x-www-form-urlencoded; charset=UTF-8','X-CSRF-Token':token,'X-Requested-With':'XMLHttpRequest'},body
-        });
-        if (!response.ok || new URL(response.url).pathname.includes('sign_in')) throw Error(`Speichern: HTTP ${response.status}`);
-        for (let attempt=0;attempt<4;attempt++) {
-            await sleep(450);
-            const data = await trailerJSON(`/api/v2/vehicles/${encodeURIComponent(plan.id)}`);
-            const v = data.result ?? data;
-            if (String(v.id)!==plan.id || String(v.building_id)!==plan.buildingId || String(v.vehicle_type)!==plan.typeId)
-                throw Error('Fahrzeugidentität nicht bestätigt');
-            const assignment = trailerAssignment(v);
-            if (assignment.random===plan.target.random && (plan.target.random || assignment.tow===plan.target.tow)) return assignment;
-        }
-        throw Error('Server hat den Zielzustand nicht bestätigt');
-    }
 
     async function trailerConfirm() {
         const plan = trailerUI.pending;
