@@ -262,3 +262,10 @@ export function centerFilterMatches(c, filters) {
     return (filters.center === 'all' || c.enabled === (filters.center === 'active')) &&
         (filters.own === 'all' || c.ownMissions === (filters.own === 'yes'));
 }
+
+export const extStatus = s =>
+    !s.available
+    ? 'Im Bau'
+    : s.enabled
+    ? 'Aktiv'
+    : 'Deaktiviert';
