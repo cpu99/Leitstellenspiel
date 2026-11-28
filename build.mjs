@@ -1,64 +1,57 @@
-import { build } from 'esbuild';
-import { readFile } from 'node:fs/promises';
+import { build } from "esbuild";
+import { readFile } from "node:fs/promises";
 
 // ==========================================
 // PROJEKTKONFIGURATION
 // ==========================================
 
-const VERSION = '3.0.0-dev.4';
+const VERSION = "3.0.0-dev.5";
 
 // ==========================================
 // USERSCRIPT-METADATEN
 // ==========================================
 
-const originalHeader = await readFile(
-    'src/userscript-header.txt',
-    'utf8'
-);
+const originalHeader = await readFile("src/userscript-header.txt", "utf8");
 
 const header = originalHeader
-    .replace(
-        /^\/\/\s+@name[ \t]+.*$/m,
-        '// @name         LSS Dashboard (Entwicklung)'
-    )
-    .replace(
-        /^\/\/\s+@version[ \t]+.*$/m,
-        `// @version      ${VERSION}`
-    )
-    .replace(
-        /^\/\/\s+@namespace[ \t]+.*$/m,
-        '// @namespace    local.lss.dashboard.dev'
-    )
-    .replace(
-        /^\/\/[ \t]+@(updateURL|downloadURL)[ \t]+.*(?:\r?\n|$)/gm,
-        ''
-    );
+  .replace(
+    /^\/\/\s+@name[ \t]+.*$/m,
+    "// @name         LSS Dashboard (Entwicklung)",
+  )
+  .replace(/^\/\/\s+@version[ \t]+.*$/m, `// @version      ${VERSION}`)
+  .replace(
+    /^\/\/\s+@namespace[ \t]+.*$/m,
+    "// @namespace    local.lss.dashboard.dev",
+  )
+  .replace(/^\/\/[ \t]+@(updateURL|downloadURL)[ \t]+.*(?:\r?\n|$)/gm, "");
 
 // ==========================================
 // BUILD
 // ==========================================
 
 await build({
-    entryPoints: ['src/app.js'],
+  entryPoints: ["src/app.js"],
 
-    outfile: 'dist/management.user.js',
+  outfile: "dist/management.user.js",
 
-    bundle: true,
-    format: 'iife',
-    platform: 'browser',
-    target: 'esnext',
+  bundle: true,
+  format: "iife",
+  platform: "browser",
+  target: "esnext",
 
-    minify: false,
-    charset: 'utf8',
-    legalComments: 'inline',
+  loader: {
+    ".css": "text",
+  },
 
-    banner: {
-        js: header.trimEnd()
-    },
+  minify: false,
+  charset: "utf8",
+  legalComments: "inline",
 
-    logLevel: 'info'
+  banner: {
+    js: header.trimEnd(),
+  },
+
+  logLevel: "info",
 });
 
-console.log(
-    `Build erfolgreich: Version ${VERSION}`
-);
+console.log(`Build erfolgreich: Version ${VERSION}`);
