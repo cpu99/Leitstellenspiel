@@ -1,14 +1,15 @@
-
 // ==UserScript==
 // @name         LSS Statistik-Dashboard
 // @license      MIT
-// @version      2.6.0
+// @version      2.9.0
 // @author       cpu99 x ChatGPT
-// @description  Statistik-Dashboard und Fahrzeug- & Gebäudemanager mit Statusverwaltung und Personalverwalter, Filtern und Diagrammen
+// @description  Statistik-Dashboard und Fahrzeug- & Gebäudemanager mit Statusverwaltung und Personalverwalter, Anhängerzuweisung, Filtern und Diagrammen
 // @namespace    local.lss.statistics
 // @match        https://www.leitstellenspiel.de/
 // @match        https://leitstellenspiel.de/
 // @grant        GM_xmlhttpRequest
+// @grant        GM_getValue
+// @grant        GM_setValue
 // @connect      api.lss-manager.de
 // @run-at       document-idle
 // @updateURL    https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/LSS-Statistik-Dashboard.user.js
@@ -63,6 +64,59 @@
     const MIN_CHART_COUNT = 10; // Unterhalb dieser Anzahl werden Typen als „Sonstige“ zusammengefasst.
     const PAGE_LIMIT = 4000; // Maximale Anzahl der Datensätze pro API-Abfrage. maximal 8.000 je kleiner die Zahl, desto geringer das Risiko eines Timeouts
     const PAGE_ROWS = 100; // Anzahl der sichtbaren Tabellenzeilen pro Seite.
+    // ==========================================
+    // STANDARD-PERSONALSTÄRKEN
+    // ==========================================
+
+    const PERSONNEL_STORAGE_KEY = 'personnel_defaults';
+
+    const PERSONNEL_FALLBACK = 80;
+
+    // Voreinstellungen bei erstmaliger Installation
+    const INITIAL_PERSONNEL_DEFAULTS = {
+        0: 200, //Feuerwache
+        18: 120, //Feuerwache (Klein)
+        2: 80, // Rettungswache
+        5: 40, //Rettungshubschrauberstation
+        12: 140, //Schnelleinsatzgruppe (SEG)
+        15: 50, //Wasserrettung
+        20: 80, //Rettungswache (Klein)
+        21: 35, // Rettungshundestaffel
+        25: 100, //Bergrettungswache
+        26: 30, //Seenotrettungswache
+        28: 30, //Hubschrauberstation (Seenotrettung)
+
+        6: 400, //Polizeiwache
+        11: 300, //Bereitschaftspolizei
+        13: 30, //Polizeihubschrauberstation
+        17: 300, //Polizeisondereinheiten
+        19: 400, //Polizeiwache (Klein)
+        24: 100, //Reitersteffel
+        29: 300, //Autobahnpoliezei
+
+        9: 200, //THW
+    };
+
+    function loadPersonnelDefaults() {
+        const saved = GM_getValue(
+            PERSONNEL_STORAGE_KEY,
+            {}
+        );
+
+        const result = {
+            ...INITIAL_PERSONNEL_DEFAULTS
+        };
+
+        for (const [id, value] of Object.entries(saved || {})) {
+            const n = Number(value);
+
+            if (Number.isSafeInteger(n) && n > 0) {
+                result[id] = n;
+            }
+        }
+
+        return result;
+    }
 
     // Pause nach jeder erfolgreichen Schreibaktion
     const ACTION_DELAY_MS = 200; // 200 ms müssen mind. vorhanden sein, siehe Forum
@@ -120,7 +174,9 @@
         personnelCenter: 'all',
         personnelType: 'all',
         personnelFilter: 'all',
-        personnelTarget: 80,
+        personnelTarget: null,
+        personnelDefaults: loadPersonnelDefaults(),
+        personnelDefaultsOpen: false,
         personnelPhase: 3,
         personnelPending: null,
         personnelMessage: '',
@@ -629,9 +685,84 @@
    stroke:var(--panel)!important;
    stroke-width:2px!important;
  }
+
+ /* ==========================================
+   AUSBAUSTUFEN
+   ========================================== */
+
+#lssstat-root .level-info {
+    min-width: 65px !important;
+    max-width: 120px !important;
+}
+
+#lssstat-root .level-text {
+    font-size: 15px !important;
+    font-weight: 600 !important;
+    white-space: nowrap !important;
+}
+
+#lssstat-root .level-track {
+    width: 100% !important;
+    height: 6px !important;
+    margin-top: 5px !important;
+    background: var(--line) !important;
+    border-radius: 4px !important;
+    overflow: hidden !important;
+}
+
+#lssstat-root .level-fill {
+    height: 100% !important;
+    background: var(--red) !important;
+    border-radius: 4px !important;
+}
+
+#lssstat-root .level-fill.complete {
+    background: #47986c !important;
+}
  /* ==========================================
    PERSONALVERWALTUNG
    ========================================== */
+
+#lssstat-root .personnel-defaults {
+    border: 1px solid var(--line) !important;
+    background: var(--panel) !important;
+    border-radius: 9px !important;
+    padding: 12px 15px !important;
+    margin: 12px 0 !important;
+}
+
+#lssstat-root .personnel-defaults summary {
+    font-size: 16px !important;
+    font-weight: 600 !important;
+    cursor: pointer !important;
+    user-select: none !important;
+}
+
+#lssstat-root .personnel-defaults-content {
+    margin-top: 15px !important;
+}
+
+#lssstat-root .personnel-defaults-table {
+    max-width: 700px !important;
+}
+
+#lssstat-root .personnel-defaults-table td {
+    vertical-align: middle !important;
+    padding: 6px 12px !important;
+    font-size: 16px !important;
+}
+
+#lssstat-root .personnel-defaults-table input {
+    width: 110px !important;
+}
+
+#lssstat-root .personnel-defaults-footer {
+    display: flex !important;
+    align-items: center !important;
+    flex-wrap: wrap !important;
+    gap: 12px !important;
+    margin-top: 12px !important;
+}
 
 #lssstat-root .lssstat-personnel-table {
     min-width: 1100px !important;
@@ -827,6 +958,7 @@
 
     $('#lssstat-search').oninput = e => {
         state.search = e.target.value;
+        trailerUI.pending = null;
         state.page = 0;
         render();
     };
@@ -1046,6 +1178,7 @@
         const centers = new Map();
         const extensions = new Map();
         const vehicleByType = new Map();
+        const vehicleById = new Map();
 
         const groups = {
             building: {},
@@ -1066,7 +1199,7 @@
                   `Gebäudetyp ${typeId}`;
 
             const f = FAMILIES[typeId];
-            const org = orgFor(typeId, type);
+            const org = orgFor(typeId);
 
             const familyKey =
                   f?.[0] || `type:${typeId}`;
@@ -1078,6 +1211,30 @@
                 b.small_building === true ||
                 f?.[3]
             );
+
+            // Gebäudetyp für die Ausbaustufen ermitteln.
+            // Kleinwachen besitzen eigene maximale Ausbaustufen.
+
+            const levelType = effectiveBuildingType({typeId, small});
+
+            const rawLevel = b.level;
+
+            const rawMaxLevel =
+                  bmeta[levelType]?.maxLevel;
+
+            const level =
+                  rawLevel != null &&
+                  Number.isInteger(Number(rawLevel)) &&
+                  Number(rawLevel) >= 0
+            ? Number(rawLevel)
+            : null;
+
+            const maxLevel =
+                  rawMaxLevel != null &&
+                  Number.isInteger(Number(rawMaxLevel)) &&
+                  Number(rawMaxLevel) >= 0
+            ? Number(rawMaxLevel)
+            : null;
 
             const center = String(
                 b.leitstelle_building_id ?? 'ohne'
@@ -1095,6 +1252,14 @@
                 familyName,
                 small,
                 center,
+
+                enabled: typeof b.enabled === 'boolean' ? b.enabled : null,
+                ownMissions: typeof b.generate_own_missions === 'boolean' ? b.generate_own_missions : null,
+
+                // Ausbaustufe
+                level,
+                maxLevel,
+
                 vehicles: 0,
 
                 // Personal und Personalwerbung
@@ -1278,6 +1443,7 @@
                 type,
                 typeId,
                 buildingId,
+                assignment: trailerAssignment(v),
                 status:
                 v.fms_real ??
                 v.fms ??
@@ -1286,6 +1452,7 @@
             };
 
             compactVehicles.push(cv);
+            vehicleById.set(cv.id, cv);
 
             if (!vehicleByType.has(typeId)) {
                 vehicleByType.set(typeId, []);
@@ -1322,6 +1489,8 @@
             families: [...families.values()],
             centers: [...centers.values()].map(c => ({
                 ...c,
+                enabled: byBuilding.get(c.id)?.enabled ?? null,
+                ownMissions: byBuilding.get(c.id)?.ownMissions ?? null,
                 name: c.id === 'ohne'
                 ? 'Ohne Leitstellenzuordnung'
                 : byBuilding.get(c.id)?.name ||
@@ -1329,6 +1498,8 @@
      })),
             extensions: [...extensions.values()],
             vehicleByType,
+            vehicleById,
+            vehicleMeta: vmeta,
             compactVehicles,
             groups,
             buildings: buildings.length,
@@ -1344,7 +1515,8 @@
     // ==========================================
 
     async function load() {
-        if (state.loading || state.writing) return;
+        if (state.loading || state.writing || v24Busy) return;
+        trailerUI.pending = null;
 
         state.loading = true;
         state.loadAbort = new AbortController();
@@ -1408,6 +1580,15 @@
 
             state.data = d;
             state.writeNeedsRefresh = false;
+            v24NeedsReload = false;
+            v24Message = '';
+            trailerUI.message = '';
+            state.pending = null;
+            state.personnelPending = null;
+            state.buildingBulkPending = null;
+            const groups = new Set(trailerCatalog(d).groups.map(g => g.key));
+            if (!groups.has(trailerUI.type)) trailerUI.type = 'all';
+            if (!d.centers.some(c => c.id === trailerUI.center)) trailerUI.center = 'all';
             state.detail = null;
             state.page = 0;
 
@@ -1421,6 +1602,7 @@
                 `${fmt(d.vehicles)} Fahrzeuge`
      );
 
+            state.loading = false;
             render();
 
         } catch (e) {
@@ -1454,14 +1636,15 @@
         ['extensions', 'Erweiterungen'],
         ['stations', 'Einzelne Wachen'],
         ['personnel', 'Personalverwaltung'],
+        ['trailers', 'Anhängerzuweisung'],
         ['centers', 'Leitstellenbereiche']
     ];
 
-    function table(headers, body, widths = []) {
+    function table(headers, body, widths = [], tableClass = '') {
         return `
      <div class="tablebox">
-       <table>
-         <colgroup>
+        <table class="${esc(tableClass)}">
+          <colgroup>
            ${headers.map((_, i) => `
              <col style="width:${
                widths[i] ||
@@ -1605,6 +1788,61 @@
        `).join('')}
      </details>
    `;
+    }
+
+    function buildingLevelView(station) {
+        const { level, maxLevel } = station;
+
+        // Gebäude ohne Ausbaustufen
+        if (maxLevel === 0) {
+            return `
+            <span class="muted"
+                title="Keine regulären Ausbaustufen">
+                —
+            </span>
+        `;
+        }
+
+        // Aktuelle Ausbaustufe unbekannt
+        if (level === null) {
+            return '—';
+        }
+
+        // Maximale Ausbaustufe unbekannt
+        if (maxLevel === null) {
+            return `
+            <span title="Maximalstufe unbekannt">
+                ${fmt(level)} / ?
+            </span>
+        `;
+        }
+
+        const complete = level >= maxLevel;
+
+        const percent = Math.max(
+            0,
+            Math.min(100, level / maxLevel * 100)
+        );
+
+        return `
+        <div class="level-info"
+            title="${fmt(Math.max(0, maxLevel - level))}
+                fehlende Ausbaustufen">
+
+            <div class="level-text">
+                ${fmt(level)} / ${fmt(maxLevel)}
+            </div>
+
+            <div class="level-track">
+                <div
+                    class="level-fill
+                        ${complete ? 'complete' : ''}"
+                    style="width:${percent}%"
+                ></div>
+            </div>
+
+        </div>
+    `;
     }
 
     function familyRows() {
@@ -3443,7 +3681,7 @@ ${p.ready.length ? '' : 'disabled'}
 
 
     // ==========================================
-    // PERSONALVERWALTUNG – VERSION 2.6.0
+    // PERSONALVERWALTUNG
     // ==========================================
 
     // ==========================================
@@ -3477,6 +3715,174 @@ ${p.ready.length ? '' : 'disabled'}
             Number(building.typeId ?? building.building_type)
         );
     }
+    function personnelDefault(typeId) {
+        const value = Number(
+            state.personnelDefaults[String(typeId)]
+        );
+
+        return Number.isSafeInteger(value) && value > 0
+            ? value
+        : PERSONNEL_FALLBACK;
+    }
+
+
+    // Effektive Gebäudetyp-ID unter Berücksichtigung
+    // der Unterscheidung zwischen Normal- und Kleinwachen.
+
+    function effectiveBuildingType(station) {
+        const typeId = String(station.typeId);
+
+        if (station.small) {
+            const smallTypes = {
+                '0': '18',
+                '2': '20',
+                '6': '19'
+            };
+
+            return smallTypes[typeId] ?? typeId;
+        }
+
+        return typeId;
+    }
+
+
+    function effectiveBuildingName(station) {
+        const name = station.type;
+
+        if (
+            station.small &&
+            !low(name).includes('kleinwache')
+        ) {
+            return `${name} (Kleinwache)`;
+        }
+
+        return name;
+    }
+
+
+    function personnelDesiredTarget(station) {
+        return state.personnelTarget ??
+            personnelDefault(
+            effectiveBuildingType(station)
+        );
+    }
+
+
+    function personnelTargetInputValue() {
+        if (state.personnelTarget !== null) {
+            return state.personnelTarget;
+        }
+
+        if (state.personnelType !== 'all') {
+            return personnelDefault(state.personnelType);
+        }
+
+        return '';
+    }
+
+
+    function personnelAvailableTypes() {
+        return [
+            ...new Map(
+                state.data.stations
+                .filter(s => supportsPersonnel(s))
+                .map(s => [
+                    effectiveBuildingType(s),
+                    effectiveBuildingName(s)
+                ])
+            ).entries()
+        ].sort((a, b) =>
+               a[1].localeCompare(b[1], 'de')
+              );
+    }
+
+
+    function personnelDefaultsView() {
+        const types = personnelAvailableTypes();
+
+        const disabled =
+              state.writing ||
+              state.loading ||
+              Boolean(state.personnelPending);
+
+        return `
+        <details
+            id="lssstat-personnel-defaults"
+            class="personnel-defaults"
+            ${state.personnelDefaultsOpen ? 'open' : ''}
+        >
+            <summary>
+                ⚙ Standard-Personalstärken
+            </summary>
+
+            <div class="personnel-defaults-content">
+
+                <div class="muted"
+                    style="margin-bottom:12px;font-size:14px">
+
+                    Hinterlege für jeden Gebäudetyp
+                    eine gewünschte Personalstärke.
+                    Die Werte werden automatisch übernommen.
+
+                    Das Speichern verändert keine Wachen
+                    und startet keine Personalwerbung.
+
+                </div>
+
+                <div class="personnel-defaults-table">
+
+                    ${table(
+            [
+                ['Gebäudetyp'],
+                ['Personal-Soll']
+            ],
+
+            types.map(([id, name]) => `
+                            <tr>
+                                <td>${esc(name)}</td>
+
+                                <td>
+                                    <input
+                                        type="number"
+                                        min="1"
+                                        step="1"
+                                        data-personnel-default="${esc(id)}"
+                                        value="${personnelDefault(id)}"
+                                        ${disabled ? 'disabled' : ''}
+                                    >
+                                </td>
+                            </tr>
+                        `).join(''),
+
+            ['70%', '30%']
+        )}
+
+                </div>
+
+                <div class="personnel-defaults-footer">
+
+                    <button
+                        id="lssstat-personnel-defaults-save"
+                        class="primary"
+                        ${disabled ? 'disabled' : ''}
+                    >
+                        Standardwerte speichern
+                    </button>
+
+                    <span class="muted"
+                        style="font-size:14px">
+
+                        Dauerhaft in Tampermonkey gespeichert
+
+                    </span>
+
+                </div>
+
+            </div>
+
+        </details>
+    `;
+    }
 
     function personnelRows() {
         const q = low(state.search.trim());
@@ -3493,10 +3899,10 @@ ${p.ready.length ? '' : 'disabled'}
 
             if (
                 state.personnelType !== 'all' &&
-                s.typeId !== state.personnelType
+                effectiveBuildingType(s) !== state.personnelType
             ) return false;
 
-            const target = Number(state.personnelTarget);
+            const target = personnelDesiredTarget(s);
 
             if (state.personnelFilter === 'different' &&
                 s.personalTarget === target) return false;
@@ -3550,16 +3956,65 @@ ${p.ready.length ? '' : 'disabled'}
         `;
     }
 
+    function personnelTargetSummary(plan) {
+        const groups = new Map();
+
+        for (const id of plan.ids) {
+            const station = state.data.byBuilding.get(id);
+
+            if (!station) continue;
+
+            const target = plan.targets[id];
+            const key =`${effectiveBuildingType(station)}:${target}`;
+
+            if (!groups.has(key)) {
+                groups.set(key, {
+                    name: effectiveBuildingName(station),
+                    target,
+                    count: 0
+                });
+            }
+
+            groups.get(key).count++;
+        }
+
+        return table(
+            [
+                ['Gebäudetyp'],
+                ['Anzahl Wachen', true],
+                ['Neues Soll', true]
+            ],
+
+            [...groups.values()]
+            .sort((a, b) =>
+                  a.name.localeCompare(b.name, 'de') ||
+                  a.target - b.target
+                 )
+            .map(g => `
+                <tr>
+                    <td>${esc(g.name)}</td>
+                    <td class="num">${fmt(g.count)}</td>
+                    <td class="num">${fmt(g.target)}</td>
+                </tr>
+            `).join(''),
+
+            ['50%', '25%', '25%']
+        );
+    }
+
     function personnelView() {
         const rows = personnelRows();
 
         const validTarget =
-              Number.isSafeInteger(Number(state.personnelTarget)) &&
-              Number(state.personnelTarget) > 0;
+              state.personnelTarget === null ||
+              (
+                  Number.isSafeInteger(state.personnelTarget) &&
+                  state.personnelTarget > 0
+              );
 
         const needTarget = rows.filter(s =>
                                        validTarget &&
-                                       s.personalTarget !== Number(state.personnelTarget)
+                                       s.personalTarget !== personnelDesiredTarget(s)
                                       );
 
         const needAuto = rows.filter(s =>
@@ -3577,13 +4032,7 @@ ${p.ready.length ? '' : 'disabled'}
               state.writeNeedsRefresh ||
               (typeof v24Busy !== 'undefined' && v24Busy);
 
-        const types = [
-            ...new Map(
-                state.data.stations
-                .filter(s => s.typeId !== '7')
-                .map(s => [s.typeId, s.type])
-            ).entries()
-        ].sort((a, b) => a[1].localeCompare(b[1], 'de'));
+        const types = personnelAvailableTypes();
 
         const centers = state.data.centers
         .slice()
@@ -3605,6 +4054,7 @@ ${p.ready.length ? '' : 'disabled'}
                 Die Änderungen werden nach jeder Aktion
                 vom Server überprüft.
             </div>
+            ${personnelDefaultsView()}
 
             <div class="toolbar" style="margin:12px 0">
                 <label>
@@ -3632,7 +4082,7 @@ ${p.ready.length ? '' : 'disabled'}
             state.personnelFilter,
             [
                 ['all', 'Alle Wachen'],
-                ['different', 'Soll weicht vom Eingabewert ab'],
+                ['different', 'Soll weicht vom Zielwert ab'],
                 ['missing', 'Kein Personal-Soll'],
                 ['under', 'Personal unter aktuellem Soll'],
                 ['noauto', 'Automatische Werbung aus']
@@ -3643,16 +4093,26 @@ ${p.ready.length ? '' : 'disabled'}
 
             <div class="toolbar" style="margin:12px 0">
                 <label>
-                    Gewünschtes Personal-Soll:
-                    <input
-                        id="lssstat-personnel-target"
-                        type="number"
-                        min="1"
-                        step="1"
-                        value="${esc(state.personnelTarget)}"
-                        style="width:110px"
-                    >
-                </label>
+    Gewünschtes Personal-Soll:
+
+    <input
+        id="lssstat-personnel-target"
+        type="number"
+        min="1"
+        step="1"
+        value="${esc(personnelTargetInputValue())}"
+        placeholder="Je Typ"
+        style="width:110px"
+    >
+</label>
+
+<button
+    id="lssstat-personnel-use-defaults"
+    ${disabled || state.personnelTarget === null
+            ? 'disabled' : ''}
+>
+    Standardwerte
+</button>
 
                 <button
                     id="lssstat-personnel-bulk-target"
@@ -3733,9 +4193,9 @@ ${p.ready.length ? '' : 'disabled'}
                     <p>
                         ${pending.action === 'target'
             ? `Personal-Soll von
-       <b>${fmt(pending.ids.length)}</b>
-       Wachen auf
-       <b>${fmt(pending.value)}</b> setzen.`
+   <b>${fmt(pending.ids.length)}</b>
+   Wachen entsprechend den ausgewählten
+   Zielwerten anpassen.`
     : pending.action === 'auto'
             ? `Automatische Werbung bei
            <b>${fmt(pending.ids.length)}</b>
@@ -3744,7 +4204,10 @@ ${p.ready.length ? '' : 'disabled'}
            <b>${fmt(pending.ids.length)}</b>
            Wachen für
            <b>${pending.value} Tage</b> starten.`}
-                    </p>
+                               </p>
+                               ${pending.action === 'target'
+            ? personnelTargetSummary(pending)
+        : ''}
 
                     <p class="muted">
                         Die Auswahl ist eingefroren.
@@ -3812,14 +4275,17 @@ ${p.ready.length ? '' : 'disabled'}
                             <td>
                                 <div class="actions">
                                     <button
-                                        data-person-target="${esc(s.id)}"
-                                        ${disabled || !validTarget ||
-                    s.personalTarget ===
-                    Number(state.personnelTarget)
+    data-person-target="${esc(s.id)}"
+
+    ${disabled ||
+                    !validTarget ||
+                    s.personalTarget === personnelDesiredTarget(s)
                     ? 'disabled' : ''}
-                                    >
-                                        Soll setzen
-                                    </button>
+
+    title="Personal-Soll auf ${fmt(personnelDesiredTarget(s))} setzen"
+>
+    Soll auf ${fmt(personnelDesiredTarget(s))}
+</button>
 
                                     <button
                                         data-person-auto="${esc(s.id)}"
@@ -3848,7 +4314,8 @@ ${p.ready.length ? '' : 'disabled'}
                     `;
             }).join(''),
 
-            ['26%', '18%', '16%', '16%', '24%']
+            ['26%', '18%', '16%', '16%', '24%'],
+            'lssstat-personnel-table'
         )}
 
             ${pageCtl}
@@ -3879,11 +4346,12 @@ ${p.ready.length ? '' : 'disabled'}
             return;
         }
 
-        const target = Number(state.personnelTarget);
+        const target = state.personnelTarget;
         const phase = Number(state.personnelPhase);
 
         if (
             action === 'target' &&
+            target !== null &&
             (!Number.isSafeInteger(target) || target <= 0)
         ) {
             state.personnelMessage =
@@ -3916,7 +4384,7 @@ ${p.ready.length ? '' : 'disabled'}
             }
 
             if (action === 'target') {
-                return s.personalTarget !== target;
+                return s.personalTarget !== personnelDesiredTarget(s);
             }
 
             if (action === 'auto') {
@@ -3935,9 +4403,21 @@ ${p.ready.length ? '' : 'disabled'}
         state.personnelPending = {
             action,
             ids: selected,
-            value:
-            action === 'target' ? target :
-            action === 'phase' ? phase : null
+
+            value: action === 'phase'
+            ? phase
+            : null,
+
+            targets: action === 'target'
+            ? Object.fromEntries(
+                selected.map(id => [
+                    id,
+                    personnelDesiredTarget(
+                        state.data.byBuilding.get(id)
+                    )
+                ])
+            )
+            : null
         };
 
         render();
@@ -4142,6 +4622,13 @@ ${p.ready.length ? '' : 'disabled'}
 
                 if (plan.action === 'target') {
                     const current = server.personal_count_target;
+                    const target = plan.targets?.[id];
+
+                    if (!Number.isSafeInteger(target) || target <= 0) {
+                        throw new Error(
+                            'Ungültiges Personalziel für diese Wache'
+                        );
+                    }
 
                     if (
                         current == null ||
@@ -4152,12 +4639,12 @@ ${p.ready.length ? '' : 'disabled'}
                         );
                     }
 
-                    if (Number(current) === plan.value) {
+                    if (Number(current) === target) {
                         skip = true;
                     } else {
                         await personnelWriteTarget(
                             id,
-                            plan.value
+                            target
                         );
                     }
 
@@ -4230,7 +4717,7 @@ ${p.ready.length ? '' : 'disabled'}
                     if (plan.action === 'target') {
                         matches =
                             Number(check.personal_count_target) ===
-                            plan.value;
+                            plan.targets[id];
 
                     } else if (plan.action === 'auto') {
                         matches =
@@ -4357,7 +4844,7 @@ ${p.ready.length ? '' : 'disabled'}
        <button
          data-tab="${id}"
          class="${state.tab === id ? 'active' : ''}"
-         ${state.writing ? 'disabled' : ''}
+         ${state.writing || v24Busy ? 'disabled' : ''}
        >${n}</button>
      `
    ).join('');
@@ -4368,8 +4855,7 @@ ${p.ready.length ? '' : 'disabled'}
             state.writing;
 
         $('#lssstat-load').disabled =
-            state.loading ||
-            state.writing;
+            state.loading || state.writing || v24Busy;
 
         if (!state.data) {
             content.innerHTML = `
@@ -4418,20 +4904,12 @@ ${p.ready.length ? '' : 'disabled'}
         if (state.pending) {
             html += writeDialog();
         }
-        // Personalverwaltung
-        if (state.tab === 'personnel') {
+        // Personal- und Anhängerverwaltung
+        if (state.tab === 'trailers') {
+            html += trailerView();
+        } else if (state.tab === 'personnel') {
             html += personnelView();
-            html = html.replace(
-                '<div class="tablebox">',
-                '<div class="tablebox lssstat-personnel-table">'
-            );
 
-            // Gebäudetyp-Detailansicht
-        } else if (
-            state.tab === 'buildingtypes' &&
-            state.detail?.kind === 'building'
-        ) {
-            html += buildingTypeDetail();
             // Gebäudetyp-Detailansicht
         } else if (
             state.tab === 'buildingtypes' &&
@@ -4530,16 +5008,16 @@ ${p.ready.length ? '' : 'disabled'}
             }
 
             if (state.tab === 'stations') {
-                rows = d.stations
+                rows = d.stations.filter(stationFilterMatches)
                     .map(s => ({
                     ...s,
                     count: s.vehicles
                 }))
-                    .sort((a, b) => b.count - a.count);
+                    .sort(compareStations);
             }
 
             if (state.tab === 'centers') {
-                rows = d.centers
+                rows = d.centers.filter(centerFilterMatches)
                     .map(c => ({
                     ...c,
                     count: c.vehicles
@@ -4559,11 +5037,6 @@ ${p.ready.length ? '' : 'disabled'}
          ${esc(d.loadedAt.toLocaleString('de-DE'))}
        </div>
      `;
-
-            // ======================================
-            // GEBÄUDETYPEN
-            // ======================================
-
 
             // ======================================
             // GEBÄUDETYPEN
@@ -4741,13 +5214,9 @@ ${p.ready.length ? '' : 'disabled'}
             if (state.tab === 'stations') {
                 html += table(
                     [
-                        ['Wache'],
-                        ['Gebäudetyp'],
-                        ['Organisation'],
-                        ['Fahrzeuge', true],
-                        ['Personal Ist / Soll', true],
-                        ['Personalwerbung'],
-                        ['Zusammensetzung']
+                        ['Wache'], ['Gebäudetyp'], ['Ausbaustufe'],
+                        ['Fahrzeuge', true], ['Personal Ist / Soll', true],
+                        ['Personalwerbung'], ['Zusammensetzung'], ['Aktivstatus']
                     ],
 
                     items.map(r => {
@@ -4776,14 +5245,9 @@ ${p.ready.length ? '' : 'disabled'}
                 <tr>
                     <td>${hrefB(r)}</td>
 
-                    <td>
-                        ${esc(r.type)}
-                        ${r.small
-                            ? ' (Kleinwache)'
-                        : ''}
-                    </td>
+                    <td>${esc(effectiveBuildingName(r))}</td>
 
-                    <td>${esc(r.org)}</td>
+                    <td>${buildingLevelView(r)}</td>
 
                     <td class="num">
                         ${fmt(r.count)}
@@ -4807,11 +5271,12 @@ ${p.ready.length ? '' : 'disabled'}
                             'Fahrzeuge'
                         )}
                     </td>
+                    <td>${v24Button('building', r.id, r.name, r.enabled)}</td>
                 </tr>
             `;
                     }).join(''),
 
-                    ['19%','13%','9%','7%','13%','17%','22%']
+                    ['24%','16%','10%','7%','12%','12%','11%','8%']
                 );
             }
 
@@ -4826,7 +5291,7 @@ ${p.ready.length ? '' : 'disabled'}
                         ['Leitstellenbereich'],
                         ['Gebäude', true],
                         ['Fahrzeuge', true],
-                        ['Zusammensetzung']
+                        ['Zusammensetzung'], ['Aktivstatus'], ['Eigener Bereich']
                     ],
 
                     items.map(r => `
@@ -4862,10 +5327,12 @@ ${p.ready.length ? '' : 'disabled'}
                         'Fahrzeuge'
                     )}
              </td>
+             <td>${r.id === 'ohne' ? '—' : v24Button('building', r.id, r.name, r.enabled)}</td>
+             <td>${r.id === 'ohne' ? '—' : v24Button('own', r.id, r.name, r.ownMissions)}</td>
            </tr>
          `).join(''),
 
-                    ['41%', '14%', '14%', '31%']
+                    ['25%', '9%', '9%', '25%', '16%', '16%']
                 );
             }
 
@@ -4874,6 +5341,7 @@ ${p.ready.length ? '' : 'disabled'}
 
         content.innerHTML = html;
         bind();
+        v24Decorate();
     }
 
     // ==========================================
@@ -4882,6 +5350,115 @@ ${p.ready.length ? '' : 'disabled'}
 
     function bind() {
         const c = $('#lssstat-content');
+        if (state.tab === 'trailers') bindTrailers(c);
+
+        // ==========================================
+        // STANDARD-PERSONALSTÄRKEN
+        // ==========================================
+
+        // Aufgeklappten Zustand während eines
+        // erneuten Renderings beibehalten.
+
+        c.querySelector('#lssstat-personnel-defaults')
+            ?.addEventListener('toggle', event => {
+            if (event.target.isConnected) state.personnelDefaultsOpen = event.target.open;
+        });
+
+
+        // Standardwerte dauerhaft speichern
+
+        c.querySelector('#lssstat-personnel-defaults-save')
+            ?.addEventListener('click', () => {
+
+            if (
+                state.writing ||
+                state.loading ||
+                state.personnelPending
+            ) return;
+
+            const defaults = {
+                ...state.personnelDefaults
+            };
+
+            const inputs = [
+                ...c.querySelectorAll(
+                    '[data-personnel-default]'
+                )
+            ];
+
+            for (const input of inputs) {
+                const id =
+                      input.dataset.personnelDefault;
+
+                const value =
+                      Number(input.value);
+
+                if (
+                    !Number.isSafeInteger(value) ||
+                    value <= 0
+                ) {
+                    input.setCustomValidity(
+                        'Bitte eine positive ganze Zahl eingeben.'
+                    );
+
+                    input.reportValidity();
+                    input.setCustomValidity('');
+
+                    return;
+                }
+
+                defaults[id] = value;
+            }
+
+            try {
+                GM_setValue(
+                    PERSONNEL_STORAGE_KEY,
+                    defaults
+                );
+            } catch (error) {
+                alert(
+                    'Standardwerte konnten nicht gespeichert werden: ' +
+                    error.message
+                );
+
+                return;
+            }
+
+            state.personnelDefaults = defaults;
+
+            // Nach dem Speichern wieder die
+            // Standardwerte verwenden.
+            state.personnelTarget = null;
+            state.personnelPending = null;
+
+            state.personnelDefaultsOpen = false;
+            state.page = 0;
+
+            state.personnelMessage =
+                'Standard-Personalstärken wurden gespeichert.';
+
+            render();
+        });
+
+
+        // Manuelle Überschreibung zurücksetzen
+
+        c.querySelector('#lssstat-personnel-use-defaults')
+            ?.addEventListener('click', () => {
+
+            if (
+                state.writing ||
+                state.loading ||
+                state.personnelPending
+            ) return;
+
+            state.personnelTarget = null;
+            state.personnelPending = null;
+            state.personnelMessage = '';
+            state.page = 0;
+
+            render();
+        });
 
         // ==========================================
         // PERSONALVERWALTUNG – INTERAKTIONEN
@@ -4894,20 +5471,42 @@ ${p.ready.length ? '' : 'disabled'}
         ]) {
             c.querySelector(selector)
                 ?.addEventListener('change', event => {
+
                 state[property] = event.target.value;
+
+                // Beim Wechsel des Gebäudetyps
+                // automatisch dessen Standardwert laden.
+                if (property === 'personnelType') {
+                    state.personnelTarget = null;
+                    state.personnelMessage = '';
+                }
+
                 state.page = 0;
                 state.personnelPending = null;
+
                 render();
             });
         }
 
         c.querySelector('#lssstat-personnel-target')
             ?.addEventListener('change', event => {
-            const value = Number(event.target.value);
 
-            if (!Number.isSafeInteger(value) || value <= 0) {
+            const raw = event.target.value.trim();
+
+            const value = raw === ''
+            ? null
+            : Number(raw);
+
+            if (
+                value !== null &&
+                (
+                    !Number.isSafeInteger(value) ||
+                    value <= 0
+                )
+            ) {
                 state.personnelMessage =
                     'Personalziel muss eine positive ganze Zahl sein.';
+
                 render();
                 return;
             }
@@ -4916,6 +5515,7 @@ ${p.ready.length ? '' : 'disabled'}
             state.personnelMessage = '';
             state.personnelPending = null;
             state.page = 0;
+
             render();
         });
 
@@ -5007,6 +5607,7 @@ ${p.ready.length ? '' : 'disabled'}
                 state.pending = null;
                 state.buildingBulkPending = null;
                 state.personnelPending = null;
+                trailerUI.pending = null;
                 state.page = 0;
                 clearSearch();
                 render();
@@ -5429,26 +6030,55 @@ ${p.ready.length ? '' : 'disabled'}
             }
 
         } else if (state.tab === 'stations') {
+
             heads = [
                 'ID',
                 'Wache',
                 'Gebäudetyp',
                 'Kleinwache',
-                'Organisation',
+                'Ausbaustufe',
+                'Maximale Ausbaustufe',
+                'Fehlende Ausbaustufen',
                 'Personal',
                 'Fahrzeuge'
             ];
 
-            rows = filter(d.stations).map(s => [
+            rows = filter(d.stations).filter(stationFilterMatches)
+                .sort(compareStations)
+                .map(s => [
+
                 s.id,
                 s.name,
-                s.type,
+                effectiveBuildingName(s),
                 s.small ? 'ja' : 'nein',
-                s.org,
+
+                s.maxLevel === 0
+                ? ''
+                : s.level ?? '',
+
+                s.maxLevel === 0
+                ? ''
+                : s.maxLevel ?? '',
+
+                s.maxLevel > 0 &&
+                Number.isFinite(s.level)
+                ? Math.max(0, s.maxLevel - s.level)
+                : '',
+
                 s.personal,
                 s.vehicles
             ]);
 
+        } else if (state.tab === 'trailers') {
+            const analysis = trailerAnalysis(d);
+            heads = ['ID','Anhänger','Typ','Wache','Ist-Zugfahrzeug-ID','Zufällig','Status','Kein freies Zugfahrzeug','Vorschlag'];
+            rows = trailerFiltered(analysis).map(r => [r.v.id,r.v.name,r.group.type,r.station?.name,r.v.assignment.tow,
+                                                       r.v.assignment.random === null ? '' : r.v.assignment.random ? 'ja' : 'nein',trailerStatus[r.status],r.noTow?'ja':'nein',
+                                                       r.proposal?.random?'Zufällig':r.proposal?.tow ?? '']);
+        } else if (state.tab === 'personnel') {
+            heads = ['ID','Wache','Gebäudetyp','Personal Ist','Personal Soll','Gewünschtes Soll','Automatische Werbung','Werbephase'];
+            rows = personnelRows().map(r => [r.id,r.name,effectiveBuildingName(r),r.personal,r.personalTarget,
+                                             personnelDesiredTarget(r),r.hiringAutomatic === null ? '' : r.hiringAutomatic ? 'ja' : 'nein',r.hiringPhase]);
         } else if (state.tab === 'centers') {
             heads = [
                 'ID',
@@ -5457,7 +6087,7 @@ ${p.ready.length ? '' : 'disabled'}
                 'Fahrzeuge'
             ];
 
-            rows = filter(d.centers).map(c => [
+            rows = filter(d.centers).filter(centerFilterMatches).map(c => [
                 c.id,
                 c.name,
                 c.buildings,
@@ -5497,50 +6127,23 @@ ${p.ready.length ? '' : 'disabled'}
         );
     }
 
-    render();
-
     // ==========================================================
     // VERSION 2.4.0 – FAHRZEUGE, WACHEN UND LEITSTELLEN
-    // Vor dem abschließenden render(); innerhalb der IIFE einfügen.
+    // Statusverwaltung und ergänzende Filter.
     // ==========================================================
 
     const v24Filter = {
         station: 'all',
         stationCenter: 'all',
+        stationType: 'all',
+        stationSort: 'vehiclesDesc',
+
         center: 'all',
         own: 'all'
     };
     let v24Busy = false;
     let v24NeedsReload = false;
     let v24Message = '';
-
-    // Beide Gebäude-Eigenschaften kommen direkt aus der V2-Antwort.
-    const v24OriginalCompile = compile;
-    compile = function (buildings, vehicles, bmeta, vmeta) {
-        const data = v24OriginalCompile(buildings, vehicles, bmeta, vmeta);
-
-        for (const b of buildings) {
-            const station = data.byBuilding.get(String(b.id));
-            if (!station) continue;
-
-            station.enabled = typeof b.enabled === 'boolean'
-                ? b.enabled : null;
-
-            station.ownMissions =
-                typeof b.generate_own_missions === 'boolean'
-                ? b.generate_own_missions : null;
-        }
-
-        for (const c of data.centers) {
-            const station = data.byBuilding.get(String(c.id));
-            c.enabled = station?.enabled ?? null;
-            c.ownMissions = station?.ownMissions ?? null;
-        }
-
-        v24NeedsReload = false;
-        v24Message = '';
-        return data;
-    };
 
     const v24Bool = value =>
     value === true || value === 'true' ||
@@ -5738,7 +6341,7 @@ ${p.ready.length ? '' : 'disabled'}
             throw Error(
                 `Speichern fehlgeschlagen: HTTP ${response.status}`
             );
-    }
+        }
     }
 
     async function v24ChangeBuilding(id, field, target) {
@@ -5828,7 +6431,7 @@ ${p.ready.length ? '' : 'disabled'}
             throw new Error(
                 `Unbekannte Gebäudeeinstellung: ${field}`
     );
-    }
+        }
 
 
         const confirmed = await v24Verify(async () => {
@@ -5858,9 +6461,7 @@ ${p.ready.length ? '' : 'disabled'}
     }
 
     async function v24ChangeVehicle(id, target) {
-        const vehicle = state.data.compactVehicles.find(
-            x => x.id === String(id)
-        );
+        const vehicle = state.data.vehicleById.get(String(id));
 
         if (!vehicle) {
             throw Error(
@@ -6042,7 +6643,90 @@ ${p.ready.length ? '' : 'disabled'}
     `;
     }
 
+    function compareStations(a, b) {
 
+        const byName = () =>
+        a.name.localeCompare(b.name, 'de', {
+            numeric: true
+        });
+
+        const byNumber = (x, y, descending = false) => {
+
+            const validX = Number.isFinite(x);
+            const validY = Number.isFinite(y);
+
+            // Unbekannte bzw. nicht anwendbare
+            // Werte immer am Ende anzeigen.
+            if (!validX && !validY) return 0;
+            if (!validX) return 1;
+            if (!validY) return -1;
+
+            return descending ? y - x : x - y;
+        };
+
+        const usableLevel = s =>
+        s.maxLevel === 0 ? null : s.level;
+
+        const missingLevels = s =>
+        Number.isFinite(s.level) &&
+              Number.isFinite(s.maxLevel) &&
+              s.maxLevel > 0
+        ? Math.max(0, s.maxLevel - s.level)
+        : null;
+
+        let result = 0;
+
+        switch (v24Filter.stationSort) {
+
+            case 'nameAsc':
+                return byName();
+
+            case 'nameDesc':
+                return -byName();
+
+            case 'levelAsc':
+                result = byNumber(
+                    usableLevel(a),
+                    usableLevel(b)
+                );
+                break;
+
+            case 'levelDesc':
+                result = byNumber(
+                    usableLevel(a),
+                    usableLevel(b),
+                    true
+                );
+                break;
+
+            case 'missingDesc':
+                result = byNumber(
+                    missingLevels(a),
+                    missingLevels(b),
+                    true
+                );
+                break;
+
+            case 'vehiclesAsc':
+                result = a.vehicles - b.vehicles;
+                break;
+
+            case 'personnelAsc':
+                result = a.personal - b.personal;
+                break;
+
+            case 'personnelDesc':
+                result = b.personal - a.personal;
+                break;
+
+            case 'vehiclesDesc':
+            default:
+                result = b.vehicles - a.vehicles;
+                break;
+        }
+
+        return result || byName();
+    }
 
     function v24FilterUI(kind) {
         const element = document.createElement('div');
@@ -6065,7 +6749,39 @@ ${p.ready.length ? '' : 'disabled'}
                  )
             .map(c => [c.id, c.name])
         ];
+        const buildingTypeOptions = [
+            ['all', 'Alle Gebäudetypen'],
 
+            ...new Map(
+                state.data.stations
+                .filter(s => s.typeId !== '7')
+                .map(s => [
+                    effectiveBuildingType(s),
+                    effectiveBuildingName(s)
+                ])
+            ).entries()
+        ];
+
+        buildingTypeOptions.splice(
+            1,
+            buildingTypeOptions.length - 1,
+
+            ...buildingTypeOptions.slice(1).sort(
+                (a, b) => a[1].localeCompare(b[1], 'de')
+            )
+        );
+
+        const sortOptions = [
+            ['vehiclesDesc', 'Fahrzeuganzahl ↓'],
+            ['vehiclesAsc', 'Fahrzeuganzahl ↑'],
+            ['nameAsc', 'Name A–Z'],
+            ['nameDesc', 'Name Z–A'],
+            ['levelDesc', 'Ausbaustufe ↓'],
+            ['levelAsc', 'Ausbaustufe ↑'],
+            ['missingDesc', 'Fehlende Ausbaustufen ↓'],
+            ['personnelDesc', 'Personalanzahl ↓'],
+            ['personnelAsc', 'Personalanzahl ↑']
+        ];
         const entries = kind === 'stations'
         ? [
             [
@@ -6077,6 +6793,16 @@ ${p.ready.length ? '' : 'disabled'}
                 'station',
                 'Aktivstatus',
                 statusOptions
+            ],
+            [
+                'stationType',
+                'Gebäudetyp',
+                buildingTypeOptions
+            ],
+            [
+                'stationSort',
+                'Sortierung',
+                sortOptions
             ]
         ]
         : [
@@ -6219,11 +6945,7 @@ ${p.ready.length ? '' : 'disabled'}
 
                 if (!id) continue;
 
-                const vehicle = (
-                    state.data.vehicleByType.get(
-                        state.detail.id
-                    ) || []
-                ).find(x => x.id === id);
+                const vehicle = state.data.vehicleById.get(id);
 
                 if (!vehicle) continue;
 
@@ -6257,28 +6979,28 @@ ${p.ready.length ? '' : 'disabled'}
                             data-v24-id="${esc(id)}"
                             data-v24-label="${
                                 esc(vehicle.name)
-            }"
+                }"
                             data-v24-target="${
                                 fms === 6
-            }"
+                }"
                             ${
                                 disabled
-                    ? 'disabled' : ''
-            }
+                        ? 'disabled' : ''
+                }
                         >
                             ${
                                 fms === 2
-                    ? 'Auf S6'
-                : 'Auf S2'
-            }
+                        ? 'Auf S6'
+                    : 'Auf S2'
+                }
                         </button>
                     `;
-            } else {
-                td.textContent =
-                    'Nicht schaltbar';
+                } else {
+                    td.textContent =
+                        'Nicht schaltbar';
 
-                td.className = 'muted';
-            }
+                    td.className = 'muted';
+                }
 
                 tr.append(td);
             }
@@ -6305,98 +7027,6 @@ ${p.ready.length ? '' : 'disabled'}
                 v24FilterUI(state.tab)
             );
 
-            const centers =
-                  state.tab === 'centers';
-
-            const th =
-                  document.createElement('th');
-
-            th.textContent = 'Aktivstatus';
-
-            tableEl.querySelector('thead tr')
-                ?.append(th);
-
-            if (centers) {
-                const ownTh =
-                      document.createElement('th');
-
-                ownTh.textContent =
-                    'Eigener Bereich';
-
-                tableEl.querySelector('thead tr')
-                    ?.append(ownTh);
-            }
-
-            const widths = centers
-            ? [25, 9, 9, 25, 16, 16]
-            : [19, 13, 9, 7, 13, 17, 11, 11];
-
-            const cols =
-                  tableEl.querySelectorAll(
-                      'colgroup col'
-                  );
-
-            widths.forEach((w, i) => {
-                if (cols[i]) {
-                    cols[i].style.width =
-                        `${w}%`;
-                } else {
-                    const col =
-                          document.createElement('col');
-
-                    col.style.width = `${w}%`;
-
-                    tableEl.querySelector('colgroup')
-                        ?.append(col);
-                }
-            });
-
-            for (
-                const tr of tableEl.querySelectorAll(
-                    'tbody tr'
-                )
-            ) {
-                const link = tr.querySelector(
-                    'a[href^="/buildings/"]'
-                );
-
-                const id = link
-                ?.getAttribute('href')
-                ?.match(/\/buildings\/(\d+)/)?.[1];
-
-                const station = id &&
-                      state.data.byBuilding.get(id);
-
-                const td =
-                      document.createElement('td');
-
-                td.innerHTML = station
-                    ? v24Button(
-                    'building',
-                    id,
-                    station.name,
-                    station.enabled
-                )
-                : '—';
-
-                tr.append(td);
-
-                if (centers) {
-                    const ownTd =
-                          document.createElement('td');
-
-                    ownTd.innerHTML = station
-                        ? v24Button(
-                        'own',
-                        id,
-                        station.name,
-                        station.ownMissions
-                    )
-                    : '—';
-
-                    tr.append(ownTd);
-                }
-            }
         }
 
         // Klickereignisse für die neuen Buttons
@@ -6409,82 +7039,435 @@ ${p.ready.length ? '' : 'disabled'}
         });
     }
 
-    // ------------------------------------------
-    // BESTEHENDE ANSICHTEN ERWEITERN
-    // ------------------------------------------
+    function stationFilterMatches(s) {
+        return s.typeId !== '7' &&
+            (v24Filter.station === 'all' || s.enabled === (v24Filter.station === 'active')) &&
+            (v24Filter.stationCenter === 'all' || s.center === v24Filter.stationCenter) &&
+            (v24Filter.stationType === 'all' || effectiveBuildingType(s) === v24Filter.stationType);
+    }
 
-    const v24OriginalRender = render;
+    function centerFilterMatches(c) {
+        return (v24Filter.center === 'all' || c.enabled === (v24Filter.center === 'active')) &&
+            (v24Filter.own === 'all' || c.ownMissions === (v24Filter.own === 'yes'));
+    }
 
-    render = function () {
-        const d = state.data;
+    // ==========================================
+    // ANHÄNGERVERWALTUNG (eigene Implementierung)
+    // Schnittstellenhinweis: NilsPe / Leitstelle Assign Trailer (MIT).
+    // ==========================================
 
-        let origStations;
-        let origCenters;
-
-        if (d && state.tab === 'stations') {
-            origStations = d.stations;
-
-            d.stations = origStations.filter(s => {
-                const matchesStatus =
-                      v24Filter.station === 'all' ||
-                      (
-                          v24Filter.station === 'active'
-                          ? s.enabled === true
-                          : s.enabled === false
-                      );
-
-                const matchesCenter =
-                      v24Filter.stationCenter === 'all' ||
-                      s.center === v24Filter.stationCenter;
-
-                return (
-                    s.typeId !== '7' &&
-                    matchesStatus &&
-                    matchesCenter
-                );
-            });
-
-        } else if (
-            d &&
-            state.tab === 'centers'
-        ) {
-            origCenters = d.centers;
-
-            d.centers = origCenters.filter(c => {
-                const activeOK =
-                      v24Filter.center === 'all' ||
-                      (
-                          v24Filter.center === 'active'
-                          ? c.enabled === true
-                          : c.enabled === false
-                      );
-
-                const ownOK =
-                      v24Filter.own === 'all' ||
-                      (
-                          v24Filter.own === 'yes'
-                          ? c.ownMissions === true
-                          : c.ownMissions === false
-                      );
-
-                return activeOK && ownOK;
-            });
-        }
-
-        try {
-            v24OriginalRender();
-
-        } finally {
-            if (origStations) {
-                d.stations = origStations;
-            }
-
-            if (origCenters) {
-                d.centers = origCenters;
-            }
-        }
-
-        v24Decorate();
+    const TRAILER_SETTINGS_KEY = 'trailer_preferences_v1';
+    const trailerStatus = {
+        off: 'Nicht geprüft', correct: 'Korrekt', random: 'Zufälliges Zugfahrzeug',
+        missing: 'Nicht zugewiesen', wrong: 'Falsche Zuweisung',
+        duplicate: 'Mehrfachzuweisung', noTow: 'Kein freies passendes Zugfahrzeug',
+        unknown: 'Daten unvollständig'
+    };
+    const trailerUI = {
+        prefs: GM_getValue(TRAILER_SETTINGS_KEY, {}) || {},
+        open: false, center: 'all', type: 'all', status: 'all',
+        pending: null, message: ''
     };
 
+    function towId(value) {
+        return Number.isSafeInteger(Number(value)) && Number(value) > 0
+            ? String(Number(value)) : null;
+    }
+
+    function trailerAssignment(v) {
+        return {
+            tow: towId(v.tractive_vehicle_id),
+            random: typeof v.tractive_random === 'boolean' ? v.tractive_random : null
+        };
+    }
+
+    function isManagedTrailer(meta) {
+        // isTrailer umfasst laut LSSM auch Abrollbehälter.
+        // Nur den offiziellen Typnamen verwenden, niemals den eigenen Fahrzeugnamen.
+        return meta?.isTrailer === true && typeof meta.caption === 'string' &&
+            !meta.isSwapBody && !meta.isRollOffContainer &&
+            !/^(?:AB(?:\b|[-_])|Abrollbehälter)/i.test(meta.caption.trim());
+    }
+
+    function trailerCatalog(d) {
+        const groups = new Map();
+        const byId = new Map();
+        const byStation = new Map();
+        const occupied = new Map();
+        const uncertain = new Set();
+        const presentTypes = new Map();
+        for (const v of d.compactVehicles) {
+            byId.set(v.id, v);
+            if (!byStation.has(v.buildingId)) byStation.set(v.buildingId, []);
+            byStation.get(v.buildingId).push(v);
+            presentTypes.set(v.typeId, v.type);
+            const meta = d.vehicleMeta[v.typeId];
+            if (!meta || (meta.isTrailer === true && v.assignment.random === null)) {
+                uncertain.add(v.buildingId);
+            }
+            // Auch ausgeschlossene Anhänger/AB und nicht konfigurierte Typen reservieren.
+            if (v.assignment.tow && v.assignment.random !== true) {
+                if (!occupied.has(v.assignment.tow)) occupied.set(v.assignment.tow, []);
+                occupied.get(v.assignment.tow).push(v.id);
+            }
+        }
+        for (const v of d.compactVehicles) {
+            const meta = d.vehicleMeta[v.typeId];
+            if (!isManagedTrailer(meta)) continue;
+            const station = d.byBuilding.get(v.buildingId);
+            const org = station?.org || 'Weitere';
+            const key = `${org}:${v.typeId}`;
+            if (!groups.has(key)) {
+                const compatible = Array.isArray(meta.tractiveVehicles)
+                ? [...new Set(meta.tractiveVehicles.map(String))] : [];
+                groups.set(key, {
+                    key, org, type: v.type, typeId: v.typeId, count: 0,
+                    compatible, options: compatible.filter(id => presentTypes.has(id) &&
+                                                           d.vehicleMeta[id] && d.vehicleMeta[id].isTrailer !== true)
+                    .map(id => [id, presentTypes.get(id)])
+                    .sort((a,b) => a[1].localeCompare(b[1], 'de')),
+                    vehicles: []
+                });
+            }
+            const group = groups.get(key);
+            group.count++;
+            group.vehicles.push(v);
+        }
+        const sortedGroups = [...groups.values()].sort((a,b) =>
+                                                       ORGS.indexOf(a.org) - ORGS.indexOf(b.org) || a.type.localeCompare(b.type, 'de'));
+        return { groups: sortedGroups, byId, byStation, occupied, uncertain };
+    }
+
+    function trailerPreference(group, prefs) {
+        const value = String(prefs[group.key] ?? 'off');
+        return ['off','any','random'].includes(value) || group.compatible.includes(value)
+            ? value : 'off';
+    }
+
+    function trailerAnalysis(d, prefs = trailerUI.prefs) {
+        const catalog = trailerCatalog(d);
+        const rows = [];
+        const candidatePool = new Map();
+        const assigned = new Map();
+        const waiting = [];
+        // Reserviere alle vorhandenen festen Bindungen; kein Umhängen fremder Anhänger.
+        for (const group of catalog.groups) {
+            const pref = trailerPreference(group, prefs);
+            for (const v of group.vehicles) {
+                const station = d.byBuilding.get(v.buildingId);
+                const current = catalog.byId.get(v.assignment.tow);
+                const row = { v, group, station, current, pref, status: 'off', proposal: null };
+                rows.push(row);
+                if (pref === 'off') continue;
+                if (!station || !group.compatible.length || catalog.uncertain.has(v.buildingId) ||
+                    v.assignment.random === null) { row.status = 'unknown'; continue; }
+                if (pref === 'random') {
+                    row.status = v.assignment.random ? 'correct' : v.assignment.tow ? 'wrong' : 'missing';
+                    if (row.status !== 'correct') row.proposal = { random: true, tow: null };
+                    continue;
+                }
+                const allowed = pref === 'any' ? group.compatible : [pref];
+                const validCurrent = !v.assignment.random && current &&
+                      current.buildingId === v.buildingId && allowed.includes(current.typeId) &&
+                      d.vehicleMeta[current.typeId]?.isTrailer !== true;
+                const users = catalog.occupied.get(v.assignment.tow) || [];
+                if (validCurrent && users.length === 1) { row.status = 'correct'; continue; }
+                if (validCurrent && users.length > 1) row.status = 'duplicate';
+                else if (v.assignment.random) row.status = 'random';
+                else if (!v.assignment.tow) row.status = 'missing';
+                else row.status = 'wrong';
+                row.allowed = allowed;
+                waiting.push(row);
+            }
+        }
+        // Bei Doppelbelegung einen passenden Besitzer behalten, sofern kein ausgeschlossener
+        // oder nicht konfigurierter Anhänger das Fahrzeug bereits beansprucht.
+        const rowById = new Map(rows.map(r => [r.v.id, r]));
+        const retained = new Set();
+        for (const row of waiting) {
+            if (row.status !== 'duplicate') continue;
+            const users = catalog.occupied.get(row.current.id) || [];
+            if (users.some(id => !rowById.has(id) || rowById.get(id).pref === 'off' ||
+                           rowById.get(id).status === 'unknown')) continue;
+            if (!retained.has(row.current.id)) {
+                retained.add(row.current.id);
+                row.keep = true; // bleibt als Konflikt sichtbar, keine Änderung an diesem Anhänger
+            }
+        }
+        // Index freier Zugfahrzeuge pro Wache und Typ: keine globale Suche pro Anhänger.
+        for (const v of d.compactVehicles) {
+            const meta = d.vehicleMeta[v.typeId];
+            if (!meta || meta.isTrailer === true || catalog.occupied.has(v.id)) continue;
+            const key = `${v.buildingId}:${v.typeId}`;
+            if (!candidatePool.has(key)) candidatePool.set(key, []);
+            candidatePool.get(key).push(v.id);
+        }
+        const requests = waiting.filter(r => !r.keep).map(row => ({ row,
+                                                                   candidates: row.allowed.flatMap(type => candidatePool.get(`${row.v.buildingId}:${type}`) || [])
+                                                                  }));
+        requests.sort((a,b) => a.candidates.length - b.candidates.length ||
+                      a.row.v.id.localeCompare(b.row.v.id, 'de', {numeric:true}));
+        // Augmentierende Pfade: möglichst viele freie 1:1-Zuweisungen finden.
+        function match(request, seen) {
+            for (const id of request.candidates) {
+                if (seen.has(id)) continue;
+                seen.add(id);
+                const previous = assigned.get(id);
+                if (!previous || match(previous, seen)) {
+                    assigned.set(id, request);
+                    return true;
+                }
+            }
+            return false;
+        }
+        for (const request of requests) match(request, new Set());
+        for (const [tow, request] of assigned) request.row.proposal = { random:false, tow };
+        for (const {row} of requests) if (!row.proposal) row.noTow = true;
+        return { ...catalog, rows };
+    }
+
+    function trailerFiltered(analysis) {
+        const q = low(state.search.trim());
+        return analysis.rows.filter(r =>
+                                    (trailerUI.center === 'all' || r.station?.center === trailerUI.center) &&
+                                    (trailerUI.type === 'all' || r.group.key === trailerUI.type) &&
+                                    (trailerUI.status === 'all' || (trailerUI.status === 'noTow' ? r.noTow : r.status === trailerUI.status)) &&
+                                    (!q || [r.v.name,r.v.id,r.group.type,r.station?.name,r.current?.name,r.group.org]
+                                     .some(x => low(x).includes(q)))
+                                   ).sort((a,b) => (a.station?.name || '').localeCompare(b.station?.name || '', 'de', {numeric:true}) ||
+                                          a.v.name.localeCompare(b.v.name, 'de', {numeric:true}));
+    }
+
+    function trailerBlocked() {
+        return state.loading || state.writing || state.writeNeedsRefresh || v24Busy || v24NeedsReload ||
+            Boolean(state.pending || state.personnelPending || state.buildingBulkPending);
+    }
+
+    function trailerLink(v) {
+        return v ? `<a target="_blank" rel="noopener" href="/vehicles/${encodeURIComponent(v.id)}">${esc(v.name)}</a>` : '—';
+    }
+
+    function trailerCurrent(row) {
+        if (row.v.assignment.random === true) return 'Zufällig';
+        if (row.v.assignment.random === null) return 'Unbekannt';
+        return row.current ? trailerLink(row.current) : row.v.assignment.tow ? `ID ${esc(row.v.assignment.tow)}` : 'Nicht zugewiesen';
+    }
+
+    function trailerProposed(row, analysis) {
+        if (row.proposal?.random) return 'Zufällig';
+        if (row.proposal) return trailerLink(analysis.byId.get(row.proposal.tow));
+        if (row.noTow) return 'Kein freies passendes Fahrzeug';
+        return row.keep ? 'Beibehalten; Konflikt bei anderem Anhänger' : '—';
+    }
+
+    function trailerView() {
+        const analysis = trailerAnalysis(state.data);
+        const rows = trailerFiltered(analysis);
+        const {items, pageCtl} = pageRows(rows);
+        const disabled = trailerBlocked() || Boolean(trailerUI.pending);
+        const lock = disabled ? 'disabled' : '';
+        const actionable = rows.filter(r => r.proposal).length;
+        const opt = (value,label,selected) => `<option value="${esc(value)}" ${value === selected ? 'selected' : ''}>${esc(label)}</option>`;
+        const settings = analysis.groups.map(g => {
+            const pref = trailerPreference(g, trailerUI.prefs);
+            const options = [['off','Nicht prüfen'],...g.options,['any','Beliebiges kompatibles Fahrzeug'],['random','Zufälliges Zugfahrzeug']];
+            // Fehlende gespeicherte Typen nicht als auswählbare Fahrzeuge anbieten und nicht still zurücksetzen.
+            const unavailable = !options.some(([id]) => id === pref);
+            return `<tr><td>${esc(g.org)}</td><td>${esc(g.type)}</td><td class="num">${fmt(g.count)}</td><td>
+                <select data-trailer-rule="${esc(g.key)}" ${lock} style="max-width:100%">
+                ${unavailable ? opt(pref, 'Gespeicherte Vorgabe derzeit nicht vorhanden', pref).replace('<option ','<option disabled ') : ''}
+                ${options.map(([id,label]) => opt(id,label,pref)).join('')}</select></td></tr>`;
+        }).join('');
+        const counts = [['Anhänger gesamt',analysis.rows.length],['Korrekt',analysis.rows.filter(r=>r.status==='correct').length],
+                        ['Korrigierbar',analysis.rows.filter(r=>r.proposal).length],['Ohne freies Zugfahrzeug',analysis.rows.filter(r=>r.noTow).length],
+                        ['Nicht geprüft',analysis.rows.filter(r=>r.status==='off').length],['Daten unvollständig',analysis.rows.filter(r=>r.status==='unknown').length]];
+        const pending = trailerUI.pending;
+        return `<h3>Anhängerzuweisung</h3>
+            <div class="notice">Prüfung anhand des geladenen Bestands. Abrollbehälter ausgeschlossen. Änderungen nur nach Bestätigung; belegte Zugfahrzeuge bleiben reserviert.</div>
+            ${!Object.keys(state.data.vehicleMeta).length ? '<div class="notice error">Fahrzeugmetadaten fehlen. Bitte Daten erneut laden.</div>' : ''}
+            ${trailerUI.message ? `<div class="notice">${esc(trailerUI.message)}</div>` : ''}
+            <div class="metrics">${counts.map(([label,n])=>`<div class="metric">${esc(label)}<strong>${fmt(n)}</strong></div>`).join('')}</div>
+            <details id="lssstat-trailer-settings" class="personnel-defaults" ${trailerUI.open?'open':''}>
+                <summary>⚙ Standard-Zugfahrzeuge</summary><div class="personnel-defaults-content">
+                <div class="muted">Nur vorhandene Anhänger und kompatible, im Bestand vorhandene Fahrzeugtypen. Auswahl je Organisation und Anhängertyp.</div>
+                ${table([['Organisation'],['Anhängertyp'],['Anzahl',true],['Zugfahrzeug']],settings,['22%','25%','10%','43%'])}
+                <div class="personnel-defaults-footer"><button id="lssstat-trailer-save" class="primary" ${lock}>Standardwerte speichern</button></div></div>
+            </details>
+            <div class="toolbar" style="margin:12px 0">
+                <label>Leitstelle: ${personnelSelect('lssstat-trailer-center',trailerUI.center,[['all','Alle Leitstellen'],...state.data.centers.map(c=>[c.id,c.name]).sort((a,b)=>a[1].localeCompare(b[1],'de'))])}</label>
+                <label>Anhängertyp: ${personnelSelect('lssstat-trailer-type',trailerUI.type,[['all','Alle Anhänger'],...analysis.groups.map(g=>[g.key,`${g.org} – ${g.type}`])])}</label>
+                <label>Status: ${personnelSelect('lssstat-trailer-status',trailerUI.status,[['all','Alle'],...Object.entries(trailerStatus)])}</label>
+            </div>
+            <div class="notice">${fmt(rows.length)} Treffer · ${fmt(actionable)} korrigierbar (alle gefilterten Seiten)
+                <button id="lssstat-trailer-bulk" ${disabled||!actionable?'disabled':''}>Alle ${fmt(actionable)} korrigieren</button></div>
+            ${pending ? `<div class="confirmbox"><h3>Zuweisungen bestätigen</h3><p>${fmt(pending.length)} Anhänger werden geändert. Bei Abweichungen vom geladenen Bestand wird die Aktion angehalten.</p>
+                ${table([['Anhänger'],['Wache'],['Neues Zugfahrzeug']],pending.slice(0,20).map(p=>`<tr><td>${esc(p.name)}</td><td>${esc(p.stationName)}</td><td>${esc(p.targetName)}</td></tr>`).join(''),['33%','34%','33%'])}
+                ${pending.length>20?`<p>… und ${fmt(pending.length-20)} weitere.</p>`:''}
+                <button id="lssstat-trailer-confirm" class="primary" ${trailerBlocked()?'disabled':''}>${fmt(pending.length)} Änderungen bestätigen</button>
+                <button id="lssstat-trailer-cancel">Abbrechen</button></div>`:''}
+            ${table([['Anhänger'],['Wache'],['Ist-Zuweisung'],['Status'],['Vorschlag'],['Aktion']],items.map(r=>`<tr>
+                <td>${trailerLink(r.v)}<div class="muted">${esc(r.group.type)}</div></td><td>${r.station?hrefB(r.station):'Unbekannt'}</td>
+                <td>${trailerCurrent(r)}</td><td>${esc(trailerStatus[r.status])}${r.noTow?'<div class="muted">Kein freies Fahrzeug</div>':''}</td>
+                <td>${trailerProposed(r,analysis)}</td><td><button data-trailer-fix="${esc(r.v.id)}" ${disabled||!r.proposal?'disabled':''}>Korrigieren</button></td></tr>`).join(''),['19%','23%','17%','15%','16%','10%'])}
+            ${pageCtl}`;
+    }
+
+    function trailerPrepare(id = null) {
+        if (trailerBlocked() || trailerUI.pending) return;
+        const analysis = trailerAnalysis(state.data);
+        const rows = trailerFiltered(analysis).filter(r => r.proposal && (id === null || r.v.id === id));
+        if (!rows.length) return;
+        trailerUI.pending = rows.map(r => ({
+            id:r.v.id, name:r.v.name, typeId:r.v.typeId, buildingId:r.v.buildingId,
+            stationName:r.station.name, before:{...r.v.assignment}, target:{...r.proposal},
+            targetName:r.proposal.random?'Zufällig':analysis.byId.get(r.proposal.tow)?.name || r.proposal.tow,
+            allowed:r.allowed || r.group.compatible
+        }));
+        render();
+        $('#lssstat-content').scrollTop = 0;
+    }
+
+    async function trailerJSON(url) {
+        const response = await fetch(url,{credentials:'same-origin',cache:'no-store',
+                                          signal:AbortSignal.timeout(30000),headers:{Accept:'application/json'}});
+        if (!response.ok) throw Error(`HTTP ${response.status}`);
+        return response.json();
+    }
+
+    async function trailerLiveStation(id) {
+        const result = await trailerJSON(`/api/v2/buildings/${encodeURIComponent(id)}/vehicles`);
+        const list = Array.isArray(result) ? result : result.result;
+        if (!Array.isArray(list) || result.paging?.next_page || result.pagination?.next_page ||
+            (result.paging?.count_total != null && Number(result.paging.count_total) !== list.length) ||
+            (result.pagination?.count_total != null && Number(result.pagination.count_total) !== list.length)) {
+            throw Error('Wachenbestand nicht vollständig lesbar');
+        }
+        const seen = new Set();
+        for (const v of list) {
+            const vid = towId(v.id);
+            if (!vid || seen.has(vid) || String(v.building_id)!==id) throw Error('Ungültiger Wachenbestand');
+            seen.add(vid);
+        }
+        return list;
+    }
+
+    function sameTrailerAssignment(a,b) { return a.random === b.random && a.tow === b.tow; }
+
+    function trailerPreflight(plan, live, meta, expectedStation) {
+        const map = new Map(live.map(v=>[String(v.id),v]));
+        if (map.size !== expectedStation.length || expectedStation.some(v=>!map.has(v.id)))
+            throw Error('Fahrzeugbestand der Wache hat sich geändert');
+        for (const local of expectedStation) {
+            const remote = map.get(local.id);
+            if (String(remote.vehicle_type)!==local.typeId || !sameTrailerAssignment(trailerAssignment(remote),local.assignment))
+                throw Error('Fahrzeugtyp oder Zuweisung wurde extern geändert');
+            const m = meta[local.typeId];
+            if (!m || (m.isTrailer===true && local.assignment.random===null)) throw Error('Unvollständige Anhängerdaten');
+        }
+        const current = map.get(plan.id);
+        if (!current || String(current.vehicle_type)!==plan.typeId || !isManagedTrailer(meta[plan.typeId]) ||
+            !sameTrailerAssignment(trailerAssignment(current),plan.before)) throw Error('Anhängerzustand hat sich geändert');
+        if (plan.target.random) return;
+        const target = map.get(plan.target.tow);
+        if (!target || !plan.allowed.includes(String(target.vehicle_type)) ||
+            !meta[String(target.vehicle_type)] || meta[String(target.vehicle_type)].isTrailer===true ||
+            !meta[plan.typeId].tractiveVehicles.map(String).includes(String(target.vehicle_type))) throw Error('Zugfahrzeug nicht mehr kompatibel');
+        if (live.some(v=>String(v.id)!==plan.id && towId(v.tractive_vehicle_id)===plan.target.tow && v.tractive_random!==true))
+            throw Error('Zugfahrzeug inzwischen belegt');
+    }
+
+    async function trailerWrite(plan) {
+        const token = document.querySelector('meta[name="csrf-token"]')?.content;
+        if (!token) throw Error('CSRF-Token fehlt');
+        const body = new URLSearchParams();
+        body.set('_method','put');
+        body.set('authenticity_token',token);
+        body.set('vehicle[tractive_random]',plan.target.random?'1':'0');
+        // Feste Zuordnung ist durch die Referenz belegt; Zufallsmodus separat prüfen.
+        if (!plan.target.random) body.set('vehicle[tractive_vehicle_id]',plan.target.tow);
+        const response = await fetch(`/vehicles/${encodeURIComponent(plan.id)}`,{
+            method:'POST',credentials:'same-origin',redirect:'follow',signal:AbortSignal.timeout(30000),
+            headers:{'Content-Type':'application/x-www-form-urlencoded; charset=UTF-8','X-CSRF-Token':token,'X-Requested-With':'XMLHttpRequest'},body
+        });
+        if (!response.ok || new URL(response.url).pathname.includes('sign_in')) throw Error(`Speichern: HTTP ${response.status}`);
+        for (let attempt=0;attempt<4;attempt++) {
+            await sleep(450);
+            const data = await trailerJSON(`/api/v2/vehicles/${encodeURIComponent(plan.id)}`);
+            const v = data.result ?? data;
+            if (String(v.id)!==plan.id || String(v.building_id)!==plan.buildingId || String(v.vehicle_type)!==plan.typeId)
+                throw Error('Fahrzeugidentität nicht bestätigt');
+            const assignment = trailerAssignment(v);
+            if (assignment.random===plan.target.random && (plan.target.random || assignment.tow===plan.target.tow)) return assignment;
+        }
+        throw Error('Server hat den Zielzustand nicht bestätigt');
+    }
+
+    async function trailerConfirm() {
+        const plan = trailerUI.pending;
+        if (!plan?.length || trailerBlocked()) return;
+        trailerUI.pending = null;
+        state.writing = true; state.stopWrite = false; state.writeLog = [];
+        trailerUI.message = '';
+        const catalog = trailerCatalog(state.data);
+        let changed=0, failed=false;
+        render();
+        try {
+            for (const p of plan) {
+                if (state.stopWrite) break;
+                const local = catalog.byId.get(p.id);
+                const live = await trailerLiveStation(p.buildingId);
+                trailerPreflight(p,live,state.data.vehicleMeta,catalog.byStation.get(p.buildingId)||[]);
+                if (state.stopWrite) break;
+                local.assignment = await trailerWrite(p);
+                changed++;
+
+                state.writeLog.push(
+                    `OK: ${p.name} (${p.id}) → ${p.targetName}`
+                );
+
+                progress(
+                    `Anhänger: ${fmt(changed)} / ${fmt(plan.length)} bestätigt`
+                );
+
+                // Dashboard nach bestätigter Zuweisung aktualisieren.
+                render();
+
+                await sleep(ACTION_DELAY_MS);
+            }
+        } catch(error) {
+            failed=true; state.writeNeedsRefresh=true;
+            state.writeLog.push(`FEHLER: ${error.message}`);
+            console.error('[LSS Anhänger]',error);
+        } finally {
+            state.writing=false;
+            trailerUI.message = `${fmt(changed)} / ${fmt(plan.length)} bestätigt. ` +
+                (failed?'Fehler – bitte Daten vollständig neu laden.':state.stopWrite?'Abgebrochen.':'Fertig.');
+            progress(trailerUI.message);
+            render();
+        }
+    }
+
+    function bindTrailers(c) {
+        const details = c.querySelector('#lssstat-trailer-settings');
+        details?.addEventListener('toggle',()=>{ if (details.isConnected) trailerUI.open=details.open; });
+        c.querySelector('#lssstat-trailer-save')?.addEventListener('click',()=>{
+            if (trailerBlocked() || trailerUI.pending) return;
+            const prefs = {...trailerUI.prefs};
+            for (const select of c.querySelectorAll('[data-trailer-rule]')) prefs[select.dataset.trailerRule]=select.value;
+            try { GM_setValue(TRAILER_SETTINGS_KEY,prefs); } catch(error) { alert(`Speichern fehlgeschlagen: ${error.message}`); return; }
+            trailerUI.prefs=prefs; trailerUI.open=false; trailerUI.message='Standard-Zugfahrzeuge gespeichert.';
+            state.page=0; render();
+        });
+        for (const key of ['center','type','status']) {
+            c.querySelector(`#lssstat-trailer-${key}`)?.addEventListener('change',e=>{
+                trailerUI[key]=e.target.value; trailerUI.pending=null; state.page=0; render();
+            });
+        }
+        c.querySelector('#lssstat-trailer-bulk')?.addEventListener('click',()=>trailerPrepare());
+        c.querySelectorAll('[data-trailer-fix]').forEach(b=>b.onclick=()=>trailerPrepare(b.dataset.trailerFix));
+        c.querySelector('#lssstat-trailer-confirm')?.addEventListener('click',trailerConfirm);
+        c.querySelector('#lssstat-trailer-cancel')?.addEventListener('click',()=>{trailerUI.pending=null;render();});
+    }
+
+    render();
 })();
