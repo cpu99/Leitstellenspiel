@@ -1,5 +1,9 @@
+import { readFileSync } from 'node:fs';
+
 // Build-Metadaten und überprüfbare Grenze zwischen den Editionen.
-export const VERSION = '3.0.0';
+export const VERSION = JSON.parse(
+    readFileSync(new URL('../package.json', import.meta.url), 'utf8')
+).version;
 const BASE_URL = 'https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/';
 export const EDITIONS = {
     management: {
