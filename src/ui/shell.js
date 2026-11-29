@@ -1,3 +1,26 @@
+import { fmt } from '../core/utils.js';
+
+// Nur Darstellung: Der ActionManager zählt bestätigte Ergebnisse.
+export function batchProgressView(batch, stopping = false) {
+    if (!batch) return null;
+    const processed = batch.changed + batch.skipped + batch.errors;
+    const percent = batch.total ? Math.min(100, Math.floor(processed / batch.total * 100)) : 0;
+    const phase = stopping && batch.phase === 'running' ? 'stopping' : batch.phase;
+    const status = {
+        preparing: 'Wird vorbereitet', running: 'Läuft',
+        stopping: 'Stopp nach aktueller Anfrage', done: 'Fertig',
+        aborted: 'Abgebrochen', error: 'Fehler – Daten vollständig neu laden'
+    }[phase];
+    return {
+        phase, processed, percent,
+        title: `${batch.label} · ${status}`,
+        count: `${fmt(processed)} / ${fmt(batch.total)} (${percent} %)`,
+        changed: `${fmt(batch.changed)} geändert`,
+        skipped: `${fmt(batch.skipped)} übersprungen`,
+        errors: `${fmt(batch.errors)} Fehler`
+    };
+}
+
 export function createShell({ css, state, render, load, exportCSV, onSearchChange, title = 'LSS Statistik-Dashboard' }) {
     const style = document.createElement('style');
     style.textContent = css;
@@ -62,6 +85,18 @@ export function createShell({ css, state, render, load, exportCSV, onSearchChang
      <span id="lssstat-progress" class="muted">
        Noch nicht geladen
      </span>
+     <div id="lssstat-batch-progress" hidden>
+       <div class="batch-progress-head">
+         <span id="lssstat-batch-title" role="status"></span>
+         <span id="lssstat-batch-count"></span>
+       </div>
+       <progress id="lssstat-batch-bar" max="100" value="0" aria-label="Fortschritt der Massenaktion"></progress>
+       <div class="batch-progress-details">
+         <span id="lssstat-batch-changed"></span>
+         <span id="lssstat-batch-skipped"></span>
+         <span id="lssstat-batch-errors"></span>
+       </div>
+     </div>
    </div>
 
    <nav class="tabs"></nav>
@@ -72,8 +107,24 @@ export function createShell({ css, state, render, load, exportCSV, onSearchChang
 
     const $ = s => root.querySelector(s);
 
-    const progress = s =>
-    $('#lssstat-progress').textContent = s;
+    function renderBatchProgress() {
+        const view = batchProgressView(state.batchProgress, state.writing && state.stopWrite);
+        const panel = $('#lssstat-batch-progress');
+        panel.hidden = !view;
+        $('#lssstat-progress').hidden = Boolean(view);
+        if (!view) return;
+        panel.dataset.phase = view.phase;
+        for (const key of ['title', 'count', 'changed', 'skipped', 'errors']) {
+            const el = $(`#lssstat-batch-${key}`);
+            if (el.textContent !== view[key]) el.textContent = view[key];
+        }
+        $('#lssstat-batch-bar').value = view.percent;
+    }
+
+    const progress = s => {
+        $('#lssstat-progress').textContent = s;
+        renderBatchProgress();
+    };
 
     const theme = () => {
         root.dataset.theme =
@@ -129,5 +180,5 @@ export function createShell({ css, state, render, load, exportCSV, onSearchChang
         }
     );
 
-    return { root, $, progress, clearSearch };
+    return { root, $, progress, clearSearch, renderBatchProgress };
 }

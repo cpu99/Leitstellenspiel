@@ -294,6 +294,7 @@ export function createPersonnelManager({ state, dataStore, actionManager, render
 
         await actionManager.runBatch({
             items: plan.ids,
+            label: ({ target: 'Personalziele anpassen', auto: 'Personalwerbung starten', phase: 'Werbephasen ändern' })[plan.action],
             onStart: () => {
                 state.personnelPending = null;
                 state.personnelMessage = '';

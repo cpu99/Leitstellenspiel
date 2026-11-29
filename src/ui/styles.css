@@ -206,6 +206,57 @@
    border-bottom:1px solid var(--line)!important;
  }
 
+ /* Zentraler Fortschritt für bestätigte Massenaktionen */
+ #lssstat-root #lssstat-batch-progress {
+   flex:1 1 270px;
+   max-width:540px;
+   min-width:0;
+   display:grid;
+   gap:3px;
+   font-size:12px;
+   line-height:1.35;
+   color:var(--text);
+   --batch-color:#d5a848;
+   --batch-ok:#91d5aa;
+   --batch-error:#ee858b;
+ }
+ #lssstat-root #lssstat-batch-progress[hidden],
+ #lssstat-root #lssstat-progress[hidden] {display:none!important;}
+ #lssstat-root[data-theme=light] #lssstat-batch-progress {
+   --batch-ok:#247344;
+   --batch-error:#ad2632;
+ }
+ #lssstat-root #lssstat-batch-progress[data-phase="done"] {--batch-color:var(--batch-ok);}
+ #lssstat-root #lssstat-batch-progress[data-phase="error"] {--batch-color:var(--batch-error);}
+ #lssstat-root #lssstat-batch-progress[data-phase="preparing"],
+ #lssstat-root #lssstat-batch-progress[data-phase="aborted"] {--batch-color:var(--muted);}
+ #lssstat-root .batch-progress-head {
+   display:flex;
+   justify-content:space-between;
+   align-items:baseline;
+   flex-wrap:wrap;
+   gap:2px 10px;
+   font-weight:600;
+ }
+ #lssstat-root #lssstat-batch-count {white-space:nowrap;font-variant-numeric:tabular-nums;}
+ #lssstat-root #lssstat-batch-bar {
+   appearance:none;
+   display:block;
+   width:100%;
+   height:7px;
+   border:0;
+   border-radius:999px;
+   overflow:hidden;
+   background:var(--line);
+   color:var(--batch-color);
+ }
+ #lssstat-root #lssstat-batch-bar::-webkit-progress-bar {background:var(--line);}
+ #lssstat-root #lssstat-batch-bar::-webkit-progress-value {background:var(--batch-color);border-radius:999px;}
+ #lssstat-root #lssstat-batch-bar::-moz-progress-bar {background:var(--batch-color);border-radius:999px;}
+ #lssstat-root .batch-progress-details {display:flex;flex-wrap:wrap;gap:2px 10px;color:var(--muted);}
+ #lssstat-root #lssstat-batch-changed {color:var(--batch-ok);}
+ #lssstat-root #lssstat-batch-progress[data-phase="error"] #lssstat-batch-errors {color:var(--batch-error);}
+
  #lssstat-root .body {
    flex:1!important;
    min-height:0!important;

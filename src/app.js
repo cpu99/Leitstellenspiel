@@ -53,6 +53,7 @@ export function startApp(options) {
         stopWrite: false,
         writeNeedsRefresh: false,
         writeLog: [],
+        batchProgress: null,
         pending: null,
         detailStatus: 'all',
         detailSort: 'name',
@@ -75,7 +76,7 @@ export function startApp(options) {
     const statistics = createStatisticsCache(dataStore);
     const chartData = (org, kind) => statistics.chartData(state.data, org, kind);
 
-    const { root, $, progress, clearSearch } = createShell({
+    const { root, $, progress, clearSearch, renderBatchProgress } = createShell({
         css, state, render, load, exportCSV,
         title: management ? 'LSS Verwaltungs-Dashboard' : 'LSS Statistik-Dashboard (nur lesend)',
         onSearchChange: () => { trailerUI.pending = null; }
@@ -117,6 +118,7 @@ export function startApp(options) {
         if (state.loading || state.writing || actionManager.singleBusy) return;
         trailerUI.pending = null;
 
+        state.batchProgress = null;
         state.loading = true;
         state.loadAbort = new AbortController();
 
@@ -249,6 +251,7 @@ export function startApp(options) {
     let lastNavigationHTML;
 
     function render() {
+        renderBatchProgress();
         const content = $('#lssstat-content');
 
         const navigation = $('.tabs');
