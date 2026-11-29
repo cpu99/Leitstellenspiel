@@ -30,6 +30,8 @@ Voraussetzung ist eine Userscript-Erweiterung wie [Tampermonkey](https://www.tam
 | Erweiterungsübersicht und Detailansichten | ✅ | ✅ |
 | Einzelne Wachen und Leitstellenbereiche | ✅ | ✅ |
 | Suche, Filter, Seitennavigation und CSV-Export | ✅ | ✅ |
+| Sortierbare Tabellen und Detailansichten | ✅ | ✅ |
+| Fortschrittsanzeige für Massenaktionen | — | ✅ |
 | Gebäude-, Leitstellen- und Fahrzeugstatus ändern | — | ✅ |
 | Erweiterungen aktivieren und deaktivieren | — | ✅ |
 | Personal-Sollstärken und Personalwerbung | — | ✅ |
