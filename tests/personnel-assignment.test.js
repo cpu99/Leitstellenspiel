@@ -1,0 +1,177 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { personnelBounds, assignmentTarget, assignmentRow, assignmentRows, assignmentTypes, assignmentFilterTypes } from '../src/modules/personnel-assignment.js';
+const meta = {caption:'DLK 23', staff:{min:1,max:3}};
+const station = {id:'1',center:'10',name:'Wache'};
+const vehicle = {id:'2',typeId:'2',type:'DLK 23',name:'DLK',buildingId:'1',assignedPersonnel:3,maxPersonnelOverride:3};
+const row = (changes = {}, prefs = {}, m = meta) => assignmentRow({...vehicle,...changes}, station,m,prefs);
+test('Sollgrenzen und leeres Feld',()=>{
+    const b = personnelBounds(meta);
+    assert.equal(assignmentTarget('',b),3);
+    for (const v of [0,4,1.5,'NaN','1.5']) assert.equal(assignmentTarget(v,b),null);
+    assert.equal(assignmentTarget('1',b),1);
+});
+test('Ist-Zustände und individuelle Kapazität',()=>{
+    assert.equal(row().status,'equal');
+    assert.equal(row({assignedPersonnel:1}).status,'under');
+    assert.equal(row({assignedPersonnel:5}).status,'over');
+    assert.equal(row({maxPersonnelOverride:2}).target,2);
+    assert.equal(row({maxPersonnelOverride:1},{target:3}).status,'over');
+    assert.equal(row({maxPersonnelOverride:null}).target,3);
+    assert.equal(row({}, {ignored:true}).status,'ignored');
+    assert.equal(row({assignedPersonnel:null}).status,'unknown');
+    assert.equal(row({maxPersonnelOverride:0}).status,'unknown');
+    assert.equal(row({}, {}, {isTrailer:true}),null);
+    assert.equal(row({}, {}, {staff:{min:0,max:0}}),null);
+    assert.equal(row({}, {}, {} ).status,'unknown');
+});
+test('Leitstellen und nur vorhandene Typen',()=>{
+    const other = {...vehicle,id:'3',buildingId:'4',assignedPersonnel:0};
+    const d = {compactVehicles:[vehicle,other],byBuilding:new Map([['1',station],['4',{center:'20'}]]),vehicleMeta:{2:meta,9:{staff:{min:1,max:9}}},vehicleByType:new Map([['2',[vehicle,other]]])};
+    assert.equal(assignmentRows(d,{}, {center:'10'}).length,1);
+    assert.equal(assignmentRows(d,{}, {center:'20'})[0].status,'under');
+    assert.equal(assignmentRows(d,{}, {search:'wache'}).length,1);
+    assert.deepEqual(assignmentTypes(d).map(t=>t.id),['2']);
+});
+
+test('Fahrzeugtypfilter und Leitstellenfilter gemeinsam, individuelle Fahrzeuge',()=>{
+    const hlf = {...vehicle,id:'3',typeId:'9',type:'HLF 20',name:'HLF Nord',assignedPersonnel:1};
+    const other = {...vehicle,id:'4',buildingId:'4',assignedPersonnel:0};
+    const sameName = {...vehicle,id:'5'};
+    const trailer = {...vehicle,id:'6',typeId:'10',type:'Anhänger'};
+    const unknown = {...vehicle,id:'7',typeId:'11',type:'Unbekannter Typ'};
+    const d = {compactVehicles:[vehicle,hlf,other,sameName,trailer,unknown],
+        byBuilding:new Map([['1',station],['4',{center:'20'}]]),
+        vehicleMeta:{2:meta,9:{staff:{min:1,max:9}},10:{isTrailer:true}},
+        vehicleByType:new Map([['2',[vehicle,other,sameName]],['9',[hlf]],['10',[trailer]],['11',[unknown]]])};
+    assert.deepEqual(assignmentRows(d,{}, {center:'10',type:'2'}).map(r=>r.v.id),['2','5']);
+    assert.deepEqual(assignmentRows(d,{}, {center:'20',type:'2'}).map(r=>r.v.id),['4']);
+    assert.equal(assignmentRows(d,{}, {center:'20',type:'9'}).length,0);
+    assert.deepEqual(assignmentRows(d,{}, {type:'9',search:'nord'}).map(r=>r.v.id),['3']);
+    assert.equal(assignmentRows(d,{}, {type:'all'}).length,5);
+    assert.deepEqual(assignmentFilterTypes(d).map(t=>t.id),['2','9','11']);
+    assert.deepEqual(assignmentTypes(d).map(t=>t.id),['2','9']);
+});
+
+test('Unklare Daten erhalten konkrete Diagnose ohne Statusänderung',()=>{
+    assert.match(row({assignedPersonnel:null}).reason,/Personalzähler/);
+    assert.match(row({maxPersonnelOverride:0}).reason,/Fahrzeugmaximum ungültig \(0/);
+    assert.match(row({maxPersonnelOverride:-1}).reason,/API-Wert ungültig/);
+    assert.match(row({}, {target:9}).reason,/Soll-Wert/);
+    assert.match(row({}, {}, {}).reason,/Besatzungsgrenzen/);
+    assert.match(assignmentRow(vehicle,station,undefined).reason,/Fahrzeugtypdaten/);
+    assert.match(assignmentRow(vehicle,null,meta).reason,/Wache fehlt/);
+    assert.match(row({assignedPersonnel:null,maxPersonnelOverride:0}).reason,/Personalzähler.*Fahrzeugmaximum/);
+    assert.equal(row().reason,undefined);
+});
+
+import { resolveBuildingBindings, verificationSignature, verificationEntry, VERIFICATION_TTL, parsePersonnelTable } from '../src/modules/personnel-verification.js';
+
+test('Wachenprüfung: eindeutiger ELW und leere gleichnamige MTW', () => {
+    const fleet = [{id:31689863,caption:'ELW 1 (SEG)'},{id:71530352,caption:'MTW-OV'},{id:71530354,caption:'MTW-OV'},{id:71351913,caption:'LKW'}];
+    const persons = [{id:'1',bound:'ELW 1 (SEG)'},{id:'2',bound:'ELW 1 (SEG)'},{id:'3',bound:''}];
+    const result = resolveBuildingBindings(fleet,persons);
+    assert.deepEqual([...result.values()], [{count:2},{count:0},{count:0},{count:0}]);
+    assert.deepEqual(resolveBuildingBindings(fleet,[...persons,{id:'4',bound:'MTW-OV'}]).get('71530352'), {count:null,ambiguous:true});
+    assert.throws(()=>resolveBuildingBindings(fleet,[...persons,{id:'4',bound:'unbekannt'}]), /Personalbindung/);
+    assert.throws(()=>resolveBuildingBindings(fleet,[...persons,persons[0]]), /Personalliste/);
+    assert.throws(()=>resolveBuildingBindings([...fleet,fleet[0]],persons), /Fahrzeugliste/);
+});
+
+test('Personaltabelle nur bei plausibler Vollständigkeit akzeptieren', () => {
+    const fakeRow = {cells:[null,null,null,{textContent:'ELW 1 (SEG)'}],querySelector:()=>({value:'123'})};
+    const table = {querySelectorAll:s=>s==='thead th' ? ['', 'Name','Ausbildung','Gebunden an','Status','Optionen'].map(textContent=>({textContent})) : [fakeRow]};
+    const doc = {querySelector:s=>s==='#personal_table'?table:null};
+    assert.deepEqual(parsePersonnelTable(doc,1),[{id:'123',bound:'ELW 1 (SEG)'}]);
+    assert.throws(()=>parsePersonnelTable(doc,2),/1 statt 2/);
+    assert.throws(()=>parsePersonnelTable({querySelector:()=>null},1),/Personaltabelle/);
+    assert.throws(()=>parsePersonnelTable({querySelector:s=>s==='#personal_table'?table:{}},1),/Personalseiten/);
+});
+
+test('Verifizierter Wert ersetzt API-Zähler nur bei gültigem Cache', () => {
+    const v = {...vehicle,assignedPersonnel:1};
+    const now = Date.now();
+    const cache = {[v.id]:{count:3,at:now,signature:verificationSignature(v,station)}};
+    const d = {compactVehicles:[v],byBuilding:new Map([[v.buildingId,station]]),vehicleMeta:{2:meta}};
+    assert.equal(assignmentRows(d,{},{verificationCache:cache})[0].status,'equal');
+    assert.equal(assignmentRows(d,{},{verificationCache:cache})[0].apiCount,1);
+    assert.equal(v.assignedPersonnel,1);
+    assert.equal(verificationEntry(v,station,cache,now+VERIFICATION_TTL),null);
+    assert.equal(verificationEntry({...v,assignedPersonnel:2},station,cache,now),null);
+    assert.equal(verificationEntry({...v,name:'Umbenannt'},station,cache,now),null);
+    assert.equal(verificationEntry(v,{...station,personal:301},cache,now),null);
+    cache[v.id] = {...cache[v.id],count:null,ambiguous:true};
+    const ambiguous = assignmentRows(d,{},{verificationCache:cache})[0];
+    assert.equal(ambiguous.status,'unknown');
+    assert.match(ambiguous.reason,/gleichnamige/);
+    assert.equal(assignmentRows(d,{2:{ignored:true}},{verificationCache:cache})[0].status,'ignored');
+});
+
+test('Fehlender Zähler bleibt unbekannt bis Null verifiziert wurde; feste Sollwerte', () => {
+    const v = {...vehicle,assignedPersonnel:null,maxPersonnelOverride:null};
+    const d = {compactVehicles:[v],byBuilding:new Map([[v.buildingId,station]]),vehicleMeta:{2:meta}};
+    assert.equal(assignmentRows(d,{})[0].status,'unknown');
+    assert.equal(assignmentRows(d,{})[0].target,3);
+    const cache = {[v.id]:{count:0,at:Date.now(),signature:verificationSignature(v,station)}};
+    const verified = assignmentRows(d,{},{verificationCache:cache})[0];
+    assert.equal(verified.status,'under');
+    assert.equal(verified.v.assignedPersonnel,0);
+    assert.equal(assignmentTarget('',{min:4,max:4}),4);
+    assert.equal(assignmentTarget(3,{min:4,max:4}),4);
+});
+
+import { parseVehicleAssignments, resolveAmbiguousBindings } from '../src/modules/personnel-verification.js';
+const twinFleet = [{id:'10',caption:'MTW-TZ'},{id:'11',caption:'MTW-TZ'},{id:'12',caption:'ELW'}];
+const twinPeople = Array.from({length:10},(_,i)=>({id:String(i+1),bound:i<8?'MTW-TZ':i===8?'ELW':''}));
+function fakeVehicleDoc(ids, assigned, options={}) {
+    const rows = ids.map(id => {
+        const button = {getAttribute:()=>id};
+        return {hasAttribute:()=>false, querySelectorAll:s=>s==='[personal_id]'?[button]:s==='.btn-assigned'&&assigned.includes(id)?[button]:[]};
+    });
+    const table = {querySelectorAll:s=>s==='tbody tr'?rows:s==='.btn-assigned'?assigned.map(()=>({})):[]};
+    return {querySelector:s=>s==='#personal_table'?(options.missing?null:table):options.paging?{}:null};
+}
+test('Roh-HTML: .btn-assigned zählt Personen anhand ihrer IDs, nicht des sichtbaren Zählers',()=>{
+    const ids = twinPeople.map(p=>p.id);
+    assert.deepEqual([...parseVehicleAssignments(fakeVehicleDoc(ids,['1','2','3','4']),twinPeople,'MTW-TZ')],['1','2','3','4']);
+    assert.equal(parseVehicleAssignments(fakeVehicleDoc(ids,[]),twinPeople,'MTW-TZ').size,0);
+    assert.throws(()=>parseVehicleAssignments(fakeVehicleDoc(ids.slice(1),[]),twinPeople,'MTW-TZ'),/statt/);
+    assert.throws(()=>parseVehicleAssignments(fakeVehicleDoc([...ids.slice(1),ids[1]],[]),twinPeople,'MTW-TZ'),/Personal-ID/);
+    assert.throws(()=>parseVehicleAssignments(fakeVehicleDoc(ids,['9']),twinPeople,'MTW-TZ'),/widerspricht/);
+    assert.throws(()=>parseVehicleAssignments(fakeVehicleDoc(ids,[],{missing:true}),twinPeople,'MTW-TZ'),/fehlt/);
+    assert.throws(()=>parseVehicleAssignments(fakeVehicleDoc(ids,[],{paging:true}),twinPeople,'MTW-TZ'),/Personalseiten/);
+});
+test('Nur uneindeutige ausgewählte Fahrzeuge laden und auch 3/5 statt 4/4 korrekt erkennen',async()=>{
+    const calls=[];
+    const result = await resolveAmbiguousBindings(resolveBuildingBindings(twinFleet,twinPeople),twinFleet,twinPeople,['10','11','12'],async v=>{
+        calls.push(v.id);
+        return new Set(v.id==='10'?['1','2','3']:['4','5','6','7','8']);
+    });
+    assert.deepEqual(calls,['10','11']);
+    assert.deepEqual([...result.values()],[{count:3,source:'vehicle'},{count:5,source:'vehicle'},{count:1}]);
+    const single = await resolveAmbiguousBindings(resolveBuildingBindings(twinFleet,twinPeople),twinFleet,twinPeople,['10'],async()=>new Set(['1','2','3','4']));
+    assert.equal(single.get('10').count,4);
+    assert.equal(single.get('11').ambiguous,true);
+});
+test('Widersprüchliche Namensgruppe bleibt unklar, keine doppelte Personal-ID',async()=>{
+    const run = fn => resolveAmbiguousBindings(resolveBuildingBindings(twinFleet,twinPeople),twinFleet,twinPeople,['10','11'],fn);
+    for (const fn of [async()=>new Set(['1','2','3','4']),async v=>new Set(v.id==='10'?['1','2','3']:['4','5','6'])]) {
+        const result = await run(fn);
+        assert.equal(result.get('10').count,null);
+        assert.match(result.get('11').error,/widersprechen/);
+    }
+});
+test('Einzelfehler und Abbruch bleiben offen, erfolgreiche Teilprüfung bleibt erhalten',async()=>{
+    const calls=[];
+    const result = await resolveAmbiguousBindings(resolveBuildingBindings(twinFleet,twinPeople),twinFleet,twinPeople,['10','11'],async v=>{
+        calls.push(v.id);
+        if(v.id==='11') throw Object.assign(Error('HTTP 429'),{stopVerification:true});
+        return new Set(['1','2','3','4']);
+    });
+    assert.deepEqual(calls,['10','11']);
+    assert.equal(result.get('10').count,4);
+    assert.equal(result.get('11').ambiguous,true);
+    assert.equal(result.get('11').stopVerification,true);
+    const stopped = await resolveAmbiguousBindings(resolveBuildingBindings(twinFleet,twinPeople),twinFleet,twinPeople,['10','11'],async()=>{throw Error('darf nicht laufen')},()=>true);
+    assert.equal(stopped.get('10').ambiguous,true);
+});

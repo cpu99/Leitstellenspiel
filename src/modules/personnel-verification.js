@@ -1,0 +1,184 @@
+// Nur lesend. Der Cache enthält keine Personennamen oder Personal-IDs.
+const validCount = n => Number.isSafeInteger(n) && n >= 0;
+const normalized = s => String(s ?? '').trim();
+const idValid = id => /^\d+$/.test(String(id));
+export const VERIFICATION_TTL = 24 * 60 * 60 * 1000;
+const KEY = 'personnel_assignment_verification_v1';
+
+export function verificationSignature(v, station) {
+    return JSON.stringify([v.buildingId, v.typeId, v.name, v.assignedPersonnel,
+        v.maxPersonnelOverride, station?.personal, station?.vehicles]);
+}
+export function verificationEntry(v, station, cache, now = Date.now()) {
+    const e = cache?.[v.id];
+    if (!station || !e || !validCount(e.at) || e.at > now || now - e.at >= VERIFICATION_TTL ||
+        e.signature !== verificationSignature(v, station)) return null;
+    return validCount(e.count) || (e.count === null && e.ambiguous === true) ? e : null;
+}
+export function loadVerificationCache() {
+    const raw = GM_getValue(KEY, {}) || {};
+    const cache = Object.create(null);
+    for (const [id,e] of Object.entries(raw)) {
+        if (idValid(id) && e && validCount(e.at) && Date.now() - e.at < VERIFICATION_TTL && e.at <= Date.now()) cache[id] = e;
+    }
+    return cache;
+}
+export function saveVerificationCache(cache) {
+    GM_setValue(KEY, cache);
+}
+
+// Gleiche Namen sind nur dann auflösbar, wenn es insgesamt keine Bindung gibt.
+// Die gesamte Fahrzeugliste ist notwendig, auch ignorierte Fahrzeuge zählen mit.
+export function resolveBuildingBindings(vehicles, persons) {
+    const names = new Map(), counts = new Map(), ids = new Set(), personIds = new Set();
+    for (const v of vehicles) {
+        const name = normalized(v.caption);
+        if (!idValid(v.id) || ids.has(String(v.id)) || !name) throw Error('Fahrzeugliste unvollständig oder ungültig');
+        ids.add(String(v.id));
+        names.set(name, (names.get(name) ?? 0) + 1);
+    }
+    for (const p of persons) {
+        if (!idValid(p.id) || personIds.has(String(p.id)) || typeof p.bound !== 'string') throw Error('Personalliste unvollständig oder ungültig');
+        personIds.add(String(p.id));
+        const name = normalized(p.bound);
+        if (!name) continue;
+        if (!names.has(name)) throw Error('Personalbindung passt zu keinem Fahrzeugnamen');
+        counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    return new Map(vehicles.map(v => {
+        const name = normalized(v.caption), count = counts.get(name) ?? 0;
+        return [String(v.id), names.get(name) === 1 || count === 0 ? { count } : { count:null, ambiguous:true }];
+    }));
+}
+
+export function parsePersonnelTable(doc, expectedCount) {
+    const table = doc.querySelector('#personal_table');
+    if (!table || !validCount(expectedCount)) throw Error('Personaltabelle oder Vergleichszahl fehlt');
+    const headers = [...table.querySelectorAll('thead th')].map(th => normalized(th.textContent));
+    if (headers[2] !== 'Ausbildung' || headers[3] !== 'Gebunden an' || headers[4] !== 'Status') throw Error('Unbekannter Aufbau der Personaltabelle');
+    if (doc.querySelector('.pagination a[rel="next"], .pagination li.next:not(.disabled) a, a[rel="next"]')) throw Error('Weitere Personalseiten vorhanden');
+    const persons = [...table.querySelectorAll('tbody tr')].map(row => {
+        const id = row.querySelector('input.personal-delete-checkbox')?.value;
+        if (!idValid(id) || !row.cells[3]) throw Error('Personalzeile nicht eindeutig lesbar');
+        return {id, bound: normalized(row.cells[3].textContent)};
+    });
+    if (persons.length !== expectedCount) throw Error(`Personaltabelle: ${persons.length} statt ${expectedCount} Personen (Daten neu laden)`);
+    return persons;
+}
+
+// Die sichtbare #count_personal-Anzeige startet im Roh-HTML mit 0.
+// Die fahrzeugspezifische Klasse .btn-assigned ist bereits im HTML enthalten.
+// Gegen die zuvor geladene Personalliste prüfen, damit eine leere/andere Seite
+// niemals als 0 zugewiesene Personen durchgeht.
+export function parseVehicleAssignments(doc, persons, caption) {
+    const table = doc.querySelector('#personal_table');
+    if (!table || !Array.isArray(persons)) throw Error('Fahrzeug-Personaltabelle fehlt');
+    if (doc.querySelector('.pagination a[rel="next"], .pagination li.next:not(.disabled) a, a[rel="next"]')) throw Error('Weitere Personalseiten vorhanden');
+    const expected = new Map(persons.map(p => [String(p.id), normalized(p.bound)]));
+    const rows = [...table.querySelectorAll('tbody tr')];
+    if (expected.size !== persons.length || rows.length !== expected.size) throw Error(`Fahrzeug-Personaltabelle: ${rows.length} statt ${expected.size} Personen`);
+    const seen = new Set(), assigned = new Set();
+    let markers = 0;
+    for (const row of rows) {
+        const attrs = [...row.querySelectorAll('[personal_id]')];
+        if (row.hasAttribute('personal_id')) attrs.push(row);
+        const ids = new Set(attrs.map(el => el.getAttribute('personal_id')));
+        const [id] = ids;
+        if (ids.size !== 1 || !idValid(id) || !expected.has(id) || seen.has(id)) throw Error('Personal-ID auf Fahrzeugseite fehlt, ist doppelt oder unbekannt');
+        seen.add(id);
+        const buttons = row.querySelectorAll('.btn-assigned');
+        if (buttons.length > 1) throw Error('Mehrere Zuweisungsmarkierungen in einer Personalzeile');
+        if (!buttons.length) continue;
+        markers++;
+        if (expected.get(id) !== normalized(caption)) throw Error('Fahrzeugbindung widerspricht der Personalübersicht');
+        assigned.add(id);
+    }
+    if (table.querySelectorAll('.btn-assigned').length !== markers) throw Error('Zuweisungsmarkierungen nicht eindeutig Personalzeilen zugeordnet');
+    return assigned;
+}
+
+// Nur angeforderte, wirklich uneindeutige Fahrzeuge einzeln laden.
+// Bei vollständig geprüften Namensgruppen müssen die Personalmengen exakt
+// aufgehen; ein widersprüchliches Ergebnis bleibt bewusst ungeklärt.
+export async function resolveAmbiguousBindings(bindings, vehicles, persons, vehicleIds, readVehicle, shouldStop = () => false) {
+    const selected = new Set(vehicleIds.map(String));
+    const groups = new Map();
+    for (const v of vehicles) {
+        if (!bindings.get(String(v.id))?.ambiguous) continue;
+        const name = normalized(v.caption);
+        if (!groups.has(name)) groups.set(name, []);
+        groups.get(name).push(v);
+    }
+    for (const [name, group] of groups) {
+        if (shouldStop()) break;
+        const targets = group.filter(v => selected.has(String(v.id)));
+        if (!targets.length) continue;
+        const confirmed = new Map();
+        let stop = false;
+        for (const v of targets) {
+            if (shouldStop()) break;
+            const id = String(v.id);
+            try {
+                confirmed.set(id, await readVehicle(v));
+            } catch (e) {
+                bindings.set(id, {count:null, ambiguous:true, error:e.message, stopVerification:!!e.stopVerification});
+                if (e.stopVerification) { stop = true; break; }
+            }
+        }
+        const expected = new Set(persons.filter(p => normalized(p.bound) === name).map(p => String(p.id)));
+        const used = new Set();
+        let conflict = false;
+        for (const ids of confirmed.values()) for (const id of ids) {
+            if (!expected.has(id) || used.has(id)) conflict = true;
+            used.add(id);
+        }
+        if (confirmed.size === group.length && used.size !== expected.size) conflict = true;
+        for (const [id, ids] of confirmed) bindings.set(id, conflict
+            ? {count:null, ambiguous:true, error:'Einzelprüfungen widersprechen den Personalbindungen der Wache'}
+            : {count:ids.size, source:'vehicle'});
+        if (stop) break;
+    }
+    return bindings;
+}
+
+async function get(url, json = false) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 25000);
+    try {
+        const response = await fetch(url, {cache:'no-store', credentials:'same-origin', signal:controller.signal});
+        if (!response.ok || response.redirected) {
+            const error = Error(`Abruf fehlgeschlagen (HTTP ${response.status}${response.redirected ? ', Weiterleitung' : ''})`);
+            error.stopVerification = response.redirected || [401,403,429,503].includes(response.status);
+            throw error;
+        }
+        return await (json ? response.json() : response.text());
+    } finally { clearTimeout(timer); }
+}
+export const verificationPause = () => new Promise(resolve => setTimeout(resolve, 450));
+export async function verifyBuilding(station, loadedVehicles, {vehicleIds = [], shouldStop = () => false} = {}) {
+    if (!idValid(station.id)) throw Error('Ungültige Wachen-ID');
+    const id = station.id;
+    const list = await get(`/api/v2/buildings/${id}/vehicles`, true);
+    if (!Array.isArray(list.result) || list.paging?.next_page) throw Error('Fahrzeugliste nicht vollständig auf einer Seite');
+    const fresh = list.result;
+    const old = new Map(loadedVehicles.map(v => [String(v.id),v]));
+    if (fresh.length !== old.size || fresh.length !== station.vehicles || fresh.some(v => {
+        const previous = old.get(String(v.id));
+        return !previous || String(v.building_id) !== String(id) || normalized(v.caption) !== normalized(previous.name) ||
+            String(v.vehicle_type) !== String(previous.typeId) ||
+            (validCount(v.assigned_personnel_count) ? v.assigned_personnel_count : null) !== previous.assignedPersonnel ||
+            (v.max_personnel_override == null ? null : Number.isSafeInteger(v.max_personnel_override) ? v.max_personnel_override : -1) !== previous.maxPersonnelOverride;
+    })) throw Error('Fahrzeugbestand hat sich geändert (Daten neu laden)');
+    await verificationPause();
+    const html = await get(`/buildings/${id}/personals`);
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const persons = parsePersonnelTable(doc, station.personal);
+    const bindings = resolveBuildingBindings(fresh, persons);
+    return resolveAmbiguousBindings(bindings, fresh, persons, vehicleIds, async v => {
+        await verificationPause();
+        if (shouldStop()) throw Error('Prüfung abgebrochen');
+        const html = await get(`/vehicles/${v.id}/zuweisung`);
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        return parseVehicleAssignments(doc, persons, v.caption);
+    }, shouldStop);
+}
