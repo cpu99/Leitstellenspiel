@@ -175,3 +175,68 @@ test('Einzelfehler und Abbruch bleiben offen, erfolgreiche Teilprüfung bleibt e
     const stopped = await resolveAmbiguousBindings(resolveBuildingBindings(twinFleet,twinPeople),twinFleet,twinPeople,['10','11'],async()=>{throw Error('darf nicht laufen')},()=>true);
     assert.equal(stopped.get('10').ambiguous,true);
 });
+
+import { assertSameVehicleInventory } from '../src/modules/personnel-verification.js';
+const regressionStation = {id:'23675191', vehicles:2};
+const regressionLoaded = [
+    {id:'130026093', buildingId:regressionStation.id, name:'HLF Schiene', typeId:'163', assignedPersonnel:null, maxPersonnelOverride:9},
+    {id:'129137768', buildingId:regressionStation.id, name:'DLK 23', typeId:'2', assignedPersonnel:0, maxPersonnelOverride:3}
+];
+const regressionFresh = [
+    {id:130026093, building_id:23675191, caption:'HLF Schiene', vehicle_type:163, assigned_personnel_count:9, max_personnel_override:9},
+    {id:129137768, building_id:23675191, caption:'DLK 23', vehicle_type:2, assigned_personnel_count:0, max_personnel_override:3}
+];
+test('Eigene HLF-Personalzuweisung blockiert nachfolgende DLK-Prüfung derselben Wache nicht',()=>{
+    assert.doesNotThrow(()=>assertSameVehicleInventory(regressionStation,regressionLoaded,regressionFresh));
+    assert.doesNotThrow(()=>assertSameVehicleInventory(regressionStation,regressionLoaded,regressionFresh.map(v=>({...v,assigned_personnel_count:undefined}))));
+    assert.equal(regressionLoaded[0].assignedPersonnel,null);
+});
+test('Tatsächliche Bestands- und Kapazitätsänderungen bleiben blockiert',()=>{
+    const verify = fleet => assertSameVehicleInventory(regressionStation,regressionLoaded,fleet);
+    for (const change of [{id:987},{building_id:123},{caption:'Anderes HLF'},{vehicle_type:4},{max_personnel_override:8}]) {
+        assert.throws(()=>verify([{...regressionFresh[0],...change},regressionFresh[1]]),/Fahrzeugbestand/);
+    }
+    assert.throws(()=>verify(regressionFresh.slice(0,1)),/Fahrzeugbestand/);
+    assert.throws(()=>verify([...regressionFresh,{...regressionFresh[0],id:99}]),/Fahrzeugbestand/);
+    assert.throws(()=>verify([regressionFresh[0],regressionFresh[0]]),/Fahrzeugbestand/);
+    assert.doesNotThrow(()=>verify([...regressionFresh].reverse()));
+});
+test('Explizit gewordener API-Standard ist keine tatsächliche Kapazitätsänderung',()=>{
+    const loaded = [{...regressionLoaded[0],maxPersonnelOverride:null},regressionLoaded[1]];
+    const metadata = {163:{staff:{min:1,max:9}}};
+    assert.doesNotThrow(()=>assertSameVehicleInventory(regressionStation,loaded,regressionFresh,metadata));
+    assert.doesNotThrow(()=>assertSameVehicleInventory(regressionStation,regressionLoaded,[{...regressionFresh[0],max_personnel_override:undefined},regressionFresh[1]],metadata));
+    assert.throws(()=>assertSameVehicleInventory(regressionStation,loaded,[{...regressionFresh[0],max_personnel_override:8},regressionFresh[1]],metadata),/Fahrzeugbestand/);
+    assert.throws(()=>assertSameVehicleInventory(regressionStation,loaded,regressionFresh),/Fahrzeugbestand/);
+});
+
+test('Global ignorieren: individuelle Sollwerte unverändert, mögliche Zugfahrzeuge bleiben prüfbar',()=>{
+    const other={...vehicle,id:'3',typeId:'9',maxPersonnelOverride:null};
+    const trained={...vehicle,id:'4',typeId:'29'};
+    const d={compactVehicles:[vehicle,other,trained],byBuilding:new Map([['1',station]]),
+        vehicleMeta:{2:meta,9:{staff:{min:1,max:9}},29:{staff:{min:1,max:2,training:{RD:{notarzt:{all:true}}}}},
+            100:{isTrailer:true,tractiveVehicles:[9],staff:{training:{FW:{a:{min:1}}}}}},
+        vehicleByType:new Map([['2',[vehicle]],['9',[other]],['29',[trained]]])};
+    const prefs={2:{target:2}};
+    assert.deepEqual(assignmentRows(d,prefs,{skipUntrained:true}).map(r=>r.status),['ignored','under','over']);
+    assert.equal(prefs[2].target,2); assert.equal(assignmentRows(d,prefs)[0].target,2);
+    assert.deepEqual(Object.fromEntries(assignmentTypes(d).map(t=>[t.id,t.globalSkip])),{'2':true,'9':false,'29':false});
+    d.vehicleMeta[100].tractiveVehicles=undefined;
+    assert.equal(assignmentRows(d,prefs,{skipUntrained:true})[0].status,'over');
+});
+
+import { cacheBuildingBindings } from '../src/modules/personnel-verification.js';
+test('Wachenprüfung speichert auch eindeutige Fahrzeuge außerhalb des Filters, nicht ungeprüfte Namensgruppen',()=>{
+    const fleet=[vehicle,{...vehicle,id:'3'},{...vehicle,id:'4'},{...vehicle,id:'5'}];
+    const cache={}; const now=Date.now();
+    const bindings=new Map([['2',{count:2}],['3',{count:0}],['4',{count:null,ambiguous:true}],['5',{count:null,ambiguous:true,stopVerification:true}]]);
+    cacheBuildingBindings(cache,fleet,station,bindings,['2','5'],now);
+    assert.equal(verificationEntry(fleet[0],station,cache,now).count,2);
+    assert.equal(verificationEntry(fleet[1],station,cache,now).count,0);
+    assert.equal(cache['4'],undefined); assert.equal(cache['5'],undefined);
+    assert.equal(verificationEntry(fleet[1],station,cache,now+VERIFICATION_TTL),null);
+});
+test('Typfilter nutzt Fahrzeugtypindex statt gesamten Bestand zu durchlaufen',()=>{
+    const d={get compactVehicles(){throw Error('Vollscan nicht erforderlich');}, vehicleByType:new Map([['2',[vehicle]]]),byBuilding:new Map([['1',station]]),vehicleMeta:{2:meta}};
+    assert.equal(assignmentRows(d,{},{type:'2'})[0].v.id,'2');
+});

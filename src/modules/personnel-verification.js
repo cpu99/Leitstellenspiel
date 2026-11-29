@@ -15,6 +15,20 @@ export function verificationEntry(v, station, cache, now = Date.now()) {
         e.signature !== verificationSignature(v, station)) return null;
     return validCount(e.count) || (e.count === null && e.ambiguous === true) ? e : null;
 }
+// Eine vollständig geladene Wache liefert auch eindeutige Bindungen außerhalb
+// des Filters. Nur diese Ergebnisse wiederverwenden; nie zusätzliche Einzelabrufe.
+export function cacheBuildingBindings(cache, vehicles, station, bindings, selectedIds, now = Date.now()) {
+    const selected = new Set(selectedIds.map(String));
+    for (const v of vehicles) {
+        const id = String(v.id), result = bindings.get(id);
+        if (!result) continue;
+        if (result.ambiguous && !selected.has(id)) continue;
+        if (!validCount(result.count) && !(result.count === null && result.ambiguous === true)) continue;
+        const {stopVerification, ...entry} = result;
+        if (stopVerification) continue;
+        cache[id] = {...entry, at:now, signature:verificationSignature(v,station)};
+    }
+}
 export function loadVerificationCache() {
     const raw = GM_getValue(KEY, {}) || {};
     const cache = Object.create(null);
@@ -51,7 +65,7 @@ export function resolveBuildingBindings(vehicles, persons) {
     }));
 }
 
-export function parsePersonnelTable(doc, expectedCount) {
+export function parsePersonnelTable(doc, expectedCount, detailed = false) {
     const table = doc.querySelector('#personal_table');
     if (!table || !validCount(expectedCount)) throw Error('Personaltabelle oder Vergleichszahl fehlt');
     const headers = [...table.querySelectorAll('thead th')].map(th => normalized(th.textContent));
@@ -60,7 +74,16 @@ export function parsePersonnelTable(doc, expectedCount) {
     const persons = [...table.querySelectorAll('tbody tr')].map(row => {
         const id = row.querySelector('input.personal-delete-checkbox')?.value;
         if (!idValid(id) || !row.cells[3]) throw Error('Personalzeile nicht eindeutig lesbar');
-        return {id, bound: normalized(row.cells[3].textContent)};
+        const person = {id, bound: normalized(row.cells[3].textContent)};
+        if (detailed) {
+            let trainings;
+            try { trainings = JSON.parse(row.getAttribute('data-filterable-by')); } catch { /* unbekannt */ }
+            if (!Array.isArray(trainings) || trainings.some(k => typeof k !== 'string' || !k.trim()) ||
+                !row.cells[4]) throw Error('Ausbildung oder Personalstatus nicht eindeutig lesbar');
+            person.trainings = [...new Set(trainings)];
+            person.available = normalized(row.cells[4].textContent) === 'Verfügbar';
+        }
+        return person;
     });
     if (persons.length !== expectedCount) throw Error(`Personaltabelle: ${persons.length} statt ${expectedCount} Personen (Daten neu laden)`);
     return persons;
@@ -148,37 +171,76 @@ async function get(url, json = false) {
         const response = await fetch(url, {cache:'no-store', credentials:'same-origin', signal:controller.signal});
         if (!response.ok || response.redirected) {
             const error = Error(`Abruf fehlgeschlagen (HTTP ${response.status}${response.redirected ? ', Weiterleitung' : ''})`);
-            error.stopVerification = response.redirected || [401,403,429,503].includes(response.status);
+            error.stopVerification = response.redirected || [401,403,429].includes(response.status) || response.status >= 500;
             throw error;
         }
         return await (json ? response.json() : response.text());
+    } catch (error) {
+        // Network, timeout or malformed JSON can be systemic; do not hammer other Wachen.
+        if (error.stopVerification === undefined) error.stopVerification = true;
+        throw error;
     } finally { clearTimeout(timer); }
 }
 export const verificationPause = () => new Promise(resolve => setTimeout(resolve, 450));
-export async function verifyBuilding(station, loadedVehicles, {vehicleIds = [], shouldStop = () => false} = {}) {
+// Bestandsidentität und Kapazität prüfen, nicht den veränderlichen API-Personalzähler.
+// Die aktuellen Bindungen werden anschließend aus den Personaltabellen ermittelt.
+// Auch eigene bestätigte POSTs dürfen den nächsten Wachenabruf nicht blockieren.
+export function assertSameVehicleInventory(station, loadedVehicles, fresh, vehicleMeta = {}) {
+    // Fehlender Override und expliziter Standard sind dieselbe Kapazität.
+    const effectiveCapacity = (override, type) => {
+        const max = vehicleMeta[type]?.staff?.max ?? vehicleMeta[type]?.maxPersonnel;
+        return override === null && validCount(max) && max > 0 ? max : override;
+    };
+    const old = new Map(loadedVehicles.map(v => [String(v.id), v]));
+    const freshIds = new Set(fresh.map(v => String(v.id)));
+    if (old.size !== loadedVehicles.length || freshIds.size !== fresh.length ||
+        fresh.length !== old.size || fresh.length !== station.vehicles || fresh.some(v => {
+            const previous = old.get(String(v.id));
+            return !idValid(v.id) || !previous || String(v.building_id) !== String(station.id) ||
+                normalized(v.caption) !== normalized(previous.name) ||
+                String(v.vehicle_type) !== String(previous.typeId) ||
+                effectiveCapacity(v.max_personnel_override == null ? null : Number.isSafeInteger(v.max_personnel_override) ? v.max_personnel_override : -1, v.vehicle_type) !==
+                effectiveCapacity(previous.maxPersonnelOverride, previous.typeId);
+        })) throw Error('Fahrzeugbestand hat sich geändert (Daten neu laden)');
+}
+export async function verifyBuilding(station, loadedVehicles, {vehicleIds = [], shouldStop = () => false, detailed = false, vehicleMeta = {}} = {}) {
     if (!idValid(station.id)) throw Error('Ungültige Wachen-ID');
     const id = station.id;
     const list = await get(`/api/v2/buildings/${id}/vehicles`, true);
     if (!Array.isArray(list.result) || list.paging?.next_page) throw Error('Fahrzeugliste nicht vollständig auf einer Seite');
     const fresh = list.result;
-    const old = new Map(loadedVehicles.map(v => [String(v.id),v]));
-    if (fresh.length !== old.size || fresh.length !== station.vehicles || fresh.some(v => {
-        const previous = old.get(String(v.id));
-        return !previous || String(v.building_id) !== String(id) || normalized(v.caption) !== normalized(previous.name) ||
-            String(v.vehicle_type) !== String(previous.typeId) ||
-            (validCount(v.assigned_personnel_count) ? v.assigned_personnel_count : null) !== previous.assignedPersonnel ||
-            (v.max_personnel_override == null ? null : Number.isSafeInteger(v.max_personnel_override) ? v.max_personnel_override : -1) !== previous.maxPersonnelOverride;
-    })) throw Error('Fahrzeugbestand hat sich geändert (Daten neu laden)');
+    assertSameVehicleInventory(station, loadedVehicles, fresh, vehicleMeta);
     await verificationPause();
     const html = await get(`/buildings/${id}/personals`);
     const doc = new DOMParser().parseFromString(html, 'text/html');
-    const persons = parsePersonnelTable(doc, station.personal);
+    const persons = parsePersonnelTable(doc, station.personal, detailed);
     const bindings = resolveBuildingBindings(fresh, persons);
-    return resolveAmbiguousBindings(bindings, fresh, persons, vehicleIds, async v => {
+    const individual = new Map();
+    await resolveAmbiguousBindings(bindings, fresh, persons, vehicleIds, async v => {
         await verificationPause();
         if (shouldStop()) throw Error('Prüfung abgebrochen');
         const html = await get(`/vehicles/${v.id}/zuweisung`);
         const doc = new DOMParser().parseFromString(html, 'text/html');
-        return parseVehicleAssignments(doc, persons, v.caption);
+        const ids = parseVehicleAssignments(doc, persons, v.caption);
+        individual.set(String(v.id), ids);
+        return ids;
     }, shouldStop);
+    if (!detailed) return bindings;
+    const byName = new Map();
+    for (const p of persons) {
+        if (!p.bound) continue;
+        if (!byName.has(p.bound)) byName.set(p.bound, []);
+        byName.get(p.bound).push(p);
+    }
+    const byId = new Map(persons.map(p => [String(p.id), p]));
+    const crew = new Map();
+    for (const v of fresh) {
+        const key = String(v.id), result = bindings.get(key);
+        if (!result || result.ambiguous) continue;
+        const members = result.source === 'vehicle'
+            ? [...individual.get(key)].map(pid => byId.get(pid))
+            : (byName.get(normalized(v.caption)) ?? []);
+        if (members.length === result.count && members.every(Boolean)) crew.set(key, members);
+    }
+    return {bindings, crew, persons, vehicles: fresh};
 }

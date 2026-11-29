@@ -10,11 +10,33 @@ export function personnelBounds(meta) {
     return integer(min) && integer(max) && max > 0 && min <= max ? { min, max } : null;
 }
 
+// Only skip locally if no training is declared and no potentially relevant
+// coupled unit exists. Unknown rules and possible trained trailers are resolved
+// against the fresh inventory in planBuilding, never guessed away.
+export function definitelyNoTraining(meta) {
+    if (!meta || (meta.schooling != null && Object.keys(meta.schooling).length)) return false;
+    const training = meta.staff?.training;
+    if (training == null) return true;
+    if (typeof training !== 'object' || Array.isArray(training)) return false;
+    return Object.values(training).every(group => group && typeof group === 'object' && !Array.isArray(group) &&
+        Object.values(group).every(rule => rule && typeof rule === 'object' && rule.min === 0 && rule.all !== true &&
+            (!('all' in rule) || rule.all === false) && Object.keys(rule).every(k=>k==='min'||k==='all')));
+}
+export function globallySkippableTypes(metaByType) {
+    const entries = Object.entries(metaByType);
+    // Unknown compatible tractor types: keep all candidates for fresh inspection.
+    const trainedTrailers = entries.filter(([,m]) => (m?.isTrailer || m?.isSwapBody || m?.isRollOffContainer) && !definitelyNoTraining(m));
+    const uncertain = trainedTrailers.some(([,m]) => !Array.isArray(m.tractiveVehicles) || !m.tractiveVehicles.length);
+    const possible = new Set(trainedTrailers.flatMap(([,m]) => (Array.isArray(m.tractiveVehicles) ? m.tractiveVehicles : []).map(String)));
+    return new Set(entries.filter(([id,m]) => definitelyNoTraining(m) && !uncertain && !possible.has(String(id))).map(([id])=>String(id)));
+}
+
 export function assignmentTypes(data) {
+    const skippable = globallySkippableTypes(data.vehicleMeta);
     return [...data.vehicleByType].flatMap(([id, vehicles]) => {
         const meta = data.vehicleMeta[id];
         const bounds = personnelBounds(meta);
-        return bounds ? [{ id, name: meta.caption ?? vehicles[0].type, ...bounds }] : [];
+        return bounds ? [{ id, name: meta.caption ?? vehicles[0].type, ...bounds, globalSkip: skippable.has(String(id)) }] : [];
     }).sort((a,b) => a.name.localeCompare(b.name, 'de'));
 }
 
@@ -61,18 +83,21 @@ export function assignmentFilterTypes(data) {
     }).sort((a,b) => a.name.localeCompare(b.name, 'de'));
 }
 
-export function assignmentRows(data, prefs, { center = 'all', type = 'all', search = '', verificationCache = null } = {}) {
+export function assignmentRows(data, prefs, { center = 'all', type = 'all', search = '', verificationCache = null, skipUntrained = false } = {}) {
     const q = search.trim().toLocaleLowerCase('de');
     const rows = [];
-    for (const v of data.compactVehicles) {
+    const skippable = skipUntrained ? globallySkippableTypes(data.vehicleMeta) : new Set();
+    const indexed = type === 'all' ? null : data.vehicleByType?.get(String(type)) ?? data.vehicleByType?.get(Number(type));
+    const now = Date.now();
+    for (const v of indexed ?? data.compactVehicles) {
         if (type !== 'all' && String(v.typeId) !== String(type)) continue;
         const station = data.byBuilding.get(v.buildingId);
         if (center !== 'all' && station?.center !== center) continue;
         if (q && ![v.name, v.type, v.id, station?.name, station?.id].some(x =>
             String(x ?? '').toLocaleLowerCase('de').includes(q))) continue;
-        const verified = verificationEntry(v, station, verificationCache);
+        const verified = verificationEntry(v, station, verificationCache, now);
         const effective = verified ? {...v, assignedPersonnel: verified.count} : v;
-        let row = assignmentRow(effective, station, data.vehicleMeta[v.typeId], prefs[v.typeId]);
+        let row = assignmentRow(effective, station, data.vehicleMeta[v.typeId], skippable.has(String(v.typeId)) ? {...prefs[v.typeId], ignored:true} : prefs[v.typeId]);
         if (row) {
             row = {...row, apiCount: v.assignedPersonnel, verified};
             if (verified?.ambiguous && row.status !== 'ignored') row.reason = verified.error ? `Einzelprüfung: ${verified.error}` : 'Mehrere gleichnamige Fahrzeuge mit Personalbindungen – Einzelprüfung nötig';
