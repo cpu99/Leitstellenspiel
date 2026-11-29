@@ -110,7 +110,7 @@ test("Editionen: Management-Identität bleibt erhalten; Statistik hat keine Spei
   );
   const m = createHeader(original, "management"),
     s = createHeader(original, "statistics");
-  assert.match(m, /^\/\/ @name\s+LSS Dashboard \(Entwicklung\)$/m);
+  assert.match(m, /^\/\/ @name\s+LSS Verwaltungs-Dashboard \(Entwicklung\)$/m);
   assert.match(m, /^\/\/ @namespace\s+local\.lss\.dashboard\.dev$/m);
   assert.match(m, /GM_setValue/);
   assert.match(m, /GM_getValue/);
