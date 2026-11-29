@@ -1,3 +1,4 @@
+import { effectiveBuildingName } from '../../core/building-data.js';
 import { fmt, low, esc } from '../../core/utils.js';
 import { hrefB, table } from '../tables.js';
 import * as Statistics from '../../modules/statistics.js';
@@ -290,7 +291,7 @@ ${locked || !canDeactivate
                   !q ||
                   [
                       x.st?.name,
-                      x.st?.type,
+                      x.st ? effectiveBuildingName(x.st) : null,
                       status,
                       x.buildingId
                   ].some(v => low(v).includes(q));
@@ -370,7 +371,7 @@ ${active &&
 </td>
 
 <td>
-    ${esc(x.st?.type || 'Unbekannt')}
+    ${esc(x.st ? effectiveBuildingName(x.st) : 'Unbekannt')}
 </td>
 
 <td>

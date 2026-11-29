@@ -225,8 +225,7 @@ ${kind === 'vehicle' ? `
                         </td>
 
                         <td>
-                            ${esc(s.type)}
-                            ${s.small ? ' (Kleinwache)' : ''}
+                            ${esc(effectiveBuildingName(s))}
                         </td>
 
                         <td>

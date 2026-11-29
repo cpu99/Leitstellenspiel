@@ -385,7 +385,7 @@ export function createPersonnelViews({ state, actionManager, personnelManager, p
                         <tr>
                             <td>${hrefB(s)}</td>
 
-                            <td>${esc(s.type)}</td>
+                            <td>${esc(effectiveBuildingName(s))}</td>
 
                             <td class="num">
                                 ${fmt(s.personal)} /

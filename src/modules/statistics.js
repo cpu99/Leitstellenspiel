@@ -1,6 +1,6 @@
 import { MIN_CHART_COUNT } from '../core/config.js';
 import { inc, sorted, low } from '../core/utils.js';
-import { effectiveBuildingType } from '../core/building-data.js';
+import { effectiveBuildingType, effectiveBuildingName } from '../core/building-data.js';
 
 // Statistikberechnungen ohne DOM, Netzwerk oder globalen App-Zustand.
 
@@ -301,6 +301,6 @@ export function buildingTypeMatches(state) {
             (state.buildingStatus === 'active' ? s.enabled === true : s.enabled === false)) &&
         (state.buildingSize === 'all' ||
             (state.buildingSize === 'small' ? s.small : !s.small)) &&
-        (!q || [s.name, s.id, s.type, s.org].some(v => low(v).includes(q)))
+        (!q || [s.name, s.id, effectiveBuildingName(s), s.org].some(v => low(v).includes(q)))
     ).sort((a, b) => a.name.localeCompare(b.name, 'de', { numeric: true }));
 }

@@ -120,7 +120,7 @@ export function createPersonnelManager({ state, dataStore, actionManager, render
                 s.hiringAutomatic !== false) return false;
 
             return !q || [
-                s.name, s.type, s.org, s.id
+                s.name, effectiveBuildingName(s), s.org, s.id
             ].some(x => low(x).includes(q));
         })
             .sort((a, b) =>
