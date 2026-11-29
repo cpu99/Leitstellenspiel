@@ -1,3 +1,4 @@
+import { tableSorting } from '../sort-definitions.js';
 import { fmt, low, esc } from '../../core/utils.js';
 import { hrefB, table } from '../tables.js';
 import { displayStatus, buildingTypeMatches as matchBuildings } from '../../modules/statistics.js';
@@ -42,40 +43,13 @@ ${state.detailStatus === value
     <option value="all">Alle Status</option>
 ${options}
 </select>
-
-<label for="lssstat-detail-sort">
-    Sortieren nach:
-</label>
-
-<select id="lssstat-detail-sort">
-    <option value="name"
-${state.detailSort === 'name'
-            ? 'selected' : ''}>
-        ${kind === 'vehicle'
-            ? 'Fahrzeugname'
-        : 'Wachenname'}
-</option>
-
-<option value="status"
-${state.detailSort === 'status'
-            ? 'selected' : ''}>
-        Status
-</option>
-
-${kind === 'vehicle' ? `
-                    <option value="station"
-                        ${state.detailSort === 'station'
-            ? 'selected' : ''}>
-                        Wache
-                    </option>
-                ` : ''}
-</select>
 </div>
 `;
     }
 
     function buildingTypeDetail() {
-        const rows = buildingTypeMatches();
+        const sorting = tableSorting(state, 'building-detail');
+        const rows = sorting.rows(buildingTypeMatches());
         const active = rows.filter(s => s.enabled === true).length;
         const inactive = rows.filter(s => s.enabled === false).length;
         const unknown = rows.length - active - inactive;
@@ -225,8 +199,7 @@ ${kind === 'vehicle' ? `
                         </td>
 
                         <td>
-                            ${esc(s.type)}
-                            ${s.small ? ' (Kleinwache)' : ''}
+                            ${esc(effectiveBuildingName(s))}
                         </td>
 
                         <td>
@@ -248,7 +221,7 @@ ${kind === 'vehicle' ? `
                     </tr>
                 `).join(''),
 
-            readOnly ? ['35%', '27%', '25%', '13%'] : ['27%', '23%', '22%', '10%', '18%']
+            readOnly ? ['35%', '27%', '25%', '13%'] : ['27%', '23%', '22%', '10%', '18%'], '', sorting
         )}
 
             ${pageCtl}
@@ -286,34 +259,8 @@ ${kind === 'vehicle' ? `
             return matchesStatus && matchesSearch;
         });
 
-        rows.sort((a, b) => {
-            if (state.detailSort === 'status') {
-                return String(a.status ?? '').localeCompare(
-                    String(b.status ?? ''),
-                    'de',
-                    { numeric: true }
-                );
-            }
-
-            if (state.detailSort === 'station') {
-                const sa = state.data.byBuilding.get(
-                    a.buildingId
-                )?.name ?? '';
-
-                const sb = state.data.byBuilding.get(
-                    b.buildingId
-                )?.name ?? '';
-
-                return sa.localeCompare(sb, 'de');
-            }
-
-            return a.name.localeCompare(b.name, 'de', {
-                numeric: true
-            });
-        });
-
-
-        const { items, pageCtl } = pageRows(rows);
+        const sorting = tableSorting(state, 'vehicle-detail');
+        const { items, pageCtl } = pageRows(sorting.rows(rows));
 
         const body = items.map(v => `
      <tr>
@@ -369,7 +316,7 @@ ${table(
                 ['ID', true]
             ],
             body,
-            ['32%', '14%', '42%', '12%']
+            ['32%', '14%', '42%', '12%'], '', sorting
         )}
 
 ${pageCtl}
@@ -518,17 +465,6 @@ ${pageCtl}
             )
         );
 
-        const sortOptions = [
-            ['vehiclesDesc', 'Fahrzeuganzahl ↓'],
-            ['vehiclesAsc', 'Fahrzeuganzahl ↑'],
-            ['nameAsc', 'Name A–Z'],
-            ['nameDesc', 'Name Z–A'],
-            ['levelDesc', 'Ausbaustufe ↓'],
-            ['levelAsc', 'Ausbaustufe ↑'],
-            ['missingDesc', 'Fehlende Ausbaustufen ↓'],
-            ['personnelDesc', 'Personalanzahl ↓'],
-            ['personnelAsc', 'Personalanzahl ↑']
-        ];
         const entries = kind === 'stations'
         ? [
             [
@@ -545,11 +481,6 @@ ${pageCtl}
                 'stationType',
                 'Gebäudetyp',
                 buildingTypeOptions
-            ],
-            [
-                'stationSort',
-                'Sortierung',
-                sortOptions
             ]
         ]
         : [

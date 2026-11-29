@@ -9,7 +9,7 @@ export const hrefB = s => `
    >${esc(s.name)}</a>
  `;
 
-export function table(headers, body, widths = [], tableClass = '') {
+export function table(headers, body, widths = [], tableClass = '', sorting = null) {
         return `
      <div class="tablebox">
         <table class="${esc(tableClass)}">
@@ -24,11 +24,15 @@ export function table(headers, body, widths = [], tableClass = '') {
 
          <thead>
            <tr>
-             ${headers.map(([t, n]) => `
-               <th class="${n ? 'num' : ''}">
-                 ${esc(t)}
-               </th>
-             `).join('')}
+             ${headers.map(([t, n]) => {
+               const sortable = sorting && Object.hasOwn(sorting.columns, t);
+               const active = sorting?.selected ?? sorting?.standard;
+               const direction = sortable && active?.key === t ? active.direction : null;
+               const explicit = sorting?.selected?.key === t;
+               return `<th class="${n ? 'num' : ''}"${direction ? ` aria-sort="${direction === 'asc' ? 'ascending' : 'descending'}"` : ''}>
+                 ${sortable ? `<button type="button" class="lssstat-sort-header${explicit ? ' selected' : ''}" data-sort-table="${esc(sorting.id)}" data-sort-key="${esc(t)}" title="${esc(t)} sortieren (aufsteigend / absteigend / Standard)">${esc(t)} <span class="lssstat-sort-arrow" aria-hidden="true">${direction === 'asc' ? '▴' : direction === 'desc' ? '▾' : '↕'}</span></button>` : esc(t)}
+               </th>`;
+             }).join('')}
            </tr>
          </thead>
 

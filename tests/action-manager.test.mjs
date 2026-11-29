@@ -84,3 +84,22 @@ test('ActionManager: alle fünf Schreibabläufe delegieren Ausführung, keine lo
     assert.doesNotMatch(source,/state\.(writing|stopWrite)\s*=(?!=)/);
     assert.match(source,/actionManager\.stop\(\)/);
 });
+
+test('Fortschritt: zählt nur abgeschlossene Ergebnisse und bleibt nach Ende erhalten', async () => {
+    const {state,manager}=fixture(); let release;
+    const p=manager.runBatch({label:'Personalziele anpassen',items:[1,2],execute:id=>id===1?new Promise(resolve=>{release=resolve;}):{changed:false}});
+    assert.deepEqual(state.batchProgress,{label:'Personalziele anpassen',total:2,changed:0,skipped:0,errors:0,phase:'running'});
+    release(changed('OK')); await p;
+    assert.deepEqual(state.batchProgress,{label:'Personalziele anpassen',total:2,changed:1,skipped:1,errors:0,phase:'done'});
+});
+test('Fortschritt: Fehler stoppt Batch, nicht bearbeitete Datensätze bleiben offen', async () => {
+    const {state,manager}=fixture();
+    await manager.runBatch({items:[1,2,3],execute:async id=>{if(id===2)throw Error('unklar');return changed('OK');}});
+    assert.deepEqual(state.batchProgress,{label:'Massenaktion',total:3,changed:1,skipped:0,errors:1,phase:'error'});
+});
+test('Fortschritt: Abbruch wartet auf laufenden Datensatz', async () => {
+    const {state,manager}=fixture();let release;
+    const p=manager.runBatch({items:[1,2],execute:()=>new Promise(resolve=>{release=resolve;})});
+    manager.stop(); release(changed('OK')); await p;
+    assert.deepEqual(state.batchProgress,{label:'Massenaktion',total:2,changed:1,skipped:0,errors:0,phase:'aborted'});
+});

@@ -120,7 +120,7 @@ export function createPersonnelManager({ state, dataStore, actionManager, render
                 s.hiringAutomatic !== false) return false;
 
             return !q || [
-                s.name, s.type, s.org, s.id
+                s.name, effectiveBuildingName(s), s.org, s.id
             ].some(x => low(x).includes(q));
         })
             .sort((a, b) =>
@@ -294,6 +294,7 @@ export function createPersonnelManager({ state, dataStore, actionManager, render
 
         await actionManager.runBatch({
             items: plan.ids,
+            label: ({ target: 'Personalziele anpassen', auto: 'Personalwerbung starten', phase: 'Werbephasen ändern' })[plan.action],
             onStart: () => {
                 state.personnelPending = null;
                 state.personnelMessage = '';

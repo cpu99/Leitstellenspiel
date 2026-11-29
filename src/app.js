@@ -1,3 +1,4 @@
+import { changeTableSort } from './ui/sort-definitions.js';
 import { createStatusViews } from './ui/views/status.js';
 import { createExtensionViews } from './ui/views/extensions.js';
 import { createStatisticsCache } from './modules/statistics.js';
@@ -29,7 +30,6 @@ export function startApp(options) {
         station: 'all',
         stationCenter: 'all',
         stationType: 'all',
-        stationSort: 'vehiclesDesc',
 
         center: 'all',
         own: 'all'
@@ -53,9 +53,10 @@ export function startApp(options) {
         stopWrite: false,
         writeNeedsRefresh: false,
         writeLog: [],
+        batchProgress: null,
         pending: null,
         detailStatus: 'all',
-        detailSort: 'name',
+        tableSort: Object.create(null),
         buildingCenter: 'all',
         buildingStatus: 'all',
         buildingSize: 'all',
@@ -75,7 +76,7 @@ export function startApp(options) {
     const statistics = createStatisticsCache(dataStore);
     const chartData = (org, kind) => statistics.chartData(state.data, org, kind);
 
-    const { root, $, progress, clearSearch } = createShell({
+    const { root, $, progress, clearSearch, renderBatchProgress } = createShell({
         css, state, render, load, exportCSV,
         title: management ? 'LSS Verwaltungs-Dashboard' : 'LSS Statistik-Dashboard (nur lesend)',
         onSearchChange: () => { trailerUI.pending = null; }
@@ -117,6 +118,7 @@ export function startApp(options) {
         if (state.loading || state.writing || actionManager.singleBusy) return;
         trailerUI.pending = null;
 
+        state.batchProgress = null;
         state.loading = true;
         state.loadAbort = new AbortController();
 
@@ -249,6 +251,7 @@ export function startApp(options) {
     let lastNavigationHTML;
 
     function render() {
+        renderBatchProgress();
         const content = $('#lssstat-content');
 
         const navigation = $('.tabs');
@@ -399,11 +402,17 @@ export function startApp(options) {
             render();
         });
 
-        c.querySelector('#lssstat-detail-sort')
-            ?.addEventListener('change', e => {
-            state.detailSort = e.target.value;
-            state.page = 0;
-            render();
+        c.querySelectorAll('[data-sort-table][data-sort-key]').forEach(button => {
+            button.onclick = () => {
+                const { sortTable, sortKey } = button.dataset;
+                if (changeTableSort(state, sortTable, sortKey)) {
+                    render();
+                    c.scrollTop = 0;
+                    // Restore keyboard focus after replacing the table markup.
+                    [...c.querySelectorAll('[data-sort-table][data-sort-key]')]
+                        .find(b => b.dataset.sortTable === sortTable && b.dataset.sortKey === sortKey)?.focus();
+                }
+            };
         });
         c.querySelector('#lssstat-charts')
             ?.addEventListener('click', () => {
@@ -491,7 +500,6 @@ export function startApp(options) {
                 state.page = 0;
                 clearSearch();
                 state.detailStatus = 'all';
-                state.detailSort = 'name';
                 render();
             };
         });

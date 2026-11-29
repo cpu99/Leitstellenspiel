@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Statistik-Dashboard
 // @license      MIT
-// @version      3.0.0
+// @version      3.1.0
 // @author       cpu99 x ChatGPT
 // @description  Nur lesende Gebäude- und Fahrzeugstatistiken, Erweiterungsübersicht, Filter, Diagramme und CSV-Export
 // @namespace    local.lss.statistics.readonly
@@ -51,8 +51,8 @@
 (() => {
   var __defProp = Object.defineProperty;
   var __export = (target, all) => {
-    for (var name in all)
-      __defProp(target, name, { get: all[name], enumerable: true });
+    for (var name2 in all)
+      __defProp(target, name2, { get: all[name2], enumerable: true });
   };
 
   // src/core/utils.js
@@ -70,6 +70,44 @@
     (a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "de")
   );
   var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  // src/core/building-data.js
+  function effectiveBuildingType(station) {
+    const typeId = String(station.typeId);
+    if (station.small) {
+      const smallTypes = {
+        "0": "18",
+        "2": "20",
+        "6": "19"
+      };
+      return smallTypes[typeId] ?? typeId;
+    }
+    return typeId;
+  }
+  function effectiveBuildingName(station) {
+    const name2 = station.type;
+    if (station.small && !low(name2).includes("kleinwache")) {
+      return `${name2} (Kleinwache)`;
+    }
+    return name2;
+  }
+
+  // src/modules/statistics.js
+  var statistics_exports = {};
+  __export(statistics_exports, {
+    buildingTypeMatches: () => buildingTypeMatches,
+    centerFilterMatches: () => centerFilterMatches,
+    chartData: () => chartData,
+    compareStations: () => compareStations,
+    createStatisticsCache: () => createStatisticsCache,
+    displayStatus: () => displayStatus,
+    extGroups: () => extGroups,
+    extStatus: () => extStatus,
+    familyRows: () => familyRows,
+    selectedExtensions: () => selectedExtensions,
+    stationFilterMatches: () => stationFilterMatches,
+    vehicleRows: () => vehicleRows
+  });
 
   // src/core/config.js
   var MIN_CHART_COUNT = 10;
@@ -171,6 +209,363 @@
   };
   var orgFor = (id) => ORGANIZATION_TYPES[Number(id)] ?? "Weitere";
 
+  // src/modules/statistics.js
+  function familyRows(data) {
+    return data.families.map((f) => ({
+      ...f,
+      vehicles: f.normal.vehicles + f.small.vehicles,
+      personal: f.normal.personal + f.small.personal,
+      active: f.normal.active + f.small.active,
+      bought: f.normal.bought + f.small.bought
+    })).sort(
+      (a, b) => b.count - a.count || a.name.localeCompare(b.name, "de")
+    );
+  }
+  function displayStatus(status) {
+    const value = Number(status);
+    if (value === 6) {
+      return "6";
+    }
+    if ([1, 2, 3, 4, 5, 7, 8, 9].includes(value)) {
+      return "2";
+    }
+    return "Unbekannt";
+  }
+  function vehicleRows(data) {
+    return [...data.vehicleByType].map(([id, vs]) => {
+      const buildings = /* @__PURE__ */ new Set();
+      let status2 = 0, status6 = 0;
+      for (const v of vs) {
+        if (data.byBuilding.has(v.buildingId)) buildings.add(v.buildingId);
+        const status = displayStatus(v.status);
+        if (status === "2") status2++;
+        if (status === "6") status6++;
+      }
+      return {
+        id,
+        name: vs[0].type,
+        count: vs.length,
+        status2,
+        status6,
+        avg: buildings.size ? vs.length / buildings.size : null
+      };
+    }).sort(
+      (a, b) => b.count - a.count || a.name.localeCompare(b.name, "de")
+    );
+  }
+  function chartData(data, org, kind) {
+    const counts = {};
+    const small = {};
+    if (kind === "buildingtypes") {
+      for (const f of data.families) {
+        if (f.org === org) {
+          inc(counts, f.name, f.count);
+          inc(small, f.name, f.small.count);
+        }
+      }
+    } else {
+      for (const v of data.compactVehicles) {
+        const st = data.byBuilding.get(
+          v.buildingId
+        );
+        if ((st?.org || "Weitere") === org) {
+          inc(counts, v.type);
+        }
+      }
+    }
+    const rows = [];
+    let other = 0;
+    let otherSmall = 0;
+    for (const [name2, n] of sorted(counts)) {
+      if (n < MIN_CHART_COUNT) {
+        other += n;
+        otherSmall += small[name2] || 0;
+      } else {
+        rows.push({
+          name: name2,
+          n,
+          small: small[name2] || 0
+        });
+      }
+    }
+    if (other) {
+      rows.push({
+        name: "Sonstige",
+        n: other,
+        small: otherSmall
+      });
+    }
+    return rows;
+  }
+  function selectedExtensions(data, center) {
+    return data.extensions.map((ex) => {
+      const sites = center === "all" ? ex.sites : ex.sites.filter(
+        (s) => s.center === center
+      );
+      return {
+        ...ex,
+        sites,
+        bought: sites.length,
+        active: sites.filter(
+          (s) => s.available && s.enabled
+        ).length
+      };
+    }).filter((x) => x.bought);
+  }
+  function extGroups(data, center) {
+    const map = /* @__PURE__ */ new Map();
+    for (const ex of selectedExtensions(data, center)) {
+      const key = ex.org + "::" + ex.familyKey;
+      if (!map.has(key)) {
+        map.set(key, {
+          key,
+          org: ex.org,
+          name: ex.familyName,
+          items: []
+        });
+      }
+      map.get(key).items.push(ex);
+    }
+    return [...map.values()].sort(
+      (a, b) => a.org.localeCompare(b.org, "de") || a.name.localeCompare(b.name, "de")
+    );
+  }
+  function compareStations(a, b, sort) {
+    const byName = () => a.name.localeCompare(b.name, "de", {
+      numeric: true
+    });
+    const byNumber = (x, y, descending = false) => {
+      const validX = Number.isFinite(x);
+      const validY = Number.isFinite(y);
+      if (!validX && !validY) return 0;
+      if (!validX) return 1;
+      if (!validY) return -1;
+      return descending ? y - x : x - y;
+    };
+    const usableLevel = (s) => s.maxLevel === 0 ? null : s.level;
+    const missingLevels = (s) => Number.isFinite(s.level) && Number.isFinite(s.maxLevel) && s.maxLevel > 0 ? Math.max(0, s.maxLevel - s.level) : null;
+    let result = 0;
+    switch (sort) {
+      case "nameAsc":
+        return byName();
+      case "nameDesc":
+        return -byName();
+      case "levelAsc":
+        result = byNumber(
+          usableLevel(a),
+          usableLevel(b)
+        );
+        break;
+      case "levelDesc":
+        result = byNumber(
+          usableLevel(a),
+          usableLevel(b),
+          true
+        );
+        break;
+      case "missingDesc":
+        result = byNumber(
+          missingLevels(a),
+          missingLevels(b),
+          true
+        );
+        break;
+      case "vehiclesAsc":
+        result = a.vehicles - b.vehicles;
+        break;
+      case "personnelAsc":
+        result = a.personal - b.personal;
+        break;
+      case "personnelDesc":
+        result = b.personal - a.personal;
+        break;
+      case "vehiclesDesc":
+      default:
+        result = b.vehicles - a.vehicles;
+        break;
+    }
+    return result || byName();
+  }
+  function stationFilterMatches(s, filters) {
+    return s.typeId !== "7" && (filters.station === "all" || s.enabled === (filters.station === "active")) && (filters.stationCenter === "all" || s.center === filters.stationCenter) && (filters.stationType === "all" || effectiveBuildingType(s) === filters.stationType);
+  }
+  function centerFilterMatches(c, filters) {
+    return (filters.center === "all" || c.enabled === (filters.center === "active")) && (filters.own === "all" || c.ownMissions === (filters.own === "yes"));
+  }
+  var extStatus = (s) => !s.available ? "Im Bau" : s.enabled ? "Aktiv" : "Deaktiviert";
+  function createStatisticsCache(store) {
+    let revision = -1;
+    const cache = /* @__PURE__ */ new Map();
+    function get(data, key, compute) {
+      if (data !== store.data || !Number.isSafeInteger(store.revision)) return compute();
+      if (revision !== store.revision) {
+        revision = store.revision;
+        cache.clear();
+      }
+      if (!cache.has(key)) cache.set(key, compute());
+      return cache.get(key);
+    }
+    return {
+      familyRows: (data) => get(data, "families", () => familyRows(data)),
+      vehicleRows: (data) => get(data, "vehicles", () => vehicleRows(data)),
+      chartData: (data, org, kind) => get(data, JSON.stringify(["chart", org, kind]), () => chartData(data, org, kind))
+    };
+  }
+  function buildingTypeMatches(state) {
+    const id = state.detail?.id;
+    const q = low(state.search.trim());
+    return state.data.stations.filter(
+      (s) => s.familyKey === id && (state.buildingCenter === "all" || s.center === state.buildingCenter) && (state.buildingStatus === "all" || (state.buildingStatus === "active" ? s.enabled === true : s.enabled === false)) && (state.buildingSize === "all" || (state.buildingSize === "small" ? s.small : !s.small)) && (!q || [s.name, s.id, effectiveBuildingName(s), s.org].some((v) => low(v).includes(q)))
+    ).sort((a, b) => a.name.localeCompare(b.name, "de", { numeric: true }));
+  }
+
+  // src/core/sorting.js
+  var collator = new Intl.Collator("de", { numeric: true, sensitivity: "base" });
+  var missing = (value) => value == null || value === "" || typeof value === "number" && !Number.isFinite(value);
+  function compareSortValues(a, b, direction = "asc") {
+    if (missing(a) || missing(b)) return Number(missing(a)) - Number(missing(b));
+    if (Array.isArray(a) && Array.isArray(b)) {
+      for (let i = 0; i < Math.max(a.length, b.length); i++) {
+        const result2 = compareSortValues(a[i], b[i], direction);
+        if (result2) return result2;
+      }
+      return 0;
+    }
+    const result = typeof a === "number" && typeof b === "number" ? a - b : collator.compare(String(a), String(b));
+    return direction === "desc" ? -result : result;
+  }
+  function nextSort(current, key) {
+    if (current?.key !== key) return { key, direction: "asc" };
+    if (current.direction === "asc") return { key, direction: "desc" };
+    return null;
+  }
+  function sortRows(rows, columns, selected, standard, tie) {
+    const choice = selected && Object.hasOwn(columns, selected.key) ? selected : standard;
+    const value = columns[choice.key];
+    return rows.map((row, index) => ({ row, index, value: value(row), tie: tie?.(row) })).sort((a, b) => compareSortValues(a.value, b.value, choice.direction) || compareSortValues(a.tie, b.tie) || a.index - b.index).map((item) => item.row);
+  }
+
+  // src/core/vehicle-data.js
+  function towId(value) {
+    return Number.isSafeInteger(Number(value)) && Number(value) > 0 ? String(Number(value)) : null;
+  }
+  function trailerAssignment(v) {
+    return {
+      tow: towId(v.tractive_vehicle_id),
+      random: typeof v.tractive_random === "boolean" ? v.tractive_random : null
+    };
+  }
+  var trailerStatus = {
+    off: "Nicht geprüft",
+    correct: "Korrekt",
+    random: "Zufälliges Zugfahrzeug",
+    missing: "Nicht zugewiesen",
+    wrong: "Falsche Zuweisung",
+    duplicate: "Mehrfachzuweisung",
+    noTow: "Kein freies passendes Zugfahrzeug",
+    unknown: "Daten unvollständig"
+  };
+
+  // src/ui/sort-definitions.js
+  var name = (r) => r.name;
+  var type = (r) => effectiveBuildingName(r);
+  var flag = (v) => typeof v === "boolean" ? v ? 0 : 1 : null;
+  var hiring = (r) => typeof r.hiringAutomatic === "boolean" ? [flag(r.hiringAutomatic), r.hiringPhase] : null;
+  var named = (columns, key, direction = "asc", tie = name) => ({ columns, standard: { key, direction }, tie });
+  function sortingDefinition(id, data) {
+    switch (id) {
+      case "buildingtypes":
+        return named({
+          "Gebäudetyp": name,
+          "Gebäude": (r) => r.count,
+          "Fahrzeuge": (r) => r.vehicles,
+          "Personal": (r) => r.personal,
+          "Erweiterungen Aktiv / Gekauft": (r) => [r.bought, r.active]
+        }, "Gebäude", "desc");
+      case "vehicletypes":
+        return named({
+          "Fahrzeugtyp": name,
+          "Gesamt": (r) => r.count,
+          "Status 2": (r) => r.status2,
+          "Status 6": (r) => r.status6,
+          "Ø je Wache": (r) => r.avg
+        }, "Gesamt", "desc");
+      case "stations":
+        return named({
+          "Wache": name,
+          "Gebäudetyp": type,
+          "Ausbaustufe": (r) => r.maxLevel === 0 ? null : r.level,
+          "Fahrzeuge": (r) => r.vehicles,
+          "Personalwerbung": hiring,
+          "Aktivstatus": (r) => flag(r.enabled)
+        }, "Wache");
+      case "centers":
+        return named({
+          "Leitstellenbereich": name,
+          "Gebäude": (r) => r.buildings,
+          "Fahrzeuge": (r) => r.vehicles,
+          "Aktivstatus": (r) => r.id === "ohne" ? null : flag(r.enabled),
+          "Eigener Bereich": (r) => r.id === "ohne" ? null : flag(r.ownMissions)
+        }, "Leitstellenbereich");
+      case "building-detail": {
+        const centers = new Map(data.centers.map((c) => [c.id, c.name]));
+        return named({
+          "Wache": name,
+          "Leitstellenbereich": (r) => centers.get(r.center) ?? null,
+          "Gebäudetyp": type,
+          "Status": (r) => flag(r.enabled)
+        }, "Wache");
+      }
+      case "vehicle-detail":
+        return named({
+          "Fahrzeug": name,
+          "Status": (r) => {
+            const status = displayStatus(r.status);
+            return status === "Unbekannt" ? null : Number(status);
+          },
+          "Wache": (r) => data.byBuilding.get(r.buildingId)?.name
+        }, "Fahrzeug");
+      case "extension-detail":
+        return named({
+          "Wache": (r) => r.st?.name,
+          "Gebäudetyp": (r) => r.st ? type(r.st) : null,
+          "Status": (r) => extStatus(r)
+        }, "Wache", "asc", (r) => r.st?.name ?? r.buildingId);
+      case "personnel":
+        return named({ "Wache": name, "Gebäudetyp": type, "Werbung": hiring }, "Wache");
+      case "trailers":
+        return named({
+          "Anhänger": (r) => r.v.name,
+          "Wache": (r) => r.station?.name,
+          "Ist-Zuweisung": (r) => r.v.assignment.random === null ? null : r.v.assignment.random ? "Zufällig" : r.current?.name ?? (r.v.assignment.tow ? `ID ${r.v.assignment.tow}` : "Nicht zugewiesen"),
+          "Status": (r) => r.status === "unknown" ? null : trailerStatus[r.status],
+          "Vorschlag": (r) => r.proposal?.random ? "Zufällig" : r.proposal ? data.byId.get(r.proposal.tow)?.name : r.noTow ? "Kein freies passendes Fahrzeug" : r.keep ? "Beibehalten; Konflikt bei anderem Anhänger" : null,
+          "Aktion": (r) => r.proposal ? 0 : 1
+        }, "Wache", "asc", (r) => r.v.name);
+      default:
+        return null;
+    }
+  }
+  function tableSorting(state, id, data = state.data) {
+    const definition = sortingDefinition(id, data);
+    if (!definition) throw Error(`Unbekannte Tabelle: ${id}`);
+    const selected = state.tableSort?.[id] ?? null;
+    return {
+      id,
+      ...definition,
+      selected,
+      rows: (rows) => sortRows(rows, definition.columns, selected, definition.standard, definition.tie)
+    };
+  }
+  function changeTableSort(state, id, key) {
+    const definition = sortingDefinition(id, id === "building-detail" ? state.data : void 0);
+    if (!definition || !Object.hasOwn(definition.columns, key)) return false;
+    state.tableSort ??= /* @__PURE__ */ Object.create(null);
+    state.tableSort[id] = nextSort(state.tableSort[id], key);
+    state.page = 0;
+    return true;
+  }
+
   // src/ui/tables.js
   var hrefB = (s) => `
    <a
@@ -179,7 +574,7 @@
      href="/buildings/${encodeURIComponent(s.id)}"
    >${esc(s.name)}</a>
  `;
-  function table(headers, body, widths = [], tableClass = "") {
+  function table(headers, body, widths = [], tableClass = "", sorting = null) {
     return `
      <div class="tablebox">
         <table class="${esc(tableClass)}">
@@ -191,11 +586,15 @@
 
          <thead>
            <tr>
-             ${headers.map(([t, n]) => `
-               <th class="${n ? "num" : ""}">
-                 ${esc(t)}
-               </th>
-             `).join("")}
+             ${headers.map(([t, n]) => {
+      const sortable = sorting && Object.hasOwn(sorting.columns, t);
+      const active = sorting?.selected ?? sorting?.standard;
+      const direction = sortable && active?.key === t ? active.direction : null;
+      const explicit = sorting?.selected?.key === t;
+      return `<th class="${n ? "num" : ""}"${direction ? ` aria-sort="${direction === "asc" ? "ascending" : "descending"}"` : ""}>
+                 ${sortable ? `<button type="button" class="lssstat-sort-header${explicit ? " selected" : ""}" data-sort-table="${esc(sorting.id)}" data-sort-key="${esc(t)}" title="${esc(t)} sortieren (aufsteigend / absteigend / Standard)">${esc(t)} <span class="lssstat-sort-arrow" aria-hidden="true">${direction === "asc" ? "▴" : direction === "desc" ? "▾" : "↕"}</span></button>` : esc(t)}
+               </th>`;
+    }).join("")}
            </tr>
          </thead>
 
@@ -334,254 +733,6 @@
     return { pageRows };
   }
 
-  // src/modules/statistics.js
-  var statistics_exports = {};
-  __export(statistics_exports, {
-    buildingTypeMatches: () => buildingTypeMatches,
-    centerFilterMatches: () => centerFilterMatches,
-    chartData: () => chartData,
-    compareStations: () => compareStations,
-    createStatisticsCache: () => createStatisticsCache,
-    displayStatus: () => displayStatus,
-    extGroups: () => extGroups,
-    extStatus: () => extStatus,
-    familyRows: () => familyRows,
-    selectedExtensions: () => selectedExtensions,
-    stationFilterMatches: () => stationFilterMatches,
-    vehicleRows: () => vehicleRows
-  });
-
-  // src/core/building-data.js
-  function effectiveBuildingType(station) {
-    const typeId = String(station.typeId);
-    if (station.small) {
-      const smallTypes = {
-        "0": "18",
-        "2": "20",
-        "6": "19"
-      };
-      return smallTypes[typeId] ?? typeId;
-    }
-    return typeId;
-  }
-  function effectiveBuildingName(station) {
-    const name = station.type;
-    if (station.small && !low(name).includes("kleinwache")) {
-      return `${name} (Kleinwache)`;
-    }
-    return name;
-  }
-
-  // src/modules/statistics.js
-  function familyRows(data) {
-    return data.families.map((f) => ({
-      ...f,
-      vehicles: f.normal.vehicles + f.small.vehicles,
-      personal: f.normal.personal + f.small.personal,
-      active: f.normal.active + f.small.active,
-      bought: f.normal.bought + f.small.bought
-    })).sort(
-      (a, b) => b.count - a.count || a.name.localeCompare(b.name, "de")
-    );
-  }
-  function displayStatus(status) {
-    const value = Number(status);
-    if (value === 6) {
-      return "6";
-    }
-    if ([1, 2, 3, 4, 5, 7, 8, 9].includes(value)) {
-      return "2";
-    }
-    return "Unbekannt";
-  }
-  function vehicleRows(data) {
-    return [...data.vehicleByType].map(([id, vs]) => {
-      const buildings = /* @__PURE__ */ new Set();
-      let status2 = 0, status6 = 0;
-      for (const v of vs) {
-        if (data.byBuilding.has(v.buildingId)) buildings.add(v.buildingId);
-        const status = displayStatus(v.status);
-        if (status === "2") status2++;
-        if (status === "6") status6++;
-      }
-      return {
-        id,
-        name: vs[0].type,
-        count: vs.length,
-        status2,
-        status6,
-        avg: buildings.size ? vs.length / buildings.size : null
-      };
-    }).sort(
-      (a, b) => b.count - a.count || a.name.localeCompare(b.name, "de")
-    );
-  }
-  function chartData(data, org, kind) {
-    const counts = {};
-    const small = {};
-    if (kind === "buildingtypes") {
-      for (const f of data.families) {
-        if (f.org === org) {
-          inc(counts, f.name, f.count);
-          inc(small, f.name, f.small.count);
-        }
-      }
-    } else {
-      for (const v of data.compactVehicles) {
-        const st = data.byBuilding.get(
-          v.buildingId
-        );
-        if ((st?.org || "Weitere") === org) {
-          inc(counts, v.type);
-        }
-      }
-    }
-    const rows = [];
-    let other = 0;
-    let otherSmall = 0;
-    for (const [name, n] of sorted(counts)) {
-      if (n < MIN_CHART_COUNT) {
-        other += n;
-        otherSmall += small[name] || 0;
-      } else {
-        rows.push({
-          name,
-          n,
-          small: small[name] || 0
-        });
-      }
-    }
-    if (other) {
-      rows.push({
-        name: "Sonstige",
-        n: other,
-        small: otherSmall
-      });
-    }
-    return rows;
-  }
-  function selectedExtensions(data, center) {
-    return data.extensions.map((ex) => {
-      const sites = center === "all" ? ex.sites : ex.sites.filter(
-        (s) => s.center === center
-      );
-      return {
-        ...ex,
-        sites,
-        bought: sites.length,
-        active: sites.filter(
-          (s) => s.available && s.enabled
-        ).length
-      };
-    }).filter((x) => x.bought);
-  }
-  function extGroups(data, center) {
-    const map = /* @__PURE__ */ new Map();
-    for (const ex of selectedExtensions(data, center)) {
-      const key = ex.org + "::" + ex.familyKey;
-      if (!map.has(key)) {
-        map.set(key, {
-          key,
-          org: ex.org,
-          name: ex.familyName,
-          items: []
-        });
-      }
-      map.get(key).items.push(ex);
-    }
-    return [...map.values()].sort(
-      (a, b) => a.org.localeCompare(b.org, "de") || a.name.localeCompare(b.name, "de")
-    );
-  }
-  function compareStations(a, b, sort) {
-    const byName = () => a.name.localeCompare(b.name, "de", {
-      numeric: true
-    });
-    const byNumber = (x, y, descending = false) => {
-      const validX = Number.isFinite(x);
-      const validY = Number.isFinite(y);
-      if (!validX && !validY) return 0;
-      if (!validX) return 1;
-      if (!validY) return -1;
-      return descending ? y - x : x - y;
-    };
-    const usableLevel = (s) => s.maxLevel === 0 ? null : s.level;
-    const missingLevels = (s) => Number.isFinite(s.level) && Number.isFinite(s.maxLevel) && s.maxLevel > 0 ? Math.max(0, s.maxLevel - s.level) : null;
-    let result = 0;
-    switch (sort) {
-      case "nameAsc":
-        return byName();
-      case "nameDesc":
-        return -byName();
-      case "levelAsc":
-        result = byNumber(
-          usableLevel(a),
-          usableLevel(b)
-        );
-        break;
-      case "levelDesc":
-        result = byNumber(
-          usableLevel(a),
-          usableLevel(b),
-          true
-        );
-        break;
-      case "missingDesc":
-        result = byNumber(
-          missingLevels(a),
-          missingLevels(b),
-          true
-        );
-        break;
-      case "vehiclesAsc":
-        result = a.vehicles - b.vehicles;
-        break;
-      case "personnelAsc":
-        result = a.personal - b.personal;
-        break;
-      case "personnelDesc":
-        result = b.personal - a.personal;
-        break;
-      case "vehiclesDesc":
-      default:
-        result = b.vehicles - a.vehicles;
-        break;
-    }
-    return result || byName();
-  }
-  function stationFilterMatches(s, filters) {
-    return s.typeId !== "7" && (filters.station === "all" || s.enabled === (filters.station === "active")) && (filters.stationCenter === "all" || s.center === filters.stationCenter) && (filters.stationType === "all" || effectiveBuildingType(s) === filters.stationType);
-  }
-  function centerFilterMatches(c, filters) {
-    return (filters.center === "all" || c.enabled === (filters.center === "active")) && (filters.own === "all" || c.ownMissions === (filters.own === "yes"));
-  }
-  var extStatus = (s) => !s.available ? "Im Bau" : s.enabled ? "Aktiv" : "Deaktiviert";
-  function createStatisticsCache(store) {
-    let revision = -1;
-    const cache = /* @__PURE__ */ new Map();
-    function get(data, key, compute) {
-      if (data !== store.data || !Number.isSafeInteger(store.revision)) return compute();
-      if (revision !== store.revision) {
-        revision = store.revision;
-        cache.clear();
-      }
-      if (!cache.has(key)) cache.set(key, compute());
-      return cache.get(key);
-    }
-    return {
-      familyRows: (data) => get(data, "families", () => familyRows(data)),
-      vehicleRows: (data) => get(data, "vehicles", () => vehicleRows(data)),
-      chartData: (data, org, kind) => get(data, JSON.stringify(["chart", org, kind]), () => chartData(data, org, kind))
-    };
-  }
-  function buildingTypeMatches(state) {
-    const id = state.detail?.id;
-    const q = low(state.search.trim());
-    return state.data.stations.filter(
-      (s) => s.familyKey === id && (state.buildingCenter === "all" || s.center === state.buildingCenter) && (state.buildingStatus === "all" || (state.buildingStatus === "active" ? s.enabled === true : s.enabled === false)) && (state.buildingSize === "all" || (state.buildingSize === "small" ? s.small : !s.small)) && (!q || [s.name, s.id, s.type, s.org].some((v) => low(v).includes(q)))
-    ).sort((a, b) => a.name.localeCompare(b.name, "de", { numeric: true }));
-  }
-
   // src/ui/views/status.js
   function createStatusViews({
     state,
@@ -624,34 +775,12 @@ ${state.detailStatus === value ? "selected" : ""}
     <option value="all">Alle Status</option>
 ${options}
 </select>
-
-<label for="lssstat-detail-sort">
-    Sortieren nach:
-</label>
-
-<select id="lssstat-detail-sort">
-    <option value="name"
-${state.detailSort === "name" ? "selected" : ""}>
-        ${kind === "vehicle" ? "Fahrzeugname" : "Wachenname"}
-</option>
-
-<option value="status"
-${state.detailSort === "status" ? "selected" : ""}>
-        Status
-</option>
-
-${kind === "vehicle" ? `
-                    <option value="station"
-                        ${state.detailSort === "station" ? "selected" : ""}>
-                        Wache
-                    </option>
-                ` : ""}
-</select>
 </div>
 `;
     }
     function buildingTypeDetail() {
-      const rows = buildingTypeMatches2();
+      const sorting = tableSorting(state, "building-detail");
+      const rows = sorting.rows(buildingTypeMatches2());
       const active = rows.filter((s) => s.enabled === true).length;
       const inactive = rows.filter((s) => s.enabled === false).length;
       const unknown = rows.length - active - inactive;
@@ -789,8 +918,7 @@ ${kind === "vehicle" ? `
                         </td>
 
                         <td>
-                            ${esc(s.type)}
-                            ${s.small ? " (Kleinwache)" : ""}
+                            ${esc(effectiveBuildingName(s))}
                         </td>
 
                         <td>
@@ -809,7 +937,9 @@ ${kind === "vehicle" ? `
                         `}
                     </tr>
                 `).join(""),
-        readOnly ? ["35%", "27%", "25%", "13%"] : ["27%", "23%", "22%", "10%", "18%"]
+        readOnly ? ["35%", "27%", "25%", "13%"] : ["27%", "23%", "22%", "10%", "18%"],
+        "",
+        sorting
       )}
 
             ${pageCtl}
@@ -834,28 +964,8 @@ ${kind === "vehicle" ? `
         ].some((x) => low(x).includes(q));
         return matchesStatus && matchesSearch;
       });
-      rows.sort((a, b) => {
-        if (state.detailSort === "status") {
-          return String(a.status ?? "").localeCompare(
-            String(b.status ?? ""),
-            "de",
-            { numeric: true }
-          );
-        }
-        if (state.detailSort === "station") {
-          const sa = state.data.byBuilding.get(
-            a.buildingId
-          )?.name ?? "";
-          const sb = state.data.byBuilding.get(
-            b.buildingId
-          )?.name ?? "";
-          return sa.localeCompare(sb, "de");
-        }
-        return a.name.localeCompare(b.name, "de", {
-          numeric: true
-        });
-      });
-      const { items, pageCtl } = pageRows(rows);
+      const sorting = tableSorting(state, "vehicle-detail");
+      const { items, pageCtl } = pageRows(sorting.rows(rows));
       const body = items.map((v) => `
      <tr>
     <td>
@@ -903,7 +1013,9 @@ ${table(
           ["ID", true]
         ],
         body,
-        ["32%", "14%", "42%", "12%"]
+        ["32%", "14%", "42%", "12%"],
+        "",
+        sorting
       )}
 
 ${pageCtl}
@@ -999,17 +1111,6 @@ ${pageCtl}
           (a, b) => a[1].localeCompare(b[1], "de")
         )
       );
-      const sortOptions = [
-        ["vehiclesDesc", "Fahrzeuganzahl ↓"],
-        ["vehiclesAsc", "Fahrzeuganzahl ↑"],
-        ["nameAsc", "Name A–Z"],
-        ["nameDesc", "Name Z–A"],
-        ["levelDesc", "Ausbaustufe ↓"],
-        ["levelAsc", "Ausbaustufe ↑"],
-        ["missingDesc", "Fehlende Ausbaustufen ↓"],
-        ["personnelDesc", "Personalanzahl ↓"],
-        ["personnelAsc", "Personalanzahl ↑"]
-      ];
       const entries = kind === "stations" ? [
         [
           "stationCenter",
@@ -1025,11 +1126,6 @@ ${pageCtl}
           "stationType",
           "Gebäudetyp",
           buildingTypeOptions
-        ],
-        [
-          "stationSort",
-          "Sortierung",
-          sortOptions
         ]
       ] : [
         [
@@ -1407,25 +1503,14 @@ ${locked || !canDeactivate ? "disabled" : ""}
         const matchesStatus = state.detailStatus === "all" || state.detailStatus === "active" && status === "Aktiv" || state.detailStatus === "inactive" && status === "Deaktiviert" || state.detailStatus === "construction" && status === "Im Bau";
         const matchesSearch = !q || [
           x.st?.name,
-          x.st?.type,
+          x.st ? effectiveBuildingName(x.st) : null,
           status,
           x.buildingId
         ].some((v) => low(v).includes(q));
         return matchesStatus && matchesSearch;
       });
-      rows.sort((a, b) => {
-        if (state.detailSort === "status") {
-          return extStatus(a).localeCompare(
-            extStatus(b),
-            "de"
-          );
-        }
-        return (a.st?.name || "").localeCompare(
-          b.st?.name || "",
-          "de"
-        );
-      });
-      const { items, pageCtl } = pageRows(rows);
+      const sorting = tableSorting(state, "extension-detail");
+      const { items, pageCtl } = pageRows(sorting.rows(rows));
       const inactive = ex.sites.filter(
         (s) => s.available && !s.enabled
       ).length;
@@ -1468,7 +1553,7 @@ ${active && !state.writing && !state.writeNeedsRefresh ? "" : "disabled"}
 </td>
 
 <td>
-    ${esc(x.st?.type || "Unbekannt")}
+    ${esc(x.st ? effectiveBuildingName(x.st) : "Unbekannt")}
 </td>
 
 <td>
@@ -1515,7 +1600,9 @@ ${table(
           ...!readOnly ? [["Aktion"]] : []
         ],
         body,
-        readOnly ? ["45%", "35%", "20%"] : ["35%", "25%", "18%", "22%"]
+        readOnly ? ["45%", "35%", "20%"] : ["35%", "25%", "18%", "22%"],
+        "",
+        sorting
       )}
 
 ${pageCtl}
@@ -1660,27 +1747,6 @@ ${p.ready.length ? "" : "disabled"}
     return { extOverview, extDetail, writeDialog, bindExtensions };
   }
 
-  // src/core/vehicle-data.js
-  function towId(value) {
-    return Number.isSafeInteger(Number(value)) && Number(value) > 0 ? String(Number(value)) : null;
-  }
-  function trailerAssignment(v) {
-    return {
-      tow: towId(v.tractive_vehicle_id),
-      random: typeof v.tractive_random === "boolean" ? v.tractive_random : null
-    };
-  }
-  var trailerStatus = {
-    off: "Nicht geprüft",
-    correct: "Korrekt",
-    random: "Zufälliges Zugfahrzeug",
-    missing: "Nicht zugewiesen",
-    wrong: "Falsche Zuweisung",
-    duplicate: "Mehrfachzuweisung",
-    noTow: "Kein freies passendes Zugfahrzeug",
-    unknown: "Daten unvollständig"
-  };
-
   // src/services/export.js
   function buildCSV({ state, stationFilters, filter, personnelManager, trailerManager, statistics = statistics_exports }) {
     if (!state.data || state.tab === "overview") return;
@@ -1791,7 +1857,7 @@ ${p.ready.length ? "" : "disabled"}
         "Personal",
         "Fahrzeuge"
       ];
-      rows = filter(d.stations).filter((s) => stationFilterMatches(s, stationFilters)).sort((a, b) => compareStations(a, b, stationFilters.stationSort)).map((s) => [
+      rows = tableSorting(state, "stations").rows(filter(d.stations).filter((s) => stationFilterMatches(s, stationFilters))).map((s) => [
         s.id,
         s.name,
         effectiveBuildingName(s),
@@ -1883,9 +1949,9 @@ ${p.ready.length ? "" : "disabled"}
       ["Fahrzeuge", d.vehicles],
       ["Fahrzeugtypen", d.vehicleByType.size],
       ["Leitstellenbereiche", d.centers.length]
-    ].map(([name, n]) => `
+    ].map(([name2, n]) => `
            <div class="metric">
-             ${name}
+             ${name2}
              <strong>${fmt(n)}</strong>
            </div>
          `).join("")}
@@ -1908,9 +1974,9 @@ ${p.ready.length ? "" : "disabled"}
           ["Organisation"],
           ["Anzahl", true]
         ],
-        sorted(group).map(([name, n]) => `
+        sorted(group).map(([name2, n]) => `
            <tr>
-             <td>${esc(name)}</td>
+             <td>${esc(name2)}</td>
              <td class="num">${fmt(n)}</td>
            </tr>
          `).join(""),
@@ -1938,15 +2004,16 @@ ${p.ready.length ? "" : "disabled"}
       rows = d.stations.filter((s) => stationFilterMatches(s, stationFilters)).map((s) => ({
         ...s,
         count: s.vehicles
-      })).sort((a, b) => compareStations(a, b, stationFilters.stationSort));
+      }));
     }
     if (state.tab === "centers") {
       rows = d.centers.filter((c) => centerFilterMatches(c, stationFilters)).map((c) => ({
         ...c,
         count: c.vehicles
-      })).sort((a, b) => b.count - a.count);
+      }));
     }
-    rows = filter(rows);
+    const sorting = tableSorting(state, state.tab);
+    rows = sorting.rows(filter(rows));
     const { items, pageCtl } = pageRows(rows);
     html += `
        <div class="notice">
@@ -2052,7 +2119,9 @@ ${p.ready.length ? "" : "disabled"}
           ["Erweiterungen Aktiv / Gekauft", true]
         ],
         body,
-        ["29%", "10%", "15%", "11%", "12%", "23%"]
+        ["29%", "10%", "15%", "11%", "12%", "23%"],
+        "",
+        sorting
       );
     }
     if (state.tab === "vehicletypes") {
@@ -2092,7 +2161,9 @@ ${p.ready.length ? "" : "disabled"}
              </td>
            </tr>
          `).join(""),
-        ["39%", "14%", "14%", "14%", "19%"]
+        ["39%", "14%", "14%", "14%", "19%"],
+        "",
+        sorting
       );
     }
     if (state.tab === "stations") {
@@ -2109,7 +2180,7 @@ ${p.ready.length ? "" : "disabled"}
         ],
         items.map((r) => {
           const target = r.personalTarget === null || !Number.isFinite(r.personalTarget) ? "—" : fmt(r.personalTarget);
-          const hiring = r.hiringAutomatic === true ? "Automatisch" : r.hiringAutomatic === false ? "Manuell" : "Unbekannt";
+          const hiring2 = r.hiringAutomatic === true ? "Automatisch" : r.hiringAutomatic === false ? "Manuell" : "Unbekannt";
           const phase = r.hiringPhase !== null && Number.isInteger(r.hiringPhase) && r.hiringPhase >= 0 && r.hiringPhase <= 3 ? `Phase ${r.hiringPhase}` : "Phase unbekannt";
           return `
                 <tr>
@@ -2128,7 +2199,7 @@ ${p.ready.length ? "" : "disabled"}
                     </td>
 
                     <td>
-                        <div>${hiring}</div>
+                        <div>${hiring2}</div>
                         <div class="muted"
                             style="font-size:14px">
                             ${phase}
@@ -2145,7 +2216,9 @@ ${p.ready.length ? "" : "disabled"}
                 </tr>
             `;
         }).join(""),
-        ["24%", "16%", "10%", "7%", "12%", "12%", "11%", "8%"]
+        ["24%", "16%", "10%", "7%", "12%", "12%", "11%", "8%"],
+        "",
+        sorting
       );
     }
     if (state.tab === "centers") {
@@ -2193,7 +2266,9 @@ ${p.ready.length ? "" : "disabled"}
              <td>${r.id === "ohne" ? "—" : statusButton("own", r.id, r.name, r.ownMissions)}</td>
            </tr>
          `).join(""),
-        ["25%", "9%", "9%", "25%", "16%", "16%"]
+        ["25%", "9%", "9%", "25%", "16%", "16%"],
+        "",
+        sorting
       );
     }
     html += pageCtl;
@@ -2201,6 +2276,30 @@ ${p.ready.length ? "" : "disabled"}
   }
 
   // src/ui/shell.js
+  function batchProgressView(batch, stopping = false) {
+    if (!batch) return null;
+    const processed = batch.changed + batch.skipped + batch.errors;
+    const percent = batch.total ? Math.min(100, Math.floor(processed / batch.total * 100)) : 0;
+    const phase = stopping && batch.phase === "running" ? "stopping" : batch.phase;
+    const status = {
+      preparing: "Wird vorbereitet",
+      running: "Läuft",
+      stopping: "Stopp nach aktueller Anfrage",
+      done: "Fertig",
+      aborted: "Abgebrochen",
+      error: "Fehler – Daten vollständig neu laden"
+    }[phase];
+    return {
+      phase,
+      processed,
+      percent,
+      title: `${batch.label} · ${status}`,
+      count: `${fmt(processed)} / ${fmt(batch.total)} (${percent} %)`,
+      changed: `${fmt(batch.changed)} geändert`,
+      skipped: `${fmt(batch.skipped)} übersprungen`,
+      errors: `${fmt(batch.errors)} Fehler`
+    };
+  }
   function createShell({ css, state, render, load, exportCSV, onSearchChange, title = "LSS Statistik-Dashboard" }) {
     const style = document.createElement("style");
     style.textContent = css;
@@ -2255,6 +2354,18 @@ ${p.ready.length ? "" : "disabled"}
      <span id="lssstat-progress" class="muted">
        Noch nicht geladen
      </span>
+     <div id="lssstat-batch-progress" hidden>
+       <div class="batch-progress-head">
+         <span id="lssstat-batch-title" role="status"></span>
+         <span id="lssstat-batch-count"></span>
+       </div>
+       <progress id="lssstat-batch-bar" max="100" value="0" aria-label="Fortschritt der Massenaktion"></progress>
+       <div class="batch-progress-details">
+         <span id="lssstat-batch-changed"></span>
+         <span id="lssstat-batch-skipped"></span>
+         <span id="lssstat-batch-errors"></span>
+       </div>
+     </div>
    </div>
 
    <nav class="tabs"></nav>
@@ -2262,7 +2373,23 @@ ${p.ready.length ? "" : "disabled"}
  `;
     document.body.append(root);
     const $ = (s) => root.querySelector(s);
-    const progress = (s) => $("#lssstat-progress").textContent = s;
+    function renderBatchProgress() {
+      const view = batchProgressView(state.batchProgress, state.writing && state.stopWrite);
+      const panel = $("#lssstat-batch-progress");
+      panel.hidden = !view;
+      $("#lssstat-progress").hidden = Boolean(view);
+      if (!view) return;
+      panel.dataset.phase = view.phase;
+      for (const key of ["title", "count", "changed", "skipped", "errors"]) {
+        const el = $(`#lssstat-batch-${key}`);
+        if (el.textContent !== view[key]) el.textContent = view[key];
+      }
+      $("#lssstat-batch-bar").value = view.percent;
+    }
+    const progress = (s) => {
+      $("#lssstat-progress").textContent = s;
+      renderBatchProgress();
+    };
     const theme = () => {
       root.dataset.theme = document.body.classList.contains("dark") ? "dark" : "light";
     };
@@ -2299,7 +2426,7 @@ ${p.ready.length ? "" : "disabled"}
         attributeFilter: ["class"]
       }
     );
-    return { root, $, progress, clearSearch };
+    return { root, $, progress, clearSearch, renderBatchProgress };
   }
 
   // src/ui/filters.js
@@ -2311,6 +2438,7 @@ ${p.ready.length ? "" : "disabled"}
         (r) => [
           r.name,
           r.type,
+          r.small ? effectiveBuildingName(r) : null,
           r.org,
           r.id,
           r.caption,
@@ -2685,15 +2813,15 @@ ${p.ready.length ? "" : "disabled"}
       building: {},
       vehicle: {}
     };
-    let missing = 0;
-    const metaExt = (type) => bmeta[type]?.extensions;
+    let missing2 = 0;
+    const metaExt = (type2) => bmeta[type2]?.extensions;
     for (const b of buildings) {
       const typeId = String(b.building_type);
-      const type = bmeta[typeId]?.caption || `Gebäudetyp ${typeId}`;
+      const type2 = bmeta[typeId]?.caption || `Gebäudetyp ${typeId}`;
       const f = FAMILIES[typeId];
       const org = orgFor(typeId);
       const familyKey = f?.[0] || `type:${typeId}`;
-      const familyName = f?.[1] || type;
+      const familyName = f?.[1] || type2;
       const small = Boolean(
         b.small_building === true || f?.[3]
       );
@@ -2710,7 +2838,7 @@ ${p.ready.length ? "" : "disabled"}
         name: String(
           b.caption || `Gebäude ${b.id}`
         ),
-        type,
+        type: type2,
         typeId,
         org,
         familyKey,
@@ -2773,7 +2901,7 @@ ${p.ready.length ? "" : "disabled"}
       }
       const c = centers.get(center);
       c.buildings++;
-      inc(c.byBuilding, type);
+      inc(c.byBuilding, type2);
       const seen = /* @__PURE__ */ new Set();
       for (const x of Array.isArray(b.extensions) ? b.extensions : []) {
         if (!x || typeof x !== "object") {
@@ -2831,15 +2959,15 @@ ${p.ready.length ? "" : "disabled"}
     const compactVehicles = [];
     for (const v of vehicles) {
       const typeId = String(v.vehicle_type);
-      const type = vmeta[typeId]?.caption || `Fahrzeugtyp ${typeId}`;
+      const type2 = vmeta[typeId]?.caption || `Fahrzeugtyp ${typeId}`;
       const buildingId = String(v.building_id ?? "");
       const st = byBuilding.get(buildingId);
       const cv = {
         id: String(v.id),
         name: String(
-          v.caption || `${type} #${v.id}`
+          v.caption || `${type2} #${v.id}`
         ),
-        type,
+        type: type2,
         typeId,
         buildingId,
         assignment: trailerAssignment(v),
@@ -2858,13 +2986,13 @@ ${p.ready.length ? "" : "disabled"}
       );
       if (st) {
         st.vehicles++;
-        inc(st.byType, type);
+        inc(st.byType, type2);
         families.get(st.familyKey)[st.small ? "small" : "normal"].vehicles++;
         const c = centers.get(st.center);
         c.vehicles++;
-        inc(c.byVehicle, type);
+        inc(c.byVehicle, type2);
       } else {
-        missing++;
+        missing2++;
       }
     }
     const centerRows = [...centers.values()].map((c) => ({
@@ -2890,7 +3018,7 @@ ${p.ready.length ? "" : "disabled"}
       groups,
       buildings: buildings.length,
       vehicles: vehicles.length,
-      missing,
+      missing: missing2,
       loadedAt: /* @__PURE__ */ new Date(),
       warnings: []
     };
@@ -3003,7 +3131,6 @@ ${p.ready.length ? "" : "disabled"}
       station: "all",
       stationCenter: "all",
       stationType: "all",
-      stationSort: "vehiclesDesc",
       center: "all",
       own: "all"
     };
@@ -3027,9 +3154,10 @@ ${p.ready.length ? "" : "disabled"}
       stopWrite: false,
       writeNeedsRefresh: false,
       writeLog: [],
+      batchProgress: null,
       pending: null,
       detailStatus: "all",
-      detailSort: "name",
+      tableSort: /* @__PURE__ */ Object.create(null),
       buildingCenter: "all",
       buildingStatus: "all",
       buildingSize: "all",
@@ -3046,7 +3174,7 @@ ${p.ready.length ? "" : "disabled"}
     };
     const statistics = createStatisticsCache(dataStore);
     const chartData2 = (org, kind) => statistics.chartData(state.data, org, kind);
-    const { root, $, progress, clearSearch } = createShell({
+    const { root, $, progress, clearSearch, renderBatchProgress } = createShell({
       css,
       state,
       render,
@@ -3114,6 +3242,7 @@ ${p.ready.length ? "" : "disabled"}
     async function load() {
       if (state.loading || state.writing || actionManager.singleBusy) return;
       trailerUI.pending = null;
+      state.batchProgress = null;
       state.loading = true;
       state.loadAbort = new AbortController();
       $("#lssstat-load").disabled = true;
@@ -3204,6 +3333,7 @@ ${p.ready.length ? "" : "disabled"}
     ];
     let lastNavigationHTML;
     function render() {
+      renderBatchProgress();
       const content = $("#lssstat-content");
       const navigation = $(".tabs");
       const navigationHTML = tabs.map(
@@ -3314,10 +3444,15 @@ ${p.ready.length ? "" : "disabled"}
         state.page = 0;
         render();
       });
-      c.querySelector("#lssstat-detail-sort")?.addEventListener("change", (e) => {
-        state.detailSort = e.target.value;
-        state.page = 0;
-        render();
+      c.querySelectorAll("[data-sort-table][data-sort-key]").forEach((button) => {
+        button.onclick = () => {
+          const { sortTable, sortKey } = button.dataset;
+          if (changeTableSort(state, sortTable, sortKey)) {
+            render();
+            c.scrollTop = 0;
+            [...c.querySelectorAll("[data-sort-table][data-sort-key]")].find((b) => b.dataset.sortTable === sortTable && b.dataset.sortKey === sortKey)?.focus();
+          }
+        };
       });
       c.querySelector("#lssstat-charts")?.addEventListener("click", () => {
         state.charts = !state.charts;
@@ -3381,7 +3516,6 @@ ${p.ready.length ? "" : "disabled"}
           state.page = 0;
           clearSearch();
           state.detailStatus = "all";
-          state.detailSort = "name";
           render();
         };
       });
@@ -3410,7 +3544,7 @@ ${p.ready.length ? "" : "disabled"}
   }
 
   // src/ui/styles.css
-  var styles_default = "\n #lssstat-launcher {\n   display:block!important;\n   position:static!important;\n   padding:15px!important;\n   margin:0!important;\n   background:transparent!important;\n   color:white!important;\n   border:0!important;\n   box-shadow:none!important;\n   font:14px system-ui!important;\n   cursor:pointer!important;\n }\n\n #lssstat-launcher:hover {\n   background:#0002!important;\n }\n\n #lssstat-nav-item.lssstat-fallback {\n   position:fixed!important;\n   left:18px!important;\n   bottom:18px!important;\n   z-index:2147483600!important;\n   background:#b8242e!important;\n   border-radius:9px!important;\n   list-style:none!important;\n }\n\n #lssstat-root {\n   --bg:#14181e;\n   --panel:#202630;\n   --alt:#252c36;\n   --head:#363f4b;\n   --text:#f0f3f6;\n   --muted:#afbac7;\n   --line:#414955;\n   --input:#292f39;\n   --link:#ffa0a5;\n   --hover:#343d49;\n   --notice:#262d37;\n   --red:#b8242e;\n\n   position:fixed!important;\n   inset:3vh 3vw!important;\n   z-index:2147483601!important;\n   display:none;\n   flex-direction:column!important;\n   overflow:hidden!important;\n   border-radius:14px!important;\n   border:1px solid var(--line)!important;\n   background:var(--bg)!important;\n   color:var(--text)!important;\n   font:16px/1.5 system-ui,sans-serif!important;\n   box-shadow:0 20px 70px #000b!important;\n   color-scheme:dark!important;\n }\n\n #lssstat-root[data-theme=light] {\n   --bg:#f3f5f8;\n   --panel:#fff;\n   --alt:#f5f7fa;\n   --head:#e5e9ee;\n   --text:#202631;\n   --muted:#64717e;\n   --line:#d3dbe5;\n   --input:#fff;\n   --link:#a6212e;\n   --hover:#e9edf2;\n   --notice:#e8edf3;\n   color-scheme:light!important;\n }\n\n #lssstat-root * {\n   box-sizing:border-box!important;\n }\n\n #lssstat-root header {\n   display:flex!important;\n   align-items:center!important;\n   justify-content:space-between!important;\n   gap:10px!important;\n   flex-wrap:wrap!important;\n   padding:12px 18px!important;\n   background:linear-gradient(\n     100deg,#b8242e,#751722\n   )!important;\n   color:white!important;\n }\n\n #lssstat-root h2 {\n   font:700 21px system-ui!important;\n   color:white!important;\n   margin:0!important;\n }\n\n #lssstat-root h3 {\n   font-size:21px!important;\n   color:var(--text)!important;\n   margin:15px 0 10px!important;\n }\n\n #lssstat-root button,\n #lssstat-root input,\n #lssstat-root select {\n   font:inherit!important;\n   min-height:34px!important;\n   border:1px solid var(--line)!important;\n   border-radius:7px!important;\n   padding:7px 10px!important;\n   background:var(--input)!important;\n   color:var(--text)!important;\n }\n\n #lssstat-root button {\n   cursor:pointer!important;\n   font-weight:600!important;\n }\n #lssstat-root button.lssstat-detail-btn {\n    min-height: 26px !important;\n    padding: 3px 9px !important;\n    margin-left: 12px !important;\n    font-size: 13px !important;\n    font-weight: 500 !important;\n    color: var(--muted) !important;\n    background: var(--panel) !important;\n    border: 1px solid var(--line) !important;\n}\n\n#lssstat-root button.lssstat-detail-btn:hover {\n    color: var(--text) !important;\n    border-color: var(--link) !important;\n}\n\n  /* ==========================================\n     STATUSBUTTONS – AKTIV / INAKTIV\n     ========================================== */\n\n  #lssstat-root button.lssstat-status-active {\n    background: rgba(63, 142, 106, 0.18) !important;\n    border: 1px solid rgba(95, 170, 130, 0.48) !important;\n    color: #91d5aa !important;\n    font-weight: 600 !important;\n    min-width: 92px !important;\n    transition: background .15s ease, border-color .15s ease !important;\n  }\n\n  #lssstat-root button.lssstat-status-inactive {\n    background: rgba(184, 91, 94, 0.18) !important;\n    border: 1px solid rgba(200, 110, 115, 0.48) !important;\n    color: #eba0a4 !important;\n    font-weight: 600 !important;\n    min-width: 92px !important;\n    transition: background .15s ease, border-color .15s ease !important;\n  }\n\n  #lssstat-root button.lssstat-status-active:hover:not(:disabled) {\n    background: rgba(63, 142, 106, 0.30) !important;\n    border-color: #73b791 !important;\n  }\n\n  #lssstat-root button.lssstat-status-inactive:hover:not(:disabled) {\n    background: rgba(184, 91, 94, 0.30) !important;\n    border-color: #d18b90 !important;\n  }\n\n  /* Angepasste Farben für den Light Mode */\n\n  #lssstat-root[data-theme=light] button.lssstat-status-active {\n    background: #e1f1e7 !important;\n    border-color: #a5cbb3 !important;\n    color: #276b46 !important;\n  }\n\n  #lssstat-root[data-theme=light] button.lssstat-status-inactive {\n    background: #f8e6e7 !important;\n    border-color: #dbafb2 !important;\n    color: #97454c !important;\n  }\n\n\n #lssstat-root button:disabled {\n   opacity:.42!important;\n   cursor:default!important;\n }\n\n #lssstat-root button:hover:not(:disabled) {\n   border-color:#df6870!important;\n   background:var(--hover)!important;\n }\n\n #lssstat-root button.primary,\n #lssstat-root .tabs button.active {\n   background:var(--red)!important;\n   border-color:#e45760!important;\n   color:white!important;\n }\n\n #lssstat-root .toolbar,\n #lssstat-root .tabs {\n   display:flex!important;\n   gap:8px!important;\n   flex-wrap:wrap!important;\n   align-items:center!important;\n   padding:10px 17px!important;\n   background:var(--panel)!important;\n   border-bottom:1px solid var(--line)!important;\n }\n\n #lssstat-root .body {\n   flex:1!important;\n   min-height:0!important;\n   overflow:auto!important;\n   padding:16px 18px!important;\n   background:var(--bg)!important;\n   color:var(--text)!important;\n }\n\n #lssstat-root .notice {\n   padding:10px 13px!important;\n   background:var(--notice)!important;\n   color:var(--text)!important;\n   border:1px solid var(--line)!important;\n   border-radius:8px!important;\n   margin:0 0 12px!important;\n   font-size:16px!important;\n }\n\n #lssstat-root .error {\n   border-color:#d24f5b!important;\n }\n\n #lssstat-root .muted {\n   color:var(--muted)!important;\n }\n\n #lssstat-root .metrics {\n   display:grid!important;\n   grid-template-columns:\n     repeat(auto-fit,minmax(175px,1fr))!important;\n   gap:12px!important;\n   margin:12px 0 20px!important;\n }\n\n #lssstat-root .metric,\n #lssstat-root .chart {\n   background:var(--panel)!important;\n   color:var(--text)!important;\n   border:1px solid var(--line)!important;\n   border-radius:11px!important;\n   padding:15px!important;\n }\n\n #lssstat-root .metric strong {\n   display:block!important;\n   font-size:29px!important;\n   color:var(--text)!important;\n }\n\n #lssstat-root .tablebox {\n   width:100%!important;\n   overflow-x:auto!important;\n   border:1px solid var(--line)!important;\n   border-radius:9px!important;\n }\n\n #lssstat-root table {\n   width:100%!important;\n   border-collapse:collapse!important;\n   table-layout:fixed!important;\n   color:var(--text)!important;\n   background:var(--panel)!important;\n }\n\n #lssstat-root th,\n #lssstat-root td {\n   padding:9px 12px!important;\n   border-bottom:1px solid var(--line)!important;\n   color:var(--text)!important;\n   vertical-align:top!important;\n   font-size:18px!important;\n   overflow-wrap:anywhere!important;\n }\n\n #lssstat-root th {\n   background:var(--head)!important;\n   text-align:left!important;\n }\n\n #lssstat-root tr:nth-child(even) td {\n   background:var(--alt)!important;\n }\n\n #lssstat-root tr:hover td {\n   background:var(--hover)!important;\n }\n\n #lssstat-root .num {\n   text-align:right!important;\n   white-space:nowrap!important;\n   font-variant-numeric:tabular-nums!important;\n }\n\n #lssstat-root .linkbtn {\n   border:0!important;\n   min-height:0!important;\n   padding:0!important;\n   background:transparent!important;\n   color:var(--link)!important;\n   font-size:18px!important;\n   text-decoration:underline!important;\n }\n\n #lssstat-root a,\n #lssstat-root summary {\n   color:var(--link)!important;\n   cursor:pointer!important;\n }\n\n #lssstat-root .subrow td {\n   font-size:18px!important;\n   color:var(--muted)!important;\n }\n\n #lssstat-root .indent {\n   padding-left:30px!important;\n }\n\n #lssstat-root .pager {\n   display:flex!important;\n   gap:12px!important;\n   align-items:center!important;\n   justify-content:center!important;\n   margin:15px!important;\n }\n\n #lssstat-root .charts {\n   display:grid!important;\n   grid-template-columns:\n     repeat(auto-fit,minmax(410px,1fr))!important;\n   gap:14px!important;\n   margin:15px 0!important;\n }\n\n #lssstat-root .chartrow {\n   display:flex!important;\n   gap:16px!important;\n   align-items:center!important;\n   flex-wrap:wrap!important;\n }\n\n #lssstat-root .legend {\n   flex:1!important;\n   min-width:170px!important;\n   max-height:300px!important;\n   overflow:auto!important;\n }\n\n #lssstat-root .legenditem {\n   display:flex!important;\n   gap:8px!important;\n   align-items:flex-start!important;\n   margin:5px 0!important;\n   font-size:14px!important;\n   cursor:pointer!important;\n   padding:3px!important;\n   border-radius:5px!important;\n }\n\n #lssstat-root .legenditem.active {\n   background:var(--hover)!important;\n   font-weight:700!important;\n }\n\n #lssstat-root .swatch {\n   width:11px!important;\n   height:11px!important;\n   min-width:11px!important;\n   margin-top:5px!important;\n   border-radius:3px!important;\n }\n\n #lssstat-root .pie {\n   width:220px!important;\n   height:220px!important;\n   flex:none!important;\n   overflow:visible!important;\n }\n\n #lssstat-root .pie-segment {\n   cursor:pointer!important;\n   transition:transform .12s ease,\n     opacity .12s ease!important;\n   transform-box:fill-box!important;\n   transform-origin:center!important;\n }\n\n #lssstat-root .pie-segment.active {\n   transform:scale(1.035)!important;\n   filter:brightness(1.16)!important;\n   stroke:var(--panel)!important;\n   stroke-width:2px!important;\n }\n\n /* ==========================================\n   AUSBAUSTUFEN\n   ========================================== */\n\n#lssstat-root .level-info {\n    min-width: 65px !important;\n    max-width: 120px !important;\n}\n\n#lssstat-root .level-text {\n    font-size: 15px !important;\n    font-weight: 600 !important;\n    white-space: nowrap !important;\n}\n\n#lssstat-root .level-track {\n    width: 100% !important;\n    height: 6px !important;\n    margin-top: 5px !important;\n    background: var(--line) !important;\n    border-radius: 4px !important;\n    overflow: hidden !important;\n}\n\n#lssstat-root .level-fill {\n    height: 100% !important;\n    background: var(--red) !important;\n    border-radius: 4px !important;\n}\n\n#lssstat-root .level-fill.complete {\n    background: #47986c !important;\n}\n /* ==========================================\n   PERSONALVERWALTUNG\n   ========================================== */\n\n#lssstat-root .personnel-defaults {\n    border: 1px solid var(--line) !important;\n    background: var(--panel) !important;\n    border-radius: 9px !important;\n    padding: 12px 15px !important;\n    margin: 12px 0 !important;\n}\n\n#lssstat-root .personnel-defaults summary {\n    font-size: 16px !important;\n    font-weight: 600 !important;\n    cursor: pointer !important;\n    user-select: none !important;\n}\n\n#lssstat-root .personnel-defaults-content {\n    margin-top: 15px !important;\n}\n\n#lssstat-root .personnel-defaults-table {\n    max-width: 700px !important;\n}\n\n#lssstat-root .personnel-defaults-table td {\n    vertical-align: middle !important;\n    padding: 6px 12px !important;\n    font-size: 16px !important;\n}\n\n#lssstat-root .personnel-defaults-table input {\n    width: 110px !important;\n}\n\n#lssstat-root .personnel-defaults-footer {\n    display: flex !important;\n    align-items: center !important;\n    flex-wrap: wrap !important;\n    gap: 12px !important;\n    margin-top: 12px !important;\n}\n\n#lssstat-root .lssstat-personnel-table {\n    min-width: 1100px !important;\n}\n\n#lssstat-root .lssstat-personnel-table td {\n    vertical-align: middle !important;\n}\n\n#lssstat-root .lssstat-personnel-table .actions {\n    flex-wrap: wrap !important;\n}\n\n#lssstat-root .lssstat-personnel-table .actions button {\n    font-size: 14px !important;\n    padding: 5px 9px !important;\n}\n\n #lssstat-root .chart-focus {\n   margin-top:10px!important;\n   min-height:25px!important;\n   font-size:14px!important;\n   color:var(--text)!important;\n }\n\n #lssstat-root .stat {\n   display:inline-block!important;\n   padding:3px 7px!important;\n   background:var(--head)!important;\n   color:var(--text)!important;\n   border-radius:5px!important;\n   font-size:18px!important;\n }\n\n #lssstat-root .actionline {\n   display:flex!important;\n   gap:8px!important;\n   align-items:center!important;\n   flex-wrap:wrap!important;\n }\n\n #lssstat-root .danger {\n   border-color:#a82d39!important;\n   color:#f08088!important;\n }\n\n #lssstat-root .actions {\n    display: flex !important;\n    gap: 8px !important;\n    align-items: center !important;\n    flex-wrap: nowrap !important;\n}\n\n #lssstat-root .confirmbox {\n   border:2px solid #b8242e!important;\n   padding:14px!important;\n   border-radius:10px!important;\n   margin:12px 0!important;\n   background:var(--panel)!important;\n }\n /* Breite Wachenliste mit horizontalem Scrollen */\n\n#lssstat-root .tablebox:has(\n    table.lssstat-stations-table\n) table {\n    min-width: 1250px !important;\n}\n\n @media(max-width:700px) {\n   #lssstat-root {\n     inset:0!important;\n     border-radius:0!important;\n   }\n\n   #lssstat-root .charts {\n     grid-template-columns:1fr!important;\n   }\n\n   #lssstat-root .body {\n     padding:10px!important;\n   }\n\n   #lssstat-root table {\n     min-width:650px!important;\n   }\n }\n ";
+  var styles_default = '\r\n #lssstat-launcher {\r\n   display:block!important;\r\n   position:static!important;\r\n   padding:15px!important;\r\n   margin:0!important;\r\n   background:transparent!important;\r\n   color:white!important;\r\n   border:0!important;\r\n   box-shadow:none!important;\r\n   font:14px system-ui!important;\r\n   cursor:pointer!important;\r\n }\r\n\r\n #lssstat-launcher:hover {\r\n   background:#0002!important;\r\n }\r\n\r\n #lssstat-nav-item.lssstat-fallback {\r\n   position:fixed!important;\r\n   left:18px!important;\r\n   bottom:18px!important;\r\n   z-index:2147483600!important;\r\n   background:#b8242e!important;\r\n   border-radius:9px!important;\r\n   list-style:none!important;\r\n }\r\n\r\n #lssstat-root {\r\n   --bg:#14181e;\r\n   --panel:#202630;\r\n   --alt:#252c36;\r\n   --head:#363f4b;\r\n   --text:#f0f3f6;\r\n   --muted:#afbac7;\r\n   --line:#414955;\r\n   --input:#292f39;\r\n   --link:#ffa0a5;\r\n   --hover:#343d49;\r\n   --notice:#262d37;\r\n   --red:#b8242e;\r\n\r\n   position:fixed!important;\r\n   inset:3vh 3vw!important;\r\n   z-index:2147483601!important;\r\n   display:none;\r\n   flex-direction:column!important;\r\n   overflow:hidden!important;\r\n   border-radius:14px!important;\r\n   border:1px solid var(--line)!important;\r\n   background:var(--bg)!important;\r\n   color:var(--text)!important;\r\n   font:16px/1.5 system-ui,sans-serif!important;\r\n   box-shadow:0 20px 70px #000b!important;\r\n   color-scheme:dark!important;\r\n }\r\n\r\n #lssstat-root[data-theme=light] {\r\n   --bg:#f3f5f8;\r\n   --panel:#fff;\r\n   --alt:#f5f7fa;\r\n   --head:#e5e9ee;\r\n   --text:#202631;\r\n   --muted:#64717e;\r\n   --line:#d3dbe5;\r\n   --input:#fff;\r\n   --link:#a6212e;\r\n   --hover:#e9edf2;\r\n   --notice:#e8edf3;\r\n   color-scheme:light!important;\r\n }\r\n\r\n #lssstat-root * {\r\n   box-sizing:border-box!important;\r\n }\r\n\r\n #lssstat-root header {\r\n   display:flex!important;\r\n   align-items:center!important;\r\n   justify-content:space-between!important;\r\n   gap:10px!important;\r\n   flex-wrap:wrap!important;\r\n   padding:12px 18px!important;\r\n   background:linear-gradient(\r\n     100deg,#b8242e,#751722\r\n   )!important;\r\n   color:white!important;\r\n }\r\n\r\n #lssstat-root h2 {\r\n   font:700 21px system-ui!important;\r\n   color:white!important;\r\n   margin:0!important;\r\n }\r\n\r\n #lssstat-root h3 {\r\n   font-size:21px!important;\r\n   color:var(--text)!important;\r\n   margin:15px 0 10px!important;\r\n }\r\n\r\n #lssstat-root button,\r\n #lssstat-root input,\r\n #lssstat-root select {\r\n   font:inherit!important;\r\n   min-height:34px!important;\r\n   border:1px solid var(--line)!important;\r\n   border-radius:7px!important;\r\n   padding:7px 10px!important;\r\n   background:var(--input)!important;\r\n   color:var(--text)!important;\r\n }\r\n\r\n #lssstat-root button {\r\n   cursor:pointer!important;\r\n   font-weight:600!important;\r\n }\r\n #lssstat-root button.lssstat-detail-btn {\r\n    min-height: 26px !important;\r\n    padding: 3px 9px !important;\r\n    margin-left: 12px !important;\r\n    font-size: 13px !important;\r\n    font-weight: 500 !important;\r\n    color: var(--muted) !important;\r\n    background: var(--panel) !important;\r\n    border: 1px solid var(--line) !important;\r\n}\r\n\r\n#lssstat-root button.lssstat-detail-btn:hover {\r\n    color: var(--text) !important;\r\n    border-color: var(--link) !important;\r\n}\r\n\r\n  /* ==========================================\r\n     STATUSBUTTONS – AKTIV / INAKTIV\r\n     ========================================== */\r\n\r\n  #lssstat-root button.lssstat-status-active {\r\n    background: rgba(63, 142, 106, 0.18) !important;\r\n    border: 1px solid rgba(95, 170, 130, 0.48) !important;\r\n    color: #91d5aa !important;\r\n    font-weight: 600 !important;\r\n    min-width: 92px !important;\r\n    transition: background .15s ease, border-color .15s ease !important;\r\n  }\r\n\r\n  #lssstat-root button.lssstat-status-inactive {\r\n    background: rgba(184, 91, 94, 0.18) !important;\r\n    border: 1px solid rgba(200, 110, 115, 0.48) !important;\r\n    color: #eba0a4 !important;\r\n    font-weight: 600 !important;\r\n    min-width: 92px !important;\r\n    transition: background .15s ease, border-color .15s ease !important;\r\n  }\r\n\r\n  #lssstat-root button.lssstat-status-active:hover:not(:disabled) {\r\n    background: rgba(63, 142, 106, 0.30) !important;\r\n    border-color: #73b791 !important;\r\n  }\r\n\r\n  #lssstat-root button.lssstat-status-inactive:hover:not(:disabled) {\r\n    background: rgba(184, 91, 94, 0.30) !important;\r\n    border-color: #d18b90 !important;\r\n  }\r\n\r\n  /* Angepasste Farben für den Light Mode */\r\n\r\n  #lssstat-root[data-theme=light] button.lssstat-status-active {\r\n    background: #e1f1e7 !important;\r\n    border-color: #a5cbb3 !important;\r\n    color: #276b46 !important;\r\n  }\r\n\r\n  #lssstat-root[data-theme=light] button.lssstat-status-inactive {\r\n    background: #f8e6e7 !important;\r\n    border-color: #dbafb2 !important;\r\n    color: #97454c !important;\r\n  }\r\n\r\n\r\n #lssstat-root button:disabled {\r\n   opacity:.42!important;\r\n   cursor:default!important;\r\n }\r\n\r\n #lssstat-root button:hover:not(:disabled) {\r\n   border-color:#df6870!important;\r\n   background:var(--hover)!important;\r\n }\r\n\r\n #lssstat-root button.primary,\r\n #lssstat-root .tabs button.active {\r\n   background:var(--red)!important;\r\n   border-color:#e45760!important;\r\n   color:white!important;\r\n }\r\n\r\n #lssstat-root .toolbar,\r\n #lssstat-root .tabs {\r\n   display:flex!important;\r\n   gap:8px!important;\r\n   flex-wrap:wrap!important;\r\n   align-items:center!important;\r\n   padding:10px 17px!important;\r\n   background:var(--panel)!important;\r\n   border-bottom:1px solid var(--line)!important;\r\n }\r\n\r\n /* Zentraler Fortschritt für bestätigte Massenaktionen */\r\n #lssstat-root #lssstat-batch-progress {\r\n   flex:1 1 270px;\r\n   max-width:540px;\r\n   min-width:0;\r\n   display:grid;\r\n   gap:3px;\r\n   font-size:12px;\r\n   line-height:1.35;\r\n   color:var(--text);\r\n   --batch-color:#d5a848;\r\n   --batch-ok:#91d5aa;\r\n   --batch-error:#ee858b;\r\n }\r\n #lssstat-root #lssstat-batch-progress[hidden],\r\n #lssstat-root #lssstat-progress[hidden] {display:none!important;}\r\n #lssstat-root[data-theme=light] #lssstat-batch-progress {\r\n   --batch-ok:#247344;\r\n   --batch-error:#ad2632;\r\n }\r\n #lssstat-root #lssstat-batch-progress[data-phase="done"] {--batch-color:var(--batch-ok);}\r\n #lssstat-root #lssstat-batch-progress[data-phase="error"] {--batch-color:var(--batch-error);}\r\n #lssstat-root #lssstat-batch-progress[data-phase="preparing"],\r\n #lssstat-root #lssstat-batch-progress[data-phase="aborted"] {--batch-color:var(--muted);}\r\n #lssstat-root .batch-progress-head {\r\n   display:flex;\r\n   justify-content:space-between;\r\n   align-items:baseline;\r\n   flex-wrap:wrap;\r\n   gap:2px 10px;\r\n   font-weight:600;\r\n }\r\n #lssstat-root #lssstat-batch-count {white-space:nowrap;font-variant-numeric:tabular-nums;}\r\n #lssstat-root #lssstat-batch-bar {\r\n   appearance:none;\r\n   display:block;\r\n   width:100%;\r\n   height:7px;\r\n   border:0;\r\n   border-radius:999px;\r\n   overflow:hidden;\r\n   background:var(--line);\r\n   color:var(--batch-color);\r\n }\r\n #lssstat-root #lssstat-batch-bar::-webkit-progress-bar {background:var(--line);}\r\n #lssstat-root #lssstat-batch-bar::-webkit-progress-value {background:var(--batch-color);border-radius:999px;}\r\n #lssstat-root #lssstat-batch-bar::-moz-progress-bar {background:var(--batch-color);border-radius:999px;}\r\n #lssstat-root .batch-progress-details {display:flex;flex-wrap:wrap;gap:2px 10px;color:var(--muted);}\r\n #lssstat-root #lssstat-batch-changed {color:var(--batch-ok);}\r\n #lssstat-root #lssstat-batch-progress[data-phase="error"] #lssstat-batch-errors {color:var(--batch-error);}\r\n\r\n #lssstat-root .body {\r\n   flex:1!important;\r\n   min-height:0!important;\r\n   overflow:auto!important;\r\n   padding:16px 18px!important;\r\n   background:var(--bg)!important;\r\n   color:var(--text)!important;\r\n }\r\n\r\n #lssstat-root .notice {\r\n   padding:10px 13px!important;\r\n   background:var(--notice)!important;\r\n   color:var(--text)!important;\r\n   border:1px solid var(--line)!important;\r\n   border-radius:8px!important;\r\n   margin:0 0 12px!important;\r\n   font-size:16px!important;\r\n }\r\n\r\n #lssstat-root .error {\r\n   border-color:#d24f5b!important;\r\n }\r\n\r\n #lssstat-root .muted {\r\n   color:var(--muted)!important;\r\n }\r\n\r\n #lssstat-root .metrics {\r\n   display:grid!important;\r\n   grid-template-columns:\r\n     repeat(auto-fit,minmax(175px,1fr))!important;\r\n   gap:12px!important;\r\n   margin:12px 0 20px!important;\r\n }\r\n\r\n #lssstat-root .metric,\r\n #lssstat-root .chart {\r\n   background:var(--panel)!important;\r\n   color:var(--text)!important;\r\n   border:1px solid var(--line)!important;\r\n   border-radius:11px!important;\r\n   padding:15px!important;\r\n }\r\n\r\n #lssstat-root .metric strong {\r\n   display:block!important;\r\n   font-size:29px!important;\r\n   color:var(--text)!important;\r\n }\r\n\r\n #lssstat-root .tablebox {\r\n   width:100%!important;\r\n   overflow-x:auto!important;\r\n   border:1px solid var(--line)!important;\r\n   border-radius:9px!important;\r\n }\r\n\r\n #lssstat-root table {\r\n   width:100%!important;\r\n   border-collapse:collapse!important;\r\n   table-layout:fixed!important;\r\n   color:var(--text)!important;\r\n   background:var(--panel)!important;\r\n }\r\n\r\n #lssstat-root th,\r\n #lssstat-root td {\r\n   padding:9px 12px!important;\r\n   border-bottom:1px solid var(--line)!important;\r\n   color:var(--text)!important;\r\n   vertical-align:top!important;\r\n   font-size:18px!important;\r\n   overflow-wrap:anywhere!important;\r\n }\r\n\r\n #lssstat-root th {\r\n   background:var(--head)!important;\r\n   text-align:left!important;\r\n }\r\n\r\n #lssstat-root tr:nth-child(even) td {\r\n   background:var(--alt)!important;\r\n }\r\n\r\n #lssstat-root tr:hover td {\r\n   background:var(--hover)!important;\r\n }\r\n\r\n #lssstat-root .num {\r\n   text-align:right!important;\r\n   white-space:nowrap!important;\r\n   font-variant-numeric:tabular-nums!important;\r\n }\r\n\r\n #lssstat-root .linkbtn {\r\n   border:0!important;\r\n   min-height:0!important;\r\n   padding:0!important;\r\n   background:transparent!important;\r\n   color:var(--link)!important;\r\n   font-size:18px!important;\r\n   text-decoration:underline!important;\r\n }\r\n\r\n #lssstat-root a,\r\n #lssstat-root summary {\r\n   color:var(--link)!important;\r\n   cursor:pointer!important;\r\n }\r\n\r\n #lssstat-root .subrow td {\r\n   font-size:18px!important;\r\n   color:var(--muted)!important;\r\n }\r\n\r\n #lssstat-root .indent {\r\n   padding-left:30px!important;\r\n }\r\n\r\n #lssstat-root .pager {\r\n   display:flex!important;\r\n   gap:12px!important;\r\n   align-items:center!important;\r\n   justify-content:center!important;\r\n   margin:15px!important;\r\n }\r\n\r\n #lssstat-root .charts {\r\n   display:grid!important;\r\n   grid-template-columns:\r\n     repeat(auto-fit,minmax(410px,1fr))!important;\r\n   gap:14px!important;\r\n   margin:15px 0!important;\r\n }\r\n\r\n #lssstat-root .chartrow {\r\n   display:flex!important;\r\n   gap:16px!important;\r\n   align-items:center!important;\r\n   flex-wrap:wrap!important;\r\n }\r\n\r\n #lssstat-root .legend {\r\n   flex:1!important;\r\n   min-width:170px!important;\r\n   max-height:300px!important;\r\n   overflow:auto!important;\r\n }\r\n\r\n #lssstat-root .legenditem {\r\n   display:flex!important;\r\n   gap:8px!important;\r\n   align-items:flex-start!important;\r\n   margin:5px 0!important;\r\n   font-size:14px!important;\r\n   cursor:pointer!important;\r\n   padding:3px!important;\r\n   border-radius:5px!important;\r\n }\r\n\r\n #lssstat-root .legenditem.active {\r\n   background:var(--hover)!important;\r\n   font-weight:700!important;\r\n }\r\n\r\n #lssstat-root .swatch {\r\n   width:11px!important;\r\n   height:11px!important;\r\n   min-width:11px!important;\r\n   margin-top:5px!important;\r\n   border-radius:3px!important;\r\n }\r\n\r\n #lssstat-root .pie {\r\n   width:220px!important;\r\n   height:220px!important;\r\n   flex:none!important;\r\n   overflow:visible!important;\r\n }\r\n\r\n #lssstat-root .pie-segment {\r\n   cursor:pointer!important;\r\n   transition:transform .12s ease,\r\n     opacity .12s ease!important;\r\n   transform-box:fill-box!important;\r\n   transform-origin:center!important;\r\n }\r\n\r\n #lssstat-root .pie-segment.active {\r\n   transform:scale(1.035)!important;\r\n   filter:brightness(1.16)!important;\r\n   stroke:var(--panel)!important;\r\n   stroke-width:2px!important;\r\n }\r\n\r\n /* ==========================================\r\n   AUSBAUSTUFEN\r\n   ========================================== */\r\n\r\n#lssstat-root .level-info {\r\n    min-width: 65px !important;\r\n    max-width: 120px !important;\r\n}\r\n\r\n#lssstat-root .level-text {\r\n    font-size: 15px !important;\r\n    font-weight: 600 !important;\r\n    white-space: nowrap !important;\r\n}\r\n\r\n#lssstat-root .level-track {\r\n    width: 100% !important;\r\n    height: 6px !important;\r\n    margin-top: 5px !important;\r\n    background: var(--line) !important;\r\n    border-radius: 4px !important;\r\n    overflow: hidden !important;\r\n}\r\n\r\n#lssstat-root .level-fill {\r\n    height: 100% !important;\r\n    background: var(--red) !important;\r\n    border-radius: 4px !important;\r\n}\r\n\r\n#lssstat-root .level-fill.complete {\r\n    background: #47986c !important;\r\n}\r\n /* ==========================================\r\n   PERSONALVERWALTUNG\r\n   ========================================== */\r\n\r\n#lssstat-root .personnel-defaults {\r\n    border: 1px solid var(--line) !important;\r\n    background: var(--panel) !important;\r\n    border-radius: 9px !important;\r\n    padding: 12px 15px !important;\r\n    margin: 12px 0 !important;\r\n}\r\n\r\n#lssstat-root .personnel-defaults summary {\r\n    font-size: 16px !important;\r\n    font-weight: 600 !important;\r\n    cursor: pointer !important;\r\n    user-select: none !important;\r\n}\r\n\r\n#lssstat-root .personnel-defaults-content {\r\n    margin-top: 15px !important;\r\n}\r\n\r\n#lssstat-root .personnel-defaults-table {\r\n    max-width: 700px !important;\r\n}\r\n\r\n#lssstat-root .personnel-defaults-table td {\r\n    vertical-align: middle !important;\r\n    padding: 6px 12px !important;\r\n    font-size: 16px !important;\r\n}\r\n\r\n#lssstat-root .personnel-defaults-table input {\r\n    width: 110px !important;\r\n}\r\n\r\n#lssstat-root .personnel-defaults-footer {\r\n    display: flex !important;\r\n    align-items: center !important;\r\n    flex-wrap: wrap !important;\r\n    gap: 12px !important;\r\n    margin-top: 12px !important;\r\n}\r\n\r\n#lssstat-root .lssstat-personnel-table {\r\n    min-width: 1100px !important;\r\n}\r\n\r\n#lssstat-root .lssstat-personnel-table td {\r\n    vertical-align: middle !important;\r\n}\r\n\r\n#lssstat-root .lssstat-personnel-table .actions {\r\n    flex-wrap: wrap !important;\r\n}\r\n\r\n#lssstat-root .lssstat-personnel-table .actions button {\r\n    font-size: 14px !important;\r\n    padding: 5px 9px !important;\r\n}\r\n\r\n #lssstat-root .chart-focus {\r\n   margin-top:10px!important;\r\n   min-height:25px!important;\r\n   font-size:14px!important;\r\n   color:var(--text)!important;\r\n }\r\n\r\n #lssstat-root .stat {\r\n   display:inline-block!important;\r\n   padding:3px 7px!important;\r\n   background:var(--head)!important;\r\n   color:var(--text)!important;\r\n   border-radius:5px!important;\r\n   font-size:18px!important;\r\n }\r\n\r\n #lssstat-root .actionline {\r\n   display:flex!important;\r\n   gap:8px!important;\r\n   align-items:center!important;\r\n   flex-wrap:wrap!important;\r\n }\r\n\r\n #lssstat-root .danger {\r\n   border-color:#a82d39!important;\r\n   color:#f08088!important;\r\n }\r\n\r\n #lssstat-root .actions {\r\n    display: flex !important;\r\n    gap: 8px !important;\r\n    align-items: center !important;\r\n    flex-wrap: nowrap !important;\r\n}\r\n\r\n #lssstat-root .confirmbox {\r\n   border:2px solid #b8242e!important;\r\n   padding:14px!important;\r\n   border-radius:10px!important;\r\n   margin:12px 0!important;\r\n   background:var(--panel)!important;\r\n }\r\n /* Breite Wachenliste mit horizontalem Scrollen */\r\n\r\n#lssstat-root .tablebox:has(\r\n    table.lssstat-stations-table\r\n) table {\r\n    min-width: 1250px !important;\r\n}\r\n\r\n @media(max-width:700px) {\r\n   #lssstat-root {\r\n     inset:0!important;\r\n     border-radius:0!important;\r\n   }\r\n\r\n   #lssstat-root .charts {\r\n     grid-template-columns:1fr!important;\r\n   }\r\n\r\n   #lssstat-root .body {\r\n     padding:10px!important;\r\n   }\r\n\r\n   #lssstat-root table {\r\n     min-width:650px!important;\r\n   }\r\n }\r\n\r\n/* Shared sortable headers (both editions). */\r\n#lssstat-root th button.lssstat-sort-header {\r\n    display: inline-flex !important;\r\n    min-height: 0 !important;\r\n    align-items: center !important;\r\n    gap: 5px !important;\r\n    background: transparent !important;\r\n    border: 0 !important;\r\n    box-shadow: none !important;\r\n    padding: 0 !important;\r\n    margin: 0 !important;\r\n    color: inherit !important;\r\n    font: inherit !important;\r\n    text-align: inherit !important;\r\n    cursor: pointer !important;\r\n    white-space: normal !important;\r\n}\r\n#lssstat-root .lssstat-sort-arrow { color: var(--muted); flex-shrink: 0; }\r\n#lssstat-root th button.lssstat-sort-header.selected,\r\n#lssstat-root th button.lssstat-sort-header:hover,\r\n#lssstat-root th button.lssstat-sort-header.selected .lssstat-sort-arrow {\r\n    color: var(--link) !important;\r\n}\r\n#lssstat-root th button.lssstat-sort-header:focus-visible { outline: 2px solid var(--link) !important; }\r\n';
 
   // src/entries/statistics.js
   startApp({ css: styles_default });

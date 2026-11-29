@@ -231,6 +231,7 @@ export function createTrailerManager({ state, trailerUI, statusState, actionMana
         let catalog;
         await actionManager.runBatch({
             items: plan,
+            label: 'Anhängerzuweisungen ändern',
             onStart: () => {
                 trailerUI.pending = null;
                 trailerUI.message = '';

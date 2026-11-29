@@ -128,6 +128,7 @@ export function createBuildingManager({ state, dataStore, statusState, actionMan
 
         await actionManager.runBatch({
             items: plan.ids,
+            label: plan.target ? 'Wachen aktivieren' : 'Wachen deaktivieren',
             onStart: () => { state.buildingBulkPending = null; },
             execute: async id => {
                 const station = state.data.byBuilding.get(id);

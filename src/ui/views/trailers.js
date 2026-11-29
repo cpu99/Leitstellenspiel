@@ -1,3 +1,4 @@
+import { tableSorting } from '../sort-definitions.js';
 import { fmt, esc } from '../../core/utils.js';
 import { saveTrailerPreferences } from '../../core/storage.js';
 import { trailerStatus, trailerPreference } from '../../modules/trailers.js';
@@ -25,7 +26,8 @@ export function createTrailerViews({ state, trailerUI, trailerManager, pageRows,
     function trailerView() {
         const analysis = trailerAnalysis(state.data);
         const rows = trailerFiltered(analysis);
-        const {items, pageCtl} = pageRows(rows);
+        const sorting = tableSorting(state, 'trailers', analysis);
+        const {items, pageCtl} = pageRows(sorting.rows(rows));
         const disabled = trailerBlocked() || Boolean(trailerUI.pending);
         const lock = disabled ? 'disabled' : '';
         const actionable = rows.filter(r => r.proposal).length;
@@ -70,7 +72,7 @@ export function createTrailerViews({ state, trailerUI, trailerManager, pageRows,
             ${table([['Anhänger'],['Wache'],['Ist-Zuweisung'],['Status'],['Vorschlag'],['Aktion']],items.map(r=>`<tr>
                 <td>${trailerLink(r.v)}<div class="muted">${esc(r.group.type)}</div></td><td>${r.station?hrefB(r.station):'Unbekannt'}</td>
                 <td>${trailerCurrent(r)}</td><td>${esc(trailerStatus[r.status])}${r.noTow?'<div class="muted">Kein freies Fahrzeug</div>':''}</td>
-                <td>${trailerProposed(r,analysis)}</td><td><button data-trailer-fix="${esc(r.v.id)}" ${disabled||!r.proposal?'disabled':''}>Korrigieren</button></td></tr>`).join(''),['19%','23%','17%','15%','16%','10%'])}
+                <td>${trailerProposed(r,analysis)}</td><td><button data-trailer-fix="${esc(r.v.id)}" ${disabled||!r.proposal?'disabled':''}>Korrigieren</button></td></tr>`).join(''),['19%','23%','17%','15%','16%','10%'], '', sorting)}
             ${pageCtl}`;
     }
 

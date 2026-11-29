@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { table, hrefB, detailEntries, buildingLevelView, personnelSelect, createPagination } from '../src/ui/tables.js';
 import { createSearchFilter } from '../src/ui/filters.js';
 import { createCharts } from '../src/ui/charts.js';
-import { createShell } from '../src/ui/shell.js';
+import { createShell, batchProgressView } from '../src/ui/shell.js';
 
 test('UI: Tabellen, Links und Auswahloptionen maskieren Daten', () => {
     const html = table([['<Name>'], ['Zahl', true]], '<tr><td>Test</td></tr>', ['70%', '30%'], 'test"class');
@@ -86,7 +86,7 @@ test('UI: Diagramm-Hover und Tastaturfokus aktualisieren die Beschriftung', () =
 test('UI: Shell verbindet Laden, Export, Suche, Abbruch, Theme und Schließen', async t => {
     const nodes = new Map(), head = {children:[],append(el){this.children.push(el);}}, body = {children:[],append(el){this.children.push(el);},classList:{contains:()=>true}};
     const handlers = {}, calls = [];
-    const doc = {head,body,querySelector:()=>null,addEventListener:(k,fn)=>handlers[k]=fn,createElement(tag){return {tag,style:{},dataset:{},children:[],classList:{add(x){this.value=x;}},append(el){this.children.push(el);},setAttribute(){},querySelector(k){if(!nodes.has(k))nodes.set(k,{});return nodes.get(k);}};}};
+    const doc = {head,body,querySelector:()=>null,addEventListener:(k,fn)=>handlers[k]=fn,createElement(tag){return {tag,style:{},dataset:{},children:[],classList:{add(x){this.value=x;}},append(el){this.children.push(el);},setAttribute(){},querySelector(k){if(!nodes.has(k))nodes.set(k,{dataset:{}});return nodes.get(k);}};}};
     const oldDoc=globalThis.document, oldObserver=globalThis.MutationObserver;
     globalThis.document=doc;
     let observer;
@@ -94,7 +94,7 @@ test('UI: Shell verbindet Laden, Export, Suche, Abbruch, Theme und Schließen', 
     try {
         const state={search:'',page:5,writing:false,loadAbort:{abort(){calls.push('abort');}}};
         const css=await readFile(new URL('../src/ui/styles.css',import.meta.url),'utf8');
-        const { root, $, progress, clearSearch }=createShell({css,state,render:()=>calls.push('render'),load:()=>calls.push('load'),exportCSV:()=>calls.push('export'),onSearchChange:()=>calls.push('search')});
+        const { root, $, progress, clearSearch, renderBatchProgress }=createShell({css,state,render:()=>calls.push('render'),load:()=>calls.push('load'),exportCSV:()=>calls.push('export'),onSearchChange:()=>calls.push('search')});
         assert.equal(head.children[0].textContent,css);
         assert.equal(body.children[0].classList.value,'lssstat-fallback');
         const launcher=body.children[0].children[0];
@@ -104,9 +104,30 @@ test('UI: Shell verbindet Laden, Export, Suche, Abbruch, Theme und Schließen', 
         assert.deepEqual(calls,['render','load','export','abort','search','render']);
         clearSearch(); assert.equal(state.search,''); assert.equal($('#lssstat-search').value,'');
         progress('Fertig'); assert.equal($('#lssstat-progress').textContent,'Fertig');
+        assert.equal($('#lssstat-batch-progress').hidden,true);
+        state.batchProgress={label:'Test',total:4,changed:1,skipped:1,errors:0,phase:'running'};
+        renderBatchProgress();
+        assert.equal($('#lssstat-batch-progress').hidden,false);
+        assert.equal($('#lssstat-progress').hidden,true);
+        assert.equal($('#lssstat-batch-count').textContent,'2 / 4 (50 %)');
+        assert.equal($('#lssstat-batch-bar').value,50);
+        state.batchProgress=null; progress('Lade ...');
+        assert.equal($('#lssstat-progress').hidden,false);
         state.writing=true; handlers.keydown({key:'Escape'}); assert.equal(root.style.display,'flex');
         state.writing=false; handlers.keydown({key:'Escape'}); assert.equal(root.style.display,'none');
         body.classList.contains=()=>false; observer(); assert.equal(root.dataset.theme,'light');
         launcher.onclick(); $('#lssstat-close').onclick(); assert.equal(root.style.display,'none');
     } finally { if(oldDoc===undefined)delete globalThis.document;else globalThis.document=oldDoc; if(oldObserver===undefined)delete globalThis.MutationObserver;else globalThis.MutationObserver=oldObserver; }
+});
+
+
+test('Fortschrittsanzeige: Prozent, Stopp, Fehler und Abschluss', () => {
+    const batch={label:'Personal',total:17,changed:10,skipped:1,errors:0,phase:'running'};
+    assert.equal(batchProgressView(null),null);
+    assert.equal(batchProgressView(batch).count,'11 / 17 (64 %)');
+    assert.equal(batchProgressView(batch,true).phase,'stopping');
+    const error=batchProgressView({...batch,errors:1,phase:'error'},true);
+    assert.equal(error.count,'12 / 17 (70 %)');
+    assert.match(error.title,/vollständig neu laden/);
+    assert.equal(batchProgressView({...batch,changed:16,phase:'done'}).percent,100);
 });

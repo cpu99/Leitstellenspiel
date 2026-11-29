@@ -1,6 +1,6 @@
 {
   "name": "leitstellenspiel",
-  "version": "1.0.0",
+  "version": "3.1.0",
   "description": "Ein kostenloses, inoffizielles Tampermonkey-Script für das Browserspiel [Leitstellenspiel.de](https://www.leitstellenspiel.de/).",
   "main": "LSS-Statistik-Dashboard.user.js",
   "scripts": {

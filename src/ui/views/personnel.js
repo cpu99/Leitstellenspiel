@@ -1,3 +1,4 @@
+import { tableSorting } from '../sort-definitions.js';
 import { fmt, esc } from '../../core/utils.js';
 import { savePersonnelDefaults } from '../../core/storage.js';
 import { effectiveBuildingType, effectiveBuildingName } from '../../core/building-data.js';
@@ -179,7 +180,8 @@ export function createPersonnelViews({ state, actionManager, personnelManager, p
              )
         .map(c => [c.id, c.name]);
 
-        const { items, pageCtl } = pageRows(rows);
+        const sorting = tableSorting(state, 'personnel');
+        const { items, pageCtl } = pageRows(sorting.rows(rows));
 
         const pending = state.personnelPending;
 
@@ -385,7 +387,7 @@ export function createPersonnelViews({ state, actionManager, personnelManager, p
                         <tr>
                             <td>${hrefB(s)}</td>
 
-                            <td>${esc(s.type)}</td>
+                            <td>${esc(effectiveBuildingName(s))}</td>
 
                             <td class="num">
                                 ${fmt(s.personal)} /
@@ -453,7 +455,7 @@ export function createPersonnelViews({ state, actionManager, personnelManager, p
             }).join(''),
 
             ['26%', '18%', '16%', '16%', '24%'],
-            'lssstat-personnel-table'
+            'lssstat-personnel-table', sorting
         )}
 
             ${pageCtl}

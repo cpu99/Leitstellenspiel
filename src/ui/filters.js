@@ -1,3 +1,4 @@
+import { effectiveBuildingName } from '../core/building-data.js';
 import { low } from '../core/utils.js';
 
 export function createSearchFilter(state) {
@@ -10,6 +11,7 @@ export function createSearchFilter(state) {
                            [
             r.name,
             r.type,
+            r.small ? effectiveBuildingName(r) : null,
             r.org,
             r.id,
             r.caption,

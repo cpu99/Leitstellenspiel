@@ -1,3 +1,4 @@
+import { tableSorting } from '../ui/sort-definitions.js';
 import * as Statistics from '../modules/statistics.js';
 import { extStatus } from '../modules/statistics.js';
 import { trailerStatus } from '../core/vehicle-data.js';
@@ -134,8 +135,7 @@ export function buildCSV({ state, stationFilters, filter, personnelManager, trai
             'Fahrzeuge'
         ];
 
-        rows = filter(d.stations).filter(s => Statistics.stationFilterMatches(s, stationFilters))
-            .sort((a, b) => Statistics.compareStations(a, b, stationFilters.stationSort))
+        rows = tableSorting(state, 'stations').rows(filter(d.stations).filter(s => Statistics.stationFilterMatches(s, stationFilters)))
             .map(s => [
 
             s.id,

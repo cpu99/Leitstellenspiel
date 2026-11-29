@@ -88,3 +88,14 @@ test('Extensions UI: Zeilenaktion, Bestätigen und Abbrechen sind mit Fachmodul 
     listeners['#lssstat-write-cancel'](); assert.equal(f.state.pending,null); button.onclick();
     await listeners['#lssstat-write-confirm'](); assert.deepEqual(f.writes,['1','2']);
 });
+
+test('Extensions UI: Kleinwachen werden mit effektivem Gebäudetyp angezeigt und gefunden', () => {
+    const f = fixture();
+    f.state.data.byBuilding.get('2').small = true;
+    f.state.detail = { kind:'extension', id:f.ex.key };
+    assert.match(f.views.extDetail(), /Feuerwache \(Kleinwache\)/);
+    f.state.search = 'Kleinwache';
+    const html = f.views.extDetail();
+    assert.match(html, /Wache B/);
+    assert.doesNotMatch(html, /Wache A/);
+});

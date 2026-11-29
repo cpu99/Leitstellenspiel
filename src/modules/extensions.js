@@ -144,6 +144,7 @@ export function createExtensionManager({ state, dataStore, actionManager, render
 
         await actionManager.runBatch({
             items: p.ready,
+            label: p.target ? 'Erweiterungen aktivieren' : 'Erweiterungen deaktivieren',
             onStart: () => { state.pending = null; },
             execute: async s => {
                 const changed = await postToggle(s, p.target);

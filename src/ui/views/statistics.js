@@ -1,7 +1,8 @@
+import { tableSorting } from '../sort-definitions.js';
 import { PAGE_ROWS } from '../../core/config.js';
 import { fmt, esc, sorted } from '../../core/utils.js';
 import { table, hrefB, detailEntries, buildingLevelView } from '../tables.js';
-import { familyRows, vehicleRows, stationFilterMatches, centerFilterMatches, compareStations } from '../../modules/statistics.js';
+import { familyRows, vehicleRows, stationFilterMatches, centerFilterMatches } from '../../modules/statistics.js';
 
 // HTML-Ansichten; Verwaltungsbuttons werden von der App bereitgestellt.
 export function renderOverview(d) {
@@ -87,8 +88,7 @@ export function renderStatisticsList({ state, stationFilters, charts, filter, pa
                     .map(s => ({
                     ...s,
                     count: s.vehicles
-                }))
-                    .sort((a, b) => compareStations(a, b, stationFilters.stationSort));
+                }));
             }
 
             if (state.tab === 'centers') {
@@ -96,11 +96,11 @@ export function renderStatisticsList({ state, stationFilters, charts, filter, pa
                     .map(c => ({
                     ...c,
                     count: c.vehicles
-                }))
-                    .sort((a, b) => b.count - a.count);
+                }));
             }
 
-            rows = filter(rows);
+            const sorting = tableSorting(state, state.tab);
+            rows = sorting.rows(filter(rows));
 
             const { items, pageCtl } = pageRows(rows);
 
@@ -226,7 +226,7 @@ export function renderStatisticsList({ state, stationFilters, charts, filter, pa
 
                     body,
 
-                    ['29%','10%','15%','11%','12%','23%']
+                    ['29%','10%','15%','11%','12%','23%'], '', sorting
                 );
             }
 
@@ -277,7 +277,7 @@ export function renderStatisticsList({ state, stationFilters, charts, filter, pa
            </tr>
          `).join(''),
 
-                    ['39%', '14%', '14%', '14%', '19%']
+                    ['39%', '14%', '14%', '14%', '19%'], '', sorting
                 );
             }
 
@@ -351,7 +351,7 @@ export function renderStatisticsList({ state, stationFilters, charts, filter, pa
             `;
                     }).join(''),
 
-                    ['24%','16%','10%','7%','12%','12%','11%','8%']
+                    ['24%','16%','10%','7%','12%','12%','11%','8%'], '', sorting
                 );
             }
 
@@ -407,7 +407,7 @@ export function renderStatisticsList({ state, stationFilters, charts, filter, pa
            </tr>
          `).join(''),
 
-                    ['25%', '9%', '9%', '25%', '16%', '16%']
+                    ['25%', '9%', '9%', '25%', '16%', '16%'], '', sorting
                 );
             }
 
