@@ -20,7 +20,7 @@ export function createHeader(original, edition, { release = false, version = VER
     if (release && !/^\d+\.\d+\.\d+$/.test(version)) {
         throw Error('Release-Build erfordert eine stabile Versionsnummer');
     }
-    let header = original
+    let header = original.replace(/\r\n?/g, '\n')
         .replace(/^\/\/\s+@name[ \t]+.*$/m, `// @name         ${release ? info.name : info.devName}`)
         .replace(/^\/\/\s+@version[ \t]+.*$/m, `// @version      ${version}`)
         .replace(/^\/\/\s+@namespace[ \t]+.*$/m, `// @namespace    ${release ? info.namespace : info.devNamespace}`)
