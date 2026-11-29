@@ -615,4 +615,28 @@
      min-width:650px!important;
    }
  }
- 
+
+/* Shared sortable headers (both editions). */
+#lssstat-root th button.lssstat-sort-header {
+    display: inline-flex !important;
+    min-height: 0 !important;
+    align-items: center !important;
+    gap: 5px !important;
+    background: transparent !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    color: inherit !important;
+    font: inherit !important;
+    text-align: inherit !important;
+    cursor: pointer !important;
+    white-space: normal !important;
+}
+#lssstat-root .lssstat-sort-arrow { color: var(--muted); flex-shrink: 0; }
+#lssstat-root th button.lssstat-sort-header.selected,
+#lssstat-root th button.lssstat-sort-header:hover,
+#lssstat-root th button.lssstat-sort-header.selected .lssstat-sort-arrow {
+    color: var(--link) !important;
+}
+#lssstat-root th button.lssstat-sort-header:focus-visible { outline: 2px solid var(--link) !important; }

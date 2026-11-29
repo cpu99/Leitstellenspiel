@@ -1,3 +1,4 @@
+import { tableSorting } from '../sort-definitions.js';
 import { effectiveBuildingName } from '../../core/building-data.js';
 import { fmt, low, esc } from '../../core/utils.js';
 import { hrefB, table } from '../tables.js';
@@ -299,22 +300,8 @@ ${locked || !canDeactivate
             return matchesStatus && matchesSearch;
         });
 
-        rows.sort((a, b) => {
-            if (state.detailSort === 'status') {
-                return extStatus(a).localeCompare(
-                    extStatus(b),
-                    'de'
-                );
-            }
-
-            return (a.st?.name || '').localeCompare(
-                b.st?.name || '',
-                'de'
-            );
-        });
-
-
-        const { items, pageCtl } = pageRows(rows);
+        const sorting = tableSorting(state, 'extension-detail');
+        const { items, pageCtl } = pageRows(sorting.rows(rows));
 
         const inactive = ex.sites.filter(
             s => s.available && !s.enabled
@@ -425,7 +412,7 @@ ${table(
                 ...(!readOnly ? [['Aktion']] : [])
             ],
             body,
-            readOnly ? ['45%', '35%', '20%'] : ['35%', '25%', '18%', '22%']
+            readOnly ? ['45%', '35%', '20%'] : ['35%', '25%', '18%', '22%'], '', sorting
         )}
 
 ${pageCtl}
