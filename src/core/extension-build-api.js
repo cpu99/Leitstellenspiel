@@ -80,8 +80,10 @@ export function inspectExtensionOffers(doc,buildingId,name,origin){
         const diagnostic={typeId,href:path,label:norm(a.textContent).slice(0,100),
             row:context.context.slice(0,300),disabled,method,captionMatch:context.match,source:context.source,priceError};
         if(diagnostics.length<40)diagnostics.push(diagnostic);
-        if(!context.match||disabled||method!=='get'||!Number.isSafeInteger(cost)||cost<=0)continue;
-        offers.push({path,typeId,cost});
+        // In-game extension purchase links use Rails data-method="post".
+        // This is a read-only inspection; never follow the link during preflight.
+        if(!context.match||disabled||method!=='post'||!Number.isSafeInteger(cost)||cost<=0)continue;
+        offers.push({path,typeId,cost,method:'POST'});
     }
     if(new Set(offers.map(x=>x.typeId)).size!==offers.length)
         return {offers:[],diagnostics,reason:'Mehrdeutige Kaufangebote'};
