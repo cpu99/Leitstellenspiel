@@ -356,6 +356,7 @@ ${readOnly ? '' : `
              <button
                data-single="${esc(x.buildingId)}"
                data-target="${x.enabled ? 'off' : 'on'}"
+               class="lssstat-bulk-action"
                ${x.metaIndex === null ||
                                state.writing ||
                                state.writeNeedsRefresh
@@ -441,6 +442,7 @@ ${p.blocked ? `
 <button
 id="lssstat-write-confirm"
 class="lssstat-bulk-action"
+data-action-direction="${p.target ? 'activate' : 'deactivate'}"
 ${p.ready.length ? '' : 'disabled'}
 >
     ${fmt(p.ready.length)}
