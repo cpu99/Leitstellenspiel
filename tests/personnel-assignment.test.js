@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { personnelBounds, assignmentTarget, assignmentRow, assignmentRows, assignmentTypes, assignmentFilterTypes } from '../src/modules/personnel-assignment.js';
+import { personnelBounds, assignmentTarget, assignmentRow, assignmentRows, assignmentTypes, assignmentFilterTypes, definitelyNoTraining } from '../src/modules/personnel-assignment.js';
 const meta = {caption:'DLK 23', staff:{min:1,max:3}};
 const station = {id:'1',center:'10',name:'Wache'};
 const vehicle = {id:'2',typeId:'2',type:'DLK 23',name:'DLK',buildingId:'1',assignedPersonnel:3,maxPersonnelOverride:3};
@@ -210,19 +210,35 @@ test('Explizit gewordener API-Standard ist keine tatsächliche Kapazitätsänder
     assert.throws(()=>assertSameVehicleInventory(regressionStation,loaded,regressionFresh),/Fahrzeugbestand/);
 });
 
-test('Global ignorieren: individuelle Sollwerte unverändert, mögliche Zugfahrzeuge bleiben prüfbar',()=>{
+test('Global ignorieren: nur vorhandene mögliche Ausbildungsanhänger derselben Wache zählen',()=>{
     const other={...vehicle,id:'3',typeId:'9',maxPersonnelOverride:null};
     const trained={...vehicle,id:'4',typeId:'29'};
-    const d={compactVehicles:[vehicle,other,trained],byBuilding:new Map([['1',station]]),
+    const elsewhere={...vehicle,id:'5',buildingId:'10'};
+    const trailer={...vehicle,id:'6',typeId:'100'};
+    const d={compactVehicles:[vehicle,other,trained,elsewhere,trailer],byBuilding:new Map([['1',station],['10',{...station,id:'10'}]]),
         vehicleMeta:{2:meta,9:{staff:{min:1,max:9}},29:{staff:{min:1,max:2,training:{RD:{notarzt:{all:true}}}}},
             100:{isTrailer:true,tractiveVehicles:[9],staff:{training:{FW:{a:{min:1}}}}}},
-        vehicleByType:new Map([['2',[vehicle]],['9',[other]],['29',[trained]]])};
+        vehicleByType:new Map([['2',[vehicle,elsewhere]],['9',[other]],['29',[trained]],['100',[trailer]]])};
     const prefs={2:{target:2}};
-    assert.deepEqual(assignmentRows(d,prefs,{skipUntrained:true}).map(r=>r.status),['ignored','under','over']);
+    assert.deepEqual(assignmentRows(d,prefs,{skipUntrained:true}).map(r=>r.status),['ignored','under','over','ignored']);
     assert.equal(prefs[2].target,2); assert.equal(assignmentRows(d,prefs)[0].target,2);
     assert.deepEqual(Object.fromEntries(assignmentTypes(d).map(t=>[t.id,t.globalSkip])),{'2':true,'9':false,'29':false});
     d.vehicleMeta[100].tractiveVehicles=undefined;
-    assert.equal(assignmentRows(d,prefs,{skipUntrained:true})[0].status,'over');
+    assert.deepEqual(assignmentRows(d,prefs,{skipUntrained:true}).map(r=>r.status),['over','under','over','ignored']);
+    assert.equal(assignmentTypes(d).find(t=>t.id==='2').globalSkip,false);
+    // Katalogeintrag allein darf keine Wache blockieren.
+    d.compactVehicles.pop(); d.vehicleByType.delete('100');
+    assert.deepEqual(assignmentRows(d,prefs,{skipUntrained:true}).map(r=>r.status),['ignored','ignored','over','ignored']);
+});
+test('Keine Ausbildung: nur wirklich leere Legacy-/Technikgruppen',()=>{
+    for (const tree of [undefined,null,{},{FW:{}},{FW:{},RD:{}}]) {
+        assert.equal(definitelyNoTraining({staff:{training:tree},schooling:tree}),true);
+    }
+    for (const tree of [{FW:{a:{min:0}}},{FW:{a:{all:false}}},{FW:{a:{min:0,all:false}}},{FW:{a:{all:true}}},{FW:{a:{min:1}}},{FW:{a:{}}},{FW:{a:{min:'0'}}},{FW:{a:{min:0,extra:true}}},{FW:null},[],{FW:{'':{min:0}}}]) {
+        assert.equal(definitelyNoTraining({staff:{training:tree}}),false);
+        assert.equal(definitelyNoTraining({schooling:tree}),false);
+    }
+    assert.equal(definitelyNoTraining(null),false);
 });
 
 import { cacheBuildingBindings } from '../src/modules/personnel-verification.js';
@@ -239,4 +255,53 @@ test('Wachenprüfung speichert auch eindeutige Fahrzeuge außerhalb des Filters,
 test('Typfilter nutzt Fahrzeugtypindex statt gesamten Bestand zu durchlaufen',()=>{
     const d={get compactVehicles(){throw Error('Vollscan nicht erforderlich');}, vehicleByType:new Map([['2',[vehicle]]]),byBuilding:new Map([['1',station]]),vehicleMeta:{2:meta}};
     assert.equal(assignmentRows(d,{},{type:'2'})[0].v.id,'2');
+});
+
+
+test('Dekon-P und GW-Wasserrettung mit benanntem min:0 bleiben im globalen Filter',()=>{
+    const dekon={...vehicle,id:'53',typeId:'53',assignedPersonnel:0,maxPersonnelOverride:null};
+    const water={...vehicle,id:'64',typeId:'64',assignedPersonnel:0,maxPersonnelOverride:null};
+    const d={compactVehicles:[vehicle,dekon,water],byBuilding:new Map([['1',station]]),
+        vehicleMeta:{2:meta,53:{caption:'Dekon-P',staff:{min:1,max:6,training:{FW:{dekon_p:{min:0}}}}},
+            64:{caption:'GW-Wasserrettung',staff:{min:1,max:4,training:{FW:{gw_wasserrettung:{min:0}}}}}},
+        vehicleByType:new Map([['2',[vehicle]],['53',[dekon]],['64',[water]]])};
+    assert.deepEqual(assignmentRows(d,{},{skipUntrained:true}).map(r=>r.status),['ignored','under','under']);
+    assert.deepEqual(Object.fromEntries(assignmentTypes(d).map(t=>[t.id,t.globalSkip])),{'2':true,'53':false,'64':false});
+});
+
+import { verificationCandidate } from '../src/modules/personnel-assignment.js';
+test('Manuelle Prüfung enthält scheinbar volle Fahrzeuge und alte Wachen-Schätzungen',()=>{
+    const r={status:'equal',station};
+    assert.equal(verificationCandidate(r),true);
+    assert.equal(verificationCandidate({...r,verified:{count:4}}),true);
+    assert.equal(verificationCandidate({...r,verified:{count:4,source:'vehicle'}}),false);
+    assert.equal(verificationCandidate({...r,verified:{count:4,source:'vehicle'}},{force:true}),true);
+    assert.equal(verificationCandidate(r,{planning:true}),false);
+    assert.equal(verificationCandidate(r,{planning:true,force:true}),true);
+    assert.equal(verificationCandidate({...r,status:'ignored'},{force:true}),false);
+});
+test('Einzelprüfung eines eindeutig benannten Fahrzeugs: drei statt vier laut Wachenliste',async()=>{
+    const fleet=[{id:'10',caption:'MTW-TeSi',assigned_personnel_count:4}];
+    const persons=Array.from({length:5},(_,i)=>({id:String(i+1),bound:i<4?'MTW-TeSi':''}));
+    const ids=persons.map(p=>p.id), calls=[];
+    const result=await resolveAmbiguousBindings(resolveBuildingBindings(fleet,persons),fleet,persons,['10'],async v=>{
+        calls.push(v.id); return parseVehicleAssignments(fakeVehicleDoc(ids,['1','2','3']),persons,v.caption);
+    },()=>false,true);
+    assert.deepEqual(calls,['10']); assert.equal(result.get('10').count,3); assert.equal(result.get('10').source,'vehicle');
+    assert.match(result.get('10').warning,/weicht/);
+    const stopped=await resolveAmbiguousBindings(resolveBuildingBindings(fleet,persons),fleet,persons,['10'],async()=>{throw Error('darf nicht laufen')},()=>true,true);
+    assert.equal(stopped.get('10').ambiguous,true); assert.equal(stopped.get('10').count,null);
+    const invalid=await resolveAmbiguousBindings(resolveBuildingBindings(fleet,persons),fleet,persons,['10'],async v=>parseVehicleAssignments(fakeVehicleDoc(ids,['1','5']),persons,v.caption),()=>false,true);
+    assert.equal(invalid.get('10').ambiguous,true);
+});
+test('Vollständige Einzelprüfung erkennt 3/5 auch bei gleichen Namen; Doppelnennungen bleiben Fehler',async()=>{
+    const result=await resolveAmbiguousBindings(resolveBuildingBindings(twinFleet,twinPeople),twinFleet,twinPeople,['10','11'],async v=>new Set(v.id==='10'?['1','2','3']:['4','5','6','7','8']),()=>false,true);
+    assert.equal(result.get('10').count,3); assert.equal(result.get('11').count,5);
+    const conflict=await resolveAmbiguousBindings(resolveBuildingBindings(twinFleet,twinPeople),twinFleet,twinPeople,['10','11'],async()=>new Set(['1','2','3']),()=>false,true);
+    assert.equal(conflict.get('10').ambiguous,true); assert.equal(conflict.get('11').ambiguous,true);
+});
+test('MTW-TeSi bleibt bei leerer API-Ausbildungsgruppe sichtbar',()=>{
+    const v={...vehicle,typeId:'173',type:'MTW-TeSi'};
+    const d={compactVehicles:[v],byBuilding:new Map([[v.buildingId,station]]),vehicleByType:new Map([['173',[v]]]),vehicleMeta:{173:{staff:{min:1,max:7,training:{RD:{}}}}}};
+    assert.notEqual(assignmentRows(d,{},{skipUntrained:true})[0].status,'ignored');
 });
