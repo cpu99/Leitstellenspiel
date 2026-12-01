@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { executeExtensionLine, confirmedExtension, sameExtensionStock } from '../src/modules/extension-purchase.js';
-import { requestExtensionPurchase } from '../src/core/extension-build-api.js';
+import { requestExtensionPurchase, checkExtensionLine } from '../src/core/extension-build-api.js';
 import { compile, createDataStore } from '../src/core/datastore.js';
 
 const origin='https://www.leitstellenspiel.de', id='42';
@@ -86,4 +86,30 @@ test('Wiederverwendete Gruppenroute bestätigt exakt einen neuen Eintrag gleiche
     assert.equal(confirmedExtension([cell(0)],[cell(0),cell(1)],group,'Zelle').type_id,1);
     assert.equal(confirmedExtension([cell(0)],[cell(0),{...cell(1),caption:'Andere'}],group,'Zelle'),null);
     assert.equal(confirmedExtension([cell(0)],[cell(0),cell(1)],{...group,counter:{built:0,limit:2}},'Zelle'),null);
+});
+
+test('Kaufablauf mit echtem Angebotsparser: Ziel zehn, nächstes Angebot ohne Zähler nach erstem Kauf',async()=>{
+    for(const initialCount of [0,1]){
+        let stock=Array.from({length:initialCount},(_,i)=>cell(i)),local=stock.slice();
+        const calls=[],station={id,typeId:'6',small:false,center:'ohne'};
+        const meta={6:{extensions:Array.from({length:10},()=>({caption:'Zelle',credits:25000}))}};
+        const target={...line,category:'6',target:10,missing:10-initialCount,cost:(10-initialCount)*25000};
+        const readPage=async()=>{
+            const links=(stock.length===0?[0]:stock.length===1?[1,2]:[stock.length]).map(i=>{
+                const o=offer(i);
+                const row={textContent:stock.length?'Zelle 7 Tage 25.000 Credits':'Zelle Gebaut 0 / 10 7 Tage 25.000 Credits',
+                    querySelectorAll:sel=>sel==='a[href]'?[a]:[{textContent:'Zelle'}]};
+                const a={getAttribute:k=>k==='href'?o.path:k==='data-method'?'post':null,textContent:'25.000 Credits',matches:()=>false,closest:s=>s==='tr'?row:null};
+                return a;
+            });
+            return {querySelectorAll:()=>links,querySelector:()=>({getAttribute:()=> 'token'})};
+        };
+        const result=await executeExtensionLine({line:target,station,meta,budget:{remaining:300000},reserve:0,stopped:()=>false,
+            readStation:async()=>({raw:{extensions:stock.slice()}}),readPage,checkLine:checkExtensionLine,readCredits:async()=>300000,
+            purchase:async(o)=>{calls.push(o.typeId);stock.push(cell(Number(o.typeId)));},
+            localStock:()=>local,onConfirmed:({after})=>{local=after.slice();},wait:async()=>{},origin});
+        assert.equal(result.confirmed,10-initialCount);
+        assert.equal(result.fulfilled,true);assert.equal(stock.length,10);
+        assert.equal(new Set(calls).size,calls.length);
+    }
 });
