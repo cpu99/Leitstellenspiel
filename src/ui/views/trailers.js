@@ -64,11 +64,11 @@ export function createTrailerViews({ state, trailerUI, trailerManager, pageRows,
                 <label>Status: ${personnelSelect('lssstat-trailer-status',trailerUI.status,[['all','Alle'],...Object.entries(trailerStatus)])}</label>
             </div>
             <div class="notice">${fmt(rows.length)} Treffer · ${fmt(actionable)} korrigierbar (alle gefilterten Seiten)
-                <button id="lssstat-trailer-bulk" ${disabled||!actionable?'disabled':''}>Alle ${fmt(actionable)} korrigieren</button></div>
+                <button id="lssstat-trailer-bulk" class="lssstat-bulk-action" ${disabled||!actionable?'disabled':''}>Alle ${fmt(actionable)} korrigieren</button></div>
             ${pending ? `<div class="confirmbox"><h3>Zuweisungen bestätigen</h3><p>${fmt(pending.length)} Anhänger werden geändert. Bei Abweichungen vom geladenen Bestand wird die Aktion angehalten.</p>
                 ${table([['Anhänger'],['Wache'],['Neues Zugfahrzeug']],pending.slice(0,20).map(p=>`<tr><td>${esc(p.name)}</td><td>${esc(p.stationName)}</td><td>${esc(p.targetName)}</td></tr>`).join(''),['33%','34%','33%'])}
                 ${pending.length>20?`<p>… und ${fmt(pending.length-20)} weitere.</p>`:''}
-                <button id="lssstat-trailer-confirm" class="primary" ${trailerBlocked()?'disabled':''}>${fmt(pending.length)} Änderungen bestätigen</button>
+                <button id="lssstat-trailer-confirm" class="lssstat-bulk-action" ${trailerBlocked()?'disabled':''}>${fmt(pending.length)} Änderungen bestätigen</button>
                 <button id="lssstat-trailer-cancel">Abbrechen</button></div>`:''}
             ${table([['Anhänger'],['Wache'],['Ist-Zuweisung'],['Status'],['Vorschlag'],['Aktion']],items.map(r=>`<tr>
                 <td>${trailerLink(r.v)}<div class="muted">${esc(r.group.type)}</div></td><td>${r.station?hrefB(r.station):'Unbekannt'}</td>
