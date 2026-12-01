@@ -33,3 +33,32 @@ test('Live-Bestand, Kleinwachenlimit und Budget werden vor Freigabe geprüft',()
     assert.equal(run([],doc(a(path(),'Waldbrand',{label:'150.000 Credits'}))).status,'blocked');
     assert.equal(run([],doc(a(),a(path(31)))).status,'blocked');
 });
+
+test('Gemeldeter SEG-Kaufpfad bleibt exakt auf Wache und Erweiterungs-ID beschränkt',()=>{
+    const url='/buildings/28924844/extension/credits/1?redirect_building_id=28924844';
+    assert.equal(extensionOfferId(url,'28924844'),'1');
+    assert.equal(extensionOfferId(url,'28924845'),null);
+});
+test('Lokale Erweiterungsblöcke und Beschriftungen mit Zusatzmarkup',()=>{
+    const makePanel=(name,links=[])=>{
+        const link=a(path(),'Waldbrand',{noRow:true});
+        const title={textContent:name+' 3 Tage',childNodes:[{nodeType:3,textContent:name}]};
+        const panel={tagName:'DIV',textContent:name+' 3 Tage 100.000 Credits',
+            querySelectorAll:selector=>selector==='a[href]'?[link,...links]:[title]};
+        link.parentElement=panel;
+        return link;
+    };
+    const exact=makePanel('Waldbrand');
+    assert.equal(inspectExtensionOffers(doc(exact),id,'Waldbrand',origin).offers.length,1);
+    const wrong=makePanel('Waldbrand (Spezial)');
+    assert.equal(inspectExtensionOffers(doc(wrong),id,'Waldbrand',origin).offers.length,0);
+    const ambiguous=makePanel('Waldbrand',[a(path(31))]);
+    assert.equal(inspectExtensionOffers(doc(ambiguous),id,'Waldbrand',origin).offers.length,0);
+});
+test('Diagnose unterscheidet fehlende Credit-Links von fehlender Namenszuordnung',()=>{
+    assert.match(inspectExtensionOffers(doc(),id,'Waldbrand',origin).reason,/Keine passenden Credit-Links/);
+    const r=inspectExtensionOffers(doc(a(path(),'Anderer Name')),id,'Waldbrand',origin);
+    assert.equal(r.diagnostics[0].captionMatch,false);
+    assert.equal(r.diagnostics[0].href,path());
+    assert.match(r.reason,/1 passende Credit-Links/);
+});
