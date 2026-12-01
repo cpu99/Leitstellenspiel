@@ -355,6 +355,7 @@ buildings,
         extensions: [...extensions.values()],
         vehicleByType,
         vehicleById,
+        buildingMeta: bmeta,
         vehicleMeta: vmeta,
         compactVehicles,
         groups,
@@ -449,6 +450,12 @@ export function createDataStore() {
         replace(snapshot) { data = snapshot; revision++; },
         updateExtension(site, confirmed) {
             updateLocalExtension(data, site, confirmed);
+            revision++;
+        },
+        updateBuildingLevel(id, level) {
+            const st = building(id);
+            if (!Number.isSafeInteger(level) || level < 0 || !Number.isSafeInteger(st.maxLevel) || level > st.maxLevel) throw Error('Ungültige bestätigte Ausbaustufe');
+            st.level = level;
             revision++;
         },
         updateBuildingStatus(id, prop, value) {

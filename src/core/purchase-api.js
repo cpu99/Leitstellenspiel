@@ -1,0 +1,53 @@
+import { creditAmount } from '../modules/expansion.js';
+import { personnelServerBuilding } from './api.js';
+
+async function request(path, accept, method='GET') {
+    const response=await fetch(path,{method,credentials:'same-origin',cache:'no-store',
+        redirect:'follow',signal:AbortSignal.timeout(30000),headers:{Accept:accept}});
+    if (!response.ok || new URL(response.url,location.origin).origin!==location.origin ||
+        /\/(?:users\/)?sign_in(?:\/|$)/.test(new URL(response.url,location.origin).pathname))
+        throw Error('Kaufanfrage fehlgeschlagen: HTTP '+response.status);
+    return response;
+}
+export async function readPurchaseCredits() {
+    const data=await (await request('/api/userinfo','application/json')).json();
+    return creditAmount(data?.credits);
+}
+export const readPurchaseBuilding = personnelServerBuilding;
+export function levelPurchasePath(id,target) {
+    if (!/^[1-9]\d*$/.test(String(id)) || !Number.isSafeInteger(target) || target<1 || target>100)
+        throw Error('Ungültige Ausbaustufe');
+    return '/buildings/'+id+'/expand_do/credits?level='+(target-1);
+}
+// Nur exakt passende Credit-Links aus der echten Ausbauseite zulassen.
+// Kein Rückgriff auf Coins, Erweiterungen, generierte Kauf-URLs oder unklare Preise.
+export function parseLevelQuote(doc,id,target,origin) {
+    const path=levelPurchasePath(id,target);
+    const links=[...doc.querySelectorAll('a[href]')].filter(a=>{
+        try { const u=new URL(a.getAttribute('href'),origin);
+            return u.origin===origin && u.pathname+u.search===path && !u.hash &&
+                !a.matches('.disabled,[disabled],[aria-disabled="true"]') &&
+                (!a.getAttribute('data-method') || a.getAttribute('data-method').toLowerCase()==='get');
+        } catch {return false;}
+    });
+    if (links.length!==1) throw Error('Credit-Ausbauangebot nicht eindeutig gefunden');
+    const label=links[0].textContent.trim().replace(/\s+/g,' ');
+    // Zulässig: 10000, 10.000, 10 000, optional Credit-Beschriftung.
+    const match=label.match(/^(?:Credits?\s*:?\s*)?(\d+|\d{1,3}(?:[. ]\d{3})+)(?:\s+Credits?)?$/i);
+    if (!match) throw Error('Creditpreis im Ausbauangebot nicht eindeutig');
+    return {path,cost:creditAmount(match[1].replace(/[. ]/g,''))};
+}
+export async function readLevelQuote(id,target) {
+    levelPurchasePath(id,target);
+    const response=await request('/buildings/'+id+'/expand','text/html');
+    if (new URL(response.url,location.origin).pathname!=='/buildings/'+id+'/expand')
+        throw Error('Ausbauseite nicht eindeutig');
+    const doc=new DOMParser().parseFromString(await response.text(),'text/html');
+    return parseLevelQuote(doc,id,target,location.origin);
+}
+export async function requestLevelPurchase(quote,id,target) {
+    if (quote?.path!==levelPurchasePath(id,target) || !Number.isSafeInteger(quote.cost) || quote.cost<=0)
+        throw Error('Nicht zugelassenes Credit-Kaufangebot');
+    // Keine automatischen Wiederholungen, auch bei Timeout nicht.
+    await request(quote.path,'text/html');
+}

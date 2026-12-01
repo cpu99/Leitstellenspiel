@@ -42,6 +42,12 @@ export function sortingDefinition(id, data) {
         case 'extension-detail': return named({ 'Wache': r => r.st?.name,
             'Gebäudetyp': r => r.st ? type(r.st) : null, 'Status': r => extStatus(r)
         }, 'Wache', 'asc', r => r.st?.name ?? r.buildingId);
+        case 'expansion': return named({
+            'Wache': name, 'Wachenkategorie': r => r.categoryName,
+            'Leitstelle': r => r.centerName, 'Ist': r => r.level,
+            'Maximum': r => r.maxLevel, 'Soll': r => r.target,
+            'Fehlend': r => r.missing, 'Credits': r => r.cost, 'Status': r => r.status
+        }, 'Wache');
         case 'personnel': return named({ 'Wache': name, 'Gebäudetyp': type, 'Werbung': hiring }, 'Wache');
         case 'personnel-assignment': return named({
             'Fahrzeug': r => r.v.name, 'Fahrzeugtyp': r => r.v.type, 'Wache': r => r.station?.name,

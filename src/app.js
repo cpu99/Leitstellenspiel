@@ -108,6 +108,7 @@ export function startApp(options) {
     const personnelManager = management?.createPersonnelManager({ state, dataStore, actionManager, render, progress, scrollToTop });
     const { personnelView, bindPersonnel } = management?.createPersonnelViews({ state, actionManager, personnelManager, pageRows, render }) ?? {};
     const { personnelAssignmentView, bindPersonnelAssignment } = management?.createPersonnelAssignmentViews({ state, pageRows, render }) ?? {};
+    const { expansionView, bindExpansion } = management?.createExpansionViews?.({ state, dataStore, actionManager, pageRows, render }) ?? {};
     const trailerManager = management?.createTrailerManager({ state, trailerUI, statusState, actionManager, dataStore, render, progress, scrollToTop });
     const { trailerView, bindTrailers } = management?.createTrailerViews({ state, trailerUI, trailerManager, pageRows, render }) ?? {};
 
@@ -241,7 +242,7 @@ export function startApp(options) {
         ['vehicletypes', 'Fahrzeugtypen'],
         ['extensions', 'Erweiterungen'],
         ['stations', 'Einzelne Wachen'],
-        ...(management ? [['personnel', 'Personalwerbung'], ['personnel-assignment', 'Personalzuweisung'], ['trailers', 'Anhängerzuweisung']] : []),
+        ...(management ? [['personnel', 'Personalwerbung'], ['personnel-assignment', 'Personalzuweisung'], ['trailers', 'Anhängerzuweisung'], ['expansion', 'Wachenausbau']] : []),
         ['centers', 'Leitstellenbereiche']
     ];
 
@@ -273,7 +274,7 @@ export function startApp(options) {
         $('#lssstat-export').disabled =
             !state.data ||
             state.tab === 'overview' ||
-            state.tab === 'personnel-assignment' ||
+            state.tab === 'personnel-assignment' || state.tab === 'expansion' ||
             state.writing;
 
         $('#lssstat-load').disabled =
@@ -331,6 +332,8 @@ export function startApp(options) {
             html += trailerView();
         } else if (management && state.tab === 'personnel') {
             html += personnelView();
+        } else if (management && state.tab === 'expansion') {
+            html += expansionView?.() ?? '';
         } else if (management && state.tab === 'personnel-assignment') {
             html += personnelAssignmentView();
 
@@ -381,6 +384,7 @@ export function startApp(options) {
     function bind() {
         const c = $('#lssstat-content');
         if (management && state.tab === 'trailers') bindTrailers(c);
+        if (management && state.tab === 'expansion' && state.data) bindExpansion?.(c);
 
         if (management && state.tab === 'personnel') bindPersonnel(c);
         if (management && state.tab === 'personnel-assignment' && state.data) bindPersonnelAssignment(c);
@@ -537,7 +541,7 @@ export function startApp(options) {
     // ==========================================
 
     function exportCSV() {
-        if (state.tab === 'personnel-assignment') return;
+        if (state.tab === 'personnel-assignment' || state.tab === 'expansion') return;
         const csv = buildCSV({ state, stationFilters, filter, personnelManager, trailerManager, statistics });
         downloadCSV(csv, state.tab);
     }
