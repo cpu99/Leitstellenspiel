@@ -103,7 +103,7 @@ export function createExtensionBuildViews({state,actionManager,pageRows,render})
             '<details><summary>Prüfdetails ('+fmt(p.rows.length)+')</summary>'+
             table([['Wache'],['Erweiterung'],['Ergebnis'],['Live-Angebote']],p.rows.slice(0,100).map(({line,result})=>'<tr><td>'+hrefB({id:line.buildingId,name:line.buildingName})+'</td><td>'+esc(line.name)+'</td><td>'+esc(result.status==='ready'?'Kaufangebot erkannt':result.reason??'Unklar')+'</td><td>'+
                 (result.offers??[]).map(o=>esc('ID '+o.typeId+' · '+fmt(o.cost)+' Credits')).join('<br>')+
-                (result.status==='blocked'&&result.diagnostics?.length?'<details><summary>Linkdiagnose</summary>'+result.diagnostics.map(o=>'<div>'+esc('ID '+o.typeId+' · '+o.label+' · '+(o.disabled?'gesperrt':'aktiv')+' · '+o.method+' · Zeile: '+o.row)+'</div>').join('')+'</details>':'')+'</td></tr>').join(''))+
+                (result.status==='blocked'&&result.diagnostics?.length?'<details><summary>Linkdiagnose</summary>'+result.diagnostics.map(o=>'<div>'+esc('ID '+o.typeId+' · '+o.label+' · '+(o.disabled?'gesperrt':'aktiv')+' · '+o.method+' · Namenszuordnung: '+(o.captionMatch?'ja':'nein')+' · '+(o.source??'')+' · Link: '+(o.href??'')+' · Kontext: '+o.row+(o.priceError?' · '+o.priceError:''))+'</div>').join('')+'</details>':'')+'</td></tr>').join(''))+
             (p.rows.length>100?'<p>Erste 100 Positionen; alle Ergebnisse stehen im globalen Protokoll.</p>':'')+'</details>';
     }
     async function checkCart(){
