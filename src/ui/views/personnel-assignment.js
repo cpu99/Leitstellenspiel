@@ -266,7 +266,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
         // Full render includes filtering, sorting and pagination of the entire fleet.
         // Keep confirmation and cache writes immediate; batch only visual updates.
         const renderProgress=()=>{const now=Date.now(); if(now-lastRender>=750){lastRender=now;render();}};
-        const log=text=>{executionLog.push(text);};
+        const log=(text,vehicleId=null)=>{executionLog.push(vehicleId===null?text:{text,vehicleId:String(vehicleId)});};
         const progress=()=>{
             batch.changed=processedBuildings;batch.detail=fmt(confirmed)+' Personaländerungen bestätigt · '+fmt(skipped)+' Fahrzeuge übersprungen';
             executionProgress=direct?{done:processedBuildings,total:activeGroups.length,unit:'buildings'}:{done:confirmed,total};
@@ -301,7 +301,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
                         blockedCount+=plans.filter(p=>p.status==='blocked').length;
                         const eligible=directBuildingTargets(plans,saved,reservedPeople);
                         for(const p of plans.filter(p=>!canExecute(p)&&['shortage','blocked'].includes(p.status))) {
-                            notExecuted++; log(`${p.name} #${p.id}: ${p.reason} – übersprungen`);
+                            notExecuted++; log(`${p.name} #${p.id}: ${p.reason} – übersprungen`,p.id);
                         }
                         targetRows=rows.filter(r=>eligible.has(String(r.v.id)));
                     } else if (!skipBlocked() && targetRows.some(r=>!sameApprovedPlan(approvedById.get(String(r.v.id)),fresh.get(String(r.v.id)),saved.allowPartial))) throw Object.assign(Error('Zuweisungsplan seit Vorschau geändert – neuen Plan erstellen'),{stopVerification:true});
@@ -317,7 +317,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
                     if (stop()) break;
                     const id=String(r.v.id), p=direct?fresh.get(id):approvedById.get(id);
                     if (!direct && !sameApprovedPlan(p,fresh.get(id),saved.allowPartial)) {
-                        skipped++; log(`${r.v.name} #${id}: Plan geändert – übersprungen`); progress(); renderProgress(); continue;
+                        skipped++; log(`${r.v.name} #${id}: Plan geändert – übersprungen`,id); progress(); renderProgress(); continue;
                     }
                     try {
                         activeVehicle=r.v.name;
@@ -325,7 +325,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
                         const result=await executeVehiclePlan(p,snapshot.crew.get(id),io,{
                             shouldStop:stop, shouldAbort:hardStop, allowPartial:saved.allowPartial===true,
                             onConfirmed:({id:personId,count,removed:wasRemoved})=>{
-                                confirmed++; if(wasRemoved) removed++; cacheCount(r,count); log(`${r.v.name} #${id}: Personal ${personId} ${wasRemoved?'gelöst':'zugewiesen'} (${count}/${p.target})`);
+                                confirmed++; if(wasRemoved) removed++; cacheCount(r,count); log(`${r.v.name} #${id}: Personal ${personId} ${wasRemoved?'gelöst':'zugewiesen'} (${count}/${p.target})`,id);
                                 progress();
                                 // Die Übersicht verwendet den verifizierten Cache; die API-Werte bleiben unverändert.
                                 renderProgress();
@@ -343,7 +343,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
                         }
                         const scope=executionFailureScope(e,skipBlocked());
                         const detail=`${r.v.name} #${id}: ${e.message}`;
-                        log(detail); skipped++;
+                        log(detail,id); skipped++;
                         if(scope==='all'){fatal=detail;break;}
                         if(scope==='building'){skipped+=targetRows.length-index-1;log(`Wache ${buildingId}: übrige Fahrzeuge aus Sicherheitsgründen übersprungen`);break;}
                         progress(); renderProgress();

@@ -69,6 +69,11 @@ export function vehiclePurchasePath(id,type) {
     if(!/^[1-9]\d*$/.test(String(id))||!/^\d+$/.test(String(type)))throw Error('Ungültige Fahrzeug- oder Wachen-ID');
     return '/buildings/'+id+'/vehicle/'+id+'/'+type+'/credits?building='+id;
 }
+// Der Fahrzeugmarkt benutzt return_tab=specialized_groups für THW-Fachgruppen.
+export function validVehiclePurchasePath(path,id,type) {
+    const expected=vehiclePurchasePath(id,type);
+    return path===expected || path===expected+'&return_tab=specialized_groups';
+}
 export function vehicleOfferDiagnostic(doc,id,type,origin) {
     const expected=vehiclePurchasePath(id,type);
     const candidates=[...doc.querySelectorAll('a[href]')].filter(a=>{
@@ -87,11 +92,11 @@ export function vehicleOfferDiagnostic(doc,id,type,origin) {
     }).join(' | ');
 }
 export function parseVehicleQuote(doc,id,type,origin) {
-    const path=vehiclePurchasePath(id,type);
+    vehiclePurchasePath(id,type);
     const links=[...doc.querySelectorAll('a[href]')].filter(a=>{
         try{
             const u=new URL(a.getAttribute('href'),origin);
-            return u.origin===origin && u.pathname+u.search===path && !u.hash &&
+            return u.origin===origin && !u.username && !u.password && validVehiclePurchasePath(u.pathname+u.search,id,type) && !u.hash &&
                 !a.matches('.disabled,[disabled],[aria-disabled="true"]') &&
                 !a.closest?.('.disabled,[aria-disabled="true"]') &&
                 (!a.getAttribute('data-method')||a.getAttribute('data-method').toLowerCase()==='get');
@@ -99,7 +104,8 @@ export function parseVehicleQuote(doc,id,type,origin) {
     });
     if(!links.length)return null;
     if(links.length!==1)throw Error('Fahrzeugangebot nicht eindeutig');
-    return {path,cost:parseCreditLinkText(links[0].textContent)};
+    const u=new URL(links[0].getAttribute('href'),origin);
+    return {path:u.pathname+u.search,cost:parseCreditLinkText(links[0].textContent)};
 }
 export async function readVehicleMarket(id) {
     if(!/^[1-9]\d*$/.test(String(id)))throw Error('Ungültige Wache');
@@ -109,6 +115,6 @@ export async function readVehicleMarket(id) {
     return new DOMParser().parseFromString(await response.text(),'text/html');
 }
 export async function requestVehiclePurchase(quote,id,type) {
-    if(quote?.path!==vehiclePurchasePath(id,type)||!Number.isSafeInteger(quote.cost)||quote.cost<=0)throw Error('Nicht zugelassenes Fahrzeugangebot');
+    if(!validVehiclePurchasePath(quote?.path,id,type)||!Number.isSafeInteger(quote.cost)||quote.cost<=0)throw Error('Nicht zugelassenes Fahrzeugangebot');
     await request(quote.path,'text/html');
 }

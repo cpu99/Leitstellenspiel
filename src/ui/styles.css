@@ -703,3 +703,5 @@
   font-weight: 600;
   color: var(--text, inherit);
 }
+
+#lssstat-root .lssstat-log-vehicle { color: var(--link) !important; text-decoration: underline !important; cursor: pointer; }
