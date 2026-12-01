@@ -12,9 +12,16 @@ export function sameExtensionStock(a,b){
 }
 export function confirmedExtension(before,after,offer,name){
     const old=identities(before),next=identities(after);
-    if(!old||!next||next.size!==old.size+1||old.has(offer.typeId)||
-        next.get(offer.typeId)!==name||[...old].some(([id,caption])=>next.get(id)!==caption))return null;
-    return after.find(e=>String(e.type_id??e.typeKey)===offer.typeId)??null;
+    if(!old||!next||next.size!==old.size+1||
+        [...old].some(([id,caption])=>next.get(id)!==caption))return null;
+    const added=[...next].filter(([id])=>!old.has(id));
+    if(added.length!==1||added[0][1]!==name)return null;
+    if(offer.reusedGroupRoute===true){
+        const c=offer.counter;
+        const occupied=[...old.values()].filter(caption=>caption===name).length;
+        if(!c||old.get(offer.typeId)!==name||c.built!==occupied||occupied>=c.limit)return null;
+    }else if(old.has(offer.typeId)||added[0][0]!==offer.typeId)return null;
+    return after.find(e=>String(e.type_id??e.typeKey)===added[0][0])??null;
 }
 
 // A purchase line is a bounded target, not a series of preconstructed URLs.
@@ -34,7 +41,7 @@ export async function executeExtensionLine({line,station,meta,budget,reserve,sto
         if(stopped())return finish('Abgebrochen');
         const doc=await readPage(line.buildingId);
         if(stopped())return finish('Abgebrochen');
-        const result=checkLine(line,station,meta,raw,doc,origin);
+        const result=checkLine({...line,missing:line.missing-confirmed,cost:unitCap*(line.missing-confirmed)},station,meta,raw,doc,origin);
         if(result.status==='fulfilled')return finish('Zielbestand erreicht',true);
         if(!['ready','partial'].includes(result.status))return finish(result.reason||'Kein Kaufangebot');
         const offer=[...result.offers].sort((a,b)=>Number(a.typeId)-Number(b.typeId))[0];
