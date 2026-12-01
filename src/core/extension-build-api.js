@@ -11,32 +11,81 @@ export function extensionOfferId(path,buildingId){
     const type=path.slice(prefix.length,-suffix.length);
     return /^\d+$/.test(type)&&!/[\r\n]/.test(type)?type:null;
 }
-// The link must be attached to a row with an exact extension caption.
-// Never derive a purchase ID from an LSSM array index, price or substring.
+// Match the exact normalized label inside a bounded local container, not the
+// whole page and not a substring (e.g. "Führung" vs "Führung (Spezial)").
+// HTML varies between table cells, headings and individual extension panels.
+const labelKey = text => norm(text).normalize('NFC').replace(/:\s*$/,'').toLocaleLowerCase('de');
+const LABELS = 'td,th,h1,h2,h3,h4,h5,h6,strong,b,span,label,dt,legend,.panel-title,.card-title';
+function hasLabel(scope,name){
+    if(!scope)return false;
+    const target=labelKey(name);
+    return [...(scope.querySelectorAll?.(LABELS)??[])].some(el=>labelKey(el.textContent)===target);
+}
+function creditIds(scope,buildingId,origin){
+    const ids=new Set();
+    for(const a of scope.querySelectorAll?.('a[href]')??[]){
+        try{
+            const u=new URL(a.getAttribute('href'),origin);
+            const id=extensionOfferId(u.pathname+u.search,buildingId);
+            if(u.origin===origin&&!u.hash&&!u.username&&!u.password&&id!==null)ids.add(id);
+        }catch{}
+    }
+    return ids;
+}
+function offerContext(a,buildingId,name,origin,typeId){
+    const row=a.closest?.('tr');
+    if(row){
+        // A table row is already a useful boundary; don't search other rows.
+        const ids=creditIds(row,buildingId,origin);
+        return {match:hasLabel(row,name)&&(ids.size===0||ids.size===1&&ids.has(typeId)),context:norm(row.textContent),source:'Tabellenzeile'};
+    }
+    let el=a.parentElement,context='';
+    for(let depth=0;el&&depth<6;depth++,el=el.parentElement){
+        if(/^(BODY|HTML|MAIN|TABLE|TBODY|FORM)$/i.test(el.tagName??''))break;
+        const text=norm(el.textContent);
+        if(text.length>2000)break;
+        if(text.length>context.length)context=text;
+        const ids=creditIds(el,buildingId,origin);
+        // Never climb through a container holding unrelated buy buttons.
+        if(ids.size>1)break;
+        if(ids.size===1&&ids.has(typeId)&&hasLabel(el,name))
+            return {match:true,context:text,source:'Lokaler Erweiterungsblock'};
+    }
+    return {match:false,context,source:'Kein eindeutiger Erweiterungsblock'};
+}
 export function inspectExtensionOffers(doc,buildingId,name,origin){
     const offers=[],diagnostics=[];
+    let candidateCount=0,routeCount=0;
     for(const a of doc.querySelectorAll('a[href]')){
+        const href=a.getAttribute('href');
+        if(!String(href??'').includes('/extension/'))continue;
+        candidateCount++;
         let u;
-        try{u=new URL(a.getAttribute('href'),origin);}catch{continue;}
+        try{u=new URL(href,origin);}catch{continue;}
         const path=u.pathname+u.search,typeId=extensionOfferId(path,buildingId);
-        if(u.origin!==origin||u.username||u.password||u.hash||typeId===null)continue;
-        const row=a.closest?.('tr');
-        const cells=row?[...row.querySelectorAll('td,th')]:[];
-        const captionMatch=cells.some(c=>norm(c.textContent)===norm(name));
+        if(u.origin!==origin||u.username||u.password||u.hash||typeId===null){
+            if(diagnostics.length<40&&String(href).includes('/extension/credits/'))
+                diagnostics.push({typeId:'?',href:String(href).slice(0,250),label:norm(a.textContent).slice(0,100),row:'Kaufpfad abweichend',disabled:false,method:'?',captionMatch:false,source:'Pfadprüfung'});
+            continue;
+        }
+        routeCount++;
+        const context=offerContext(a,buildingId,name,origin,typeId);
         const disabled=a.matches('.disabled,[disabled],[aria-disabled="true"]')||
             !!a.closest?.('.disabled,[disabled],[aria-disabled="true"]');
         const method=(a.getAttribute('data-method')||'get').toLowerCase();
-        if(diagnostics.length<20)diagnostics.push({typeId,label:norm(a.textContent).slice(0,100),
-            row:norm(row?.textContent).slice(0,180),disabled,method,captionMatch});
-        if(!captionMatch||disabled||method!=='get')continue;
-        let cost;
-        try{cost=parseCreditLinkText(a.textContent);}catch{continue;}
-        if(!Number.isSafeInteger(cost)||cost<=0)continue;
+        let cost=null,priceError='';
+        try{cost=parseCreditLinkText(a.textContent);}catch(e){priceError=e.message;}
+        const diagnostic={typeId,href:path,label:norm(a.textContent).slice(0,100),
+            row:context.context.slice(0,300),disabled,method,captionMatch:context.match,source:context.source,priceError};
+        if(diagnostics.length<40)diagnostics.push(diagnostic);
+        if(!context.match||disabled||method!=='get'||!Number.isSafeInteger(cost)||cost<=0)continue;
         offers.push({path,typeId,cost});
     }
     if(new Set(offers.map(x=>x.typeId)).size!==offers.length)
         return {offers:[],diagnostics,reason:'Mehrdeutige Kaufangebote'};
-    return {offers,diagnostics,reason:offers.length?'':'Kein eindeutig zugeordnetes aktives Credit-Angebot'};
+    const reason=offers.length?'':routeCount?'Kein eindeutig zugeordnetes aktives Credit-Angebot ('+routeCount+' passende Credit-Links gefunden)': 
+        'Keine passenden Credit-Links im HTML ('+candidateCount+' Erweiterungslinks gefunden)';
+    return {offers,diagnostics,reason};
 }
 export async function readExtensionPage(id){
     if(!/^[1-9]\d*$/.test(String(id)))throw Error('Ungültige Wachen-ID');
