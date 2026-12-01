@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Verwaltungs-Dashboard
 // @license      MIT
-// @version      3.1.0
+// @version      3.2.0
 // @author       cpu99 x ChatGPT
 // @description  Statistik-Dashboard und Fahrzeug- & Gebäudemanager mit Statusverwaltung und Personalverwalter, Anhängerzuweisung, Filtern und Diagrammen
 // @namespace    local.lss.statistics
@@ -1201,16 +1201,16 @@
   function extGroups(data, center) {
     const map = /* @__PURE__ */ new Map();
     for (const ex of selectedExtensions(data, center)) {
-      const key = ex.org + "::" + ex.familyKey;
-      if (!map.has(key)) {
-        map.set(key, {
-          key,
+      const key2 = ex.org + "::" + ex.familyKey;
+      if (!map.has(key2)) {
+        map.set(key2, {
+          key: key2,
           org: ex.org,
           name: ex.familyName,
           items: []
         });
       }
-      map.get(key).items.push(ex);
+      map.get(key2).items.push(ex);
     }
     return [...map.values()].sort(
       (a, b) => a.org.localeCompare(b.org, "de") || a.name.localeCompare(b.name, "de")
@@ -1282,19 +1282,19 @@
   function createStatisticsCache(store) {
     let revision = -1;
     const cache = /* @__PURE__ */ new Map();
-    function get(data, key, compute) {
+    function get2(data, key2, compute) {
       if (data !== store.data || !Number.isSafeInteger(store.revision)) return compute();
       if (revision !== store.revision) {
         revision = store.revision;
         cache.clear();
       }
-      if (!cache.has(key)) cache.set(key, compute());
-      return cache.get(key);
+      if (!cache.has(key2)) cache.set(key2, compute());
+      return cache.get(key2);
     }
     return {
-      familyRows: (data) => get(data, "families", () => familyRows(data)),
-      vehicleRows: (data) => get(data, "vehicles", () => vehicleRows(data)),
-      chartData: (data, org, kind) => get(data, JSON.stringify(["chart", org, kind]), () => chartData(data, org, kind))
+      familyRows: (data) => get2(data, "families", () => familyRows(data)),
+      vehicleRows: (data) => get2(data, "vehicles", () => vehicleRows(data)),
+      chartData: (data, org, kind) => get2(data, JSON.stringify(["chart", org, kind]), () => chartData(data, org, kind))
     };
   }
   function buildingTypeMatches(state) {
@@ -1320,9 +1320,9 @@
     const result = typeof a === "number" && typeof b === "number" ? a - b : collator.compare(String(a), String(b));
     return direction === "desc" ? -result : result;
   }
-  function nextSort(current, key) {
-    if (current?.key !== key) return { key, direction: "asc" };
-    if (current.direction === "asc") return { key, direction: "desc" };
+  function nextSort(current, key2) {
+    if (current?.key !== key2) return { key: key2, direction: "asc" };
+    if (current.direction === "asc") return { key: key2, direction: "desc" };
     return null;
   }
   function sortRows(rows, columns, selected, standard, tie) {
@@ -1336,7 +1336,7 @@
   var type = (r) => effectiveBuildingName(r);
   var flag = (v) => typeof v === "boolean" ? v ? 0 : 1 : null;
   var hiring = (r) => typeof r.hiringAutomatic === "boolean" ? [flag(r.hiringAutomatic), r.hiringPhase] : null;
-  var named = (columns, key, direction = "asc", tie = name) => ({ columns, standard: { key, direction }, tie });
+  var named = (columns, key2, direction = "asc", tie = name) => ({ columns, standard: { key: key2, direction }, tie });
   function sortingDefinition(id, data) {
     switch (id) {
       case "buildingtypes":
@@ -1398,6 +1398,21 @@
         }, "Wache", "asc", (r) => r.st?.name ?? r.buildingId);
       case "personnel":
         return named({ "Wache": name, "Gebäudetyp": type, "Werbung": hiring }, "Wache");
+      case "personnel-assignment":
+        return named({
+          "Fahrzeug": (r) => r.v.name,
+          "Fahrzeugtyp": (r) => r.v.type,
+          "Wache": (r) => r.station?.name,
+          "Ist": (r) => r.v.assignedPersonnel,
+          "Soll": (r) => r.target,
+          "Status": (r) => ({
+            equal: "Soll-Anzahl erfüllt",
+            under: "Unter Soll",
+            over: "Über Soll",
+            ignored: "Ignoriert",
+            unknown: "Daten unklar"
+          })[r.status]
+        }, "Wache", "asc", (r) => [r.v.name, r.v.id]);
       case "trailers":
         return named({
           "Anhänger": (r) => r.v.name,
@@ -1422,11 +1437,11 @@
       rows: (rows) => sortRows(rows, definition.columns, selected, definition.standard, definition.tie)
     };
   }
-  function changeTableSort(state, id, key) {
+  function changeTableSort(state, id, key2) {
     const definition = sortingDefinition(id, id === "building-detail" ? state.data : void 0);
-    if (!definition || !Object.hasOwn(definition.columns, key)) return false;
+    if (!definition || !Object.hasOwn(definition.columns, key2)) return false;
     state.tableSort ??= /* @__PURE__ */ Object.create(null);
-    state.tableSort[id] = nextSort(state.tableSort[id], key);
+    state.tableSort[id] = nextSort(state.tableSort[id], key2);
     state.page = 0;
     return true;
   }
@@ -1458,6 +1473,31 @@
   }
   function saveTrailerPreferences(prefs) {
     GM_setValue(TRAILER_SETTINGS_KEY, prefs);
+  }
+  var ASSIGNMENT_SETTINGS_KEY = "personnel_assignment_v1";
+  function loadAssignmentPreferences() {
+    const saved = GM_getValue(ASSIGNMENT_SETTINGS_KEY, {}) || {};
+    const types = /* @__PURE__ */ Object.create(null);
+    for (const [id, pref] of Object.entries(saved.types || {})) {
+      if (!/^\d+$/.test(id) || !pref || typeof pref !== "object") continue;
+      types[id] = {
+        ignored: pref.ignored === true,
+        target: Number.isSafeInteger(pref.target) && pref.target >= 0 ? pref.target : null
+      };
+    }
+    const policy = ["strict", "prefer", "any"].includes(saved.policy) ? saved.policy : "strict";
+    return {
+      types,
+      policy,
+      skipUntrained: saved.skipUntrained === true,
+      skipFull: saved.skipFull !== false,
+      skipBlocked: saved.skipBlocked !== false,
+      allowPartial: saved.allowPartial === true,
+      removeExcess: saved.removeExcess === true
+    };
+  }
+  function saveAssignmentPreferences(prefs) {
+    GM_setValue(ASSIGNMENT_SETTINGS_KEY, prefs);
   }
 
   // src/ui/tables.js
@@ -1736,15 +1776,15 @@
         const station = state.data.byBuilding.get(id);
         if (!station) continue;
         const target = plan.targets[id];
-        const key = `${effectiveBuildingType(station)}:${target}`;
-        if (!groups.has(key)) {
-          groups.set(key, {
+        const key2 = `${effectiveBuildingType(station)}:${target}`;
+        if (!groups.has(key2)) {
+          groups.set(key2, {
             name: effectiveBuildingName(station),
             target,
             count: 0
           });
         }
-        groups.get(key).count++;
+        groups.get(key2).count++;
       }
       return table(
         [
@@ -1783,7 +1823,7 @@
       const { items, pageCtl } = pageRows(sorting.rows(rows));
       const pending = state.personnelPending;
       return `
-            <h3>Personalverwaltung</h3>
+            <h3>Personalwerbung</h3>
 
             <div class="notice">
                 Personalziel und automatische Werbung
@@ -2160,13 +2200,1338 @@
     return { personnelView, bindPersonnel };
   }
 
+  // src/modules/personnel-verification.js
+  var validCount = (n) => Number.isSafeInteger(n) && n >= 0;
+  var normalized = (s) => String(s ?? "").trim();
+  var idValid = (id) => /^\d+$/.test(String(id));
+  var VERIFICATION_TTL = 24 * 60 * 60 * 1e3;
+  var KEY = "personnel_assignment_verification_v2";
+  function verificationSignature(v, station) {
+    return JSON.stringify([
+      v.buildingId,
+      v.typeId,
+      v.name,
+      v.assignedPersonnel,
+      v.maxPersonnelOverride,
+      station?.personal,
+      station?.vehicles
+    ]);
+  }
+  function verificationEntry(v, station, cache, now = Date.now()) {
+    const e = cache?.[v.id];
+    if (!station || !e || !validCount(e.at) || e.at > now || now - e.at >= VERIFICATION_TTL || e.signature !== verificationSignature(v, station)) return null;
+    return validCount(e.count) || e.count === null && e.ambiguous === true ? e : null;
+  }
+  function cacheBuildingBindings(cache, vehicles, station, bindings, selectedIds, now = Date.now()) {
+    const selected = new Set(selectedIds.map(String));
+    for (const v of vehicles) {
+      const id = String(v.id), result = bindings.get(id);
+      if (!result) continue;
+      if (result.ambiguous && !selected.has(id)) continue;
+      if (!validCount(result.count) && !(result.count === null && result.ambiguous === true)) continue;
+      const { stopVerification, ...entry } = result;
+      if (stopVerification) continue;
+      cache[id] = { ...entry, at: now, signature: verificationSignature(v, station) };
+    }
+  }
+  function loadVerificationCache() {
+    const raw = GM_getValue(KEY, {}) || {};
+    const cache = /* @__PURE__ */ Object.create(null);
+    for (const [id, e] of Object.entries(raw)) {
+      if (idValid(id) && e && validCount(e.at) && Date.now() - e.at < VERIFICATION_TTL && e.at <= Date.now()) cache[id] = e;
+    }
+    return cache;
+  }
+  function saveVerificationCache(cache) {
+    GM_setValue(KEY, cache);
+  }
+  function resolveBuildingBindings(vehicles, persons) {
+    const names = /* @__PURE__ */ new Map(), counts = /* @__PURE__ */ new Map(), ids = /* @__PURE__ */ new Set(), personIds = /* @__PURE__ */ new Set();
+    for (const v of vehicles) {
+      const name2 = normalized(v.caption);
+      if (!idValid(v.id) || ids.has(String(v.id)) || !name2) throw Error("Fahrzeugliste unvollständig oder ungültig");
+      ids.add(String(v.id));
+      names.set(name2, (names.get(name2) ?? 0) + 1);
+    }
+    for (const p of persons) {
+      if (!idValid(p.id) || personIds.has(String(p.id)) || typeof p.bound !== "string") throw Error("Personalliste unvollständig oder ungültig");
+      personIds.add(String(p.id));
+      const name2 = normalized(p.bound);
+      if (!name2) continue;
+      if (!names.has(name2)) throw Error("Personalbindung passt zu keinem Fahrzeugnamen");
+      counts.set(name2, (counts.get(name2) ?? 0) + 1);
+    }
+    return new Map(vehicles.map((v) => {
+      const name2 = normalized(v.caption), count = counts.get(name2) ?? 0;
+      return [String(v.id), names.get(name2) === 1 || count === 0 ? { count } : { count: null, ambiguous: true }];
+    }));
+  }
+  function parsePersonnelTable(doc, expectedCount, detailed = false) {
+    const table2 = doc.querySelector("#personal_table");
+    if (!table2 || !validCount(expectedCount)) throw Error("Personaltabelle oder Vergleichszahl fehlt");
+    const headers = [...table2.querySelectorAll("thead th")].map((th) => normalized(th.textContent));
+    if (headers[2] !== "Ausbildung" || headers[3] !== "Gebunden an" || headers[4] !== "Status") throw Error("Unbekannter Aufbau der Personaltabelle");
+    if (doc.querySelector('.pagination a[rel="next"], .pagination li.next:not(.disabled) a, a[rel="next"]')) throw Error("Weitere Personalseiten vorhanden");
+    const persons = [...table2.querySelectorAll("tbody tr")].map((row) => {
+      const id = row.querySelector("input.personal-delete-checkbox")?.value;
+      if (!idValid(id) || !row.cells[3]) throw Error("Personalzeile nicht eindeutig lesbar");
+      const person = { id, bound: normalized(row.cells[3].textContent) };
+      if (detailed) {
+        let trainings;
+        try {
+          trainings = JSON.parse(row.getAttribute("data-filterable-by"));
+        } catch {
+        }
+        if (!Array.isArray(trainings) || trainings.some((k) => typeof k !== "string" || !k.trim()) || !row.cells[4]) throw Error("Ausbildung oder Personalstatus nicht eindeutig lesbar");
+        person.trainings = [...new Set(trainings)];
+        person.available = normalized(row.cells[4].textContent) === "Verfügbar";
+      }
+      return person;
+    });
+    if (persons.length !== expectedCount) throw Error(`Personaltabelle: ${persons.length} statt ${expectedCount} Personen (Daten neu laden)`);
+    return persons;
+  }
+  function parseVehicleAssignments(doc, persons, caption) {
+    const table2 = doc.querySelector("#personal_table");
+    if (!table2 || !Array.isArray(persons)) throw Error("Fahrzeug-Personaltabelle fehlt");
+    if (doc.querySelector('.pagination a[rel="next"], .pagination li.next:not(.disabled) a, a[rel="next"]')) throw Error("Weitere Personalseiten vorhanden");
+    const expected = new Map(persons.map((p) => [String(p.id), normalized(p.bound)]));
+    const rows = [...table2.querySelectorAll("tbody tr")];
+    if (expected.size !== persons.length || rows.length !== expected.size) throw Error(`Fahrzeug-Personaltabelle: ${rows.length} statt ${expected.size} Personen`);
+    const seen = /* @__PURE__ */ new Set(), assigned = /* @__PURE__ */ new Set();
+    let markers = 0;
+    for (const row of rows) {
+      const attrs = [...row.querySelectorAll("[personal_id]")];
+      if (row.hasAttribute("personal_id")) attrs.push(row);
+      const ids = new Set(attrs.map((el) => el.getAttribute("personal_id")));
+      const [id] = ids;
+      if (ids.size !== 1 || !idValid(id) || !expected.has(id) || seen.has(id)) throw Error("Personal-ID auf Fahrzeugseite fehlt, ist doppelt oder unbekannt");
+      seen.add(id);
+      const buttons = row.querySelectorAll(".btn-assigned");
+      if (buttons.length > 1) throw Error("Mehrere Zuweisungsmarkierungen in einer Personalzeile");
+      if (!buttons.length) continue;
+      markers++;
+      if (expected.get(id) !== normalized(caption)) throw Error("Fahrzeugbindung widerspricht der Personalübersicht");
+      assigned.add(id);
+    }
+    if (table2.querySelectorAll(".btn-assigned").length !== markers) throw Error("Zuweisungsmarkierungen nicht eindeutig Personalzeilen zugeordnet");
+    return assigned;
+  }
+  async function resolveAmbiguousBindings(bindings, vehicles, persons, vehicleIds, readVehicle, shouldStop = () => false, forceIndividual = false) {
+    const selected = new Set(vehicleIds.map(String));
+    if (forceIndividual) {
+      for (const id of selected) if (bindings.has(id)) bindings.set(id, { count: null, ambiguous: true, error: "Einzelprüfung noch nicht abgeschlossen" });
+    }
+    const groups = /* @__PURE__ */ new Map();
+    for (const v of vehicles) {
+      if (!forceIndividual && !bindings.get(String(v.id))?.ambiguous) continue;
+      const name2 = normalized(v.caption);
+      if (!groups.has(name2)) groups.set(name2, []);
+      groups.get(name2).push(v);
+    }
+    for (const [name2, group] of groups) {
+      if (shouldStop()) break;
+      const targets = group.filter((v) => selected.has(String(v.id)));
+      if (!targets.length) continue;
+      const confirmed = /* @__PURE__ */ new Map();
+      let stop = false;
+      for (const v of targets) {
+        if (shouldStop()) break;
+        const id = String(v.id);
+        try {
+          confirmed.set(id, await readVehicle(v));
+        } catch (e) {
+          bindings.set(id, { count: null, ambiguous: true, error: e.message, stopVerification: !!e.stopVerification });
+          if (e.stopVerification) {
+            stop = true;
+            break;
+          }
+        }
+      }
+      const expected = new Set(persons.filter((p) => normalized(p.bound) === name2).map((p) => String(p.id)));
+      const used = /* @__PURE__ */ new Set();
+      let conflict = false;
+      for (const ids of confirmed.values()) for (const id of ids) {
+        if (!expected.has(id) || used.has(id)) conflict = true;
+        used.add(id);
+      }
+      const missing2 = confirmed.size === group.length && used.size !== expected.size;
+      if (missing2 && !forceIndividual) conflict = true;
+      for (const [id, ids] of confirmed) bindings.set(id, conflict ? { count: null, ambiguous: true, error: "Einzelprüfungen widersprechen den Personalbindungen der Wache" } : { count: ids.size, source: "vehicle", ...missing2 ? { warning: "Fahrzeugseite weicht von Wachen-Personalliste ab; nicht bestätigte Bindungen bleiben reserviert" } : {} });
+      if (stop) break;
+    }
+    return bindings;
+  }
+  async function get(url, json = false) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 25e3);
+    try {
+      const response = await fetch(url, { cache: "no-store", credentials: "same-origin", signal: controller.signal });
+      if (!response.ok || response.redirected) {
+        const error = Error(`Abruf fehlgeschlagen (HTTP ${response.status}${response.redirected ? ", Weiterleitung" : ""})`);
+        error.stopVerification = response.redirected || [401, 403, 429].includes(response.status) || response.status >= 500;
+        throw error;
+      }
+      return await (json ? response.json() : response.text());
+    } catch (error) {
+      if (error.stopVerification === void 0) error.stopVerification = true;
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  var verificationPause = () => new Promise((resolve) => setTimeout(resolve, 450));
+  function assertSameVehicleInventory(station, loadedVehicles, fresh, vehicleMeta = {}) {
+    const effectiveCapacity = (override, type2) => {
+      const max = vehicleMeta[type2]?.staff?.max ?? vehicleMeta[type2]?.maxPersonnel;
+      return override === null && validCount(max) && max > 0 ? max : override;
+    };
+    const old = new Map(loadedVehicles.map((v) => [String(v.id), v]));
+    const freshIds = new Set(fresh.map((v) => String(v.id)));
+    if (old.size !== loadedVehicles.length || freshIds.size !== fresh.length || fresh.length !== old.size || fresh.length !== station.vehicles || fresh.some((v) => {
+      const previous = old.get(String(v.id));
+      return !idValid(v.id) || !previous || String(v.building_id) !== String(station.id) || normalized(v.caption) !== normalized(previous.name) || String(v.vehicle_type) !== String(previous.typeId) || effectiveCapacity(v.max_personnel_override == null ? null : Number.isSafeInteger(v.max_personnel_override) ? v.max_personnel_override : -1, v.vehicle_type) !== effectiveCapacity(previous.maxPersonnelOverride, previous.typeId);
+    })) throw Error("Fahrzeugbestand hat sich geändert (Daten neu laden)");
+  }
+  async function verifyBuilding(station, loadedVehicles, { vehicleIds = [], shouldStop = () => false, detailed = false, vehicleMeta = {}, forceIndividual = false } = {}) {
+    if (!idValid(station.id)) throw Error("Ungültige Wachen-ID");
+    const id = station.id;
+    const list = await get(`/api/v2/buildings/${id}/vehicles`, true);
+    if (!Array.isArray(list.result) || list.paging?.next_page) throw Error("Fahrzeugliste nicht vollständig auf einer Seite");
+    const fresh = list.result;
+    assertSameVehicleInventory(station, loadedVehicles, fresh, vehicleMeta);
+    await verificationPause();
+    const html = await get(`/buildings/${id}/personals`);
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const persons = parsePersonnelTable(doc, station.personal, detailed);
+    const bindings = resolveBuildingBindings(fresh, persons);
+    const individual = /* @__PURE__ */ new Map();
+    await resolveAmbiguousBindings(bindings, fresh, persons, vehicleIds, async (v) => {
+      await verificationPause();
+      if (shouldStop()) throw Error("Prüfung abgebrochen");
+      const html2 = await get(`/vehicles/${v.id}/zuweisung`);
+      const doc2 = new DOMParser().parseFromString(html2, "text/html");
+      const ids = parseVehicleAssignments(doc2, persons, v.caption);
+      individual.set(String(v.id), ids);
+      return ids;
+    }, shouldStop, forceIndividual);
+    if (!detailed) return bindings;
+    const byName = /* @__PURE__ */ new Map();
+    for (const p of persons) {
+      if (!p.bound) continue;
+      if (!byName.has(p.bound)) byName.set(p.bound, []);
+      byName.get(p.bound).push(p);
+    }
+    const byId2 = new Map(persons.map((p) => [String(p.id), p]));
+    const crew = /* @__PURE__ */ new Map();
+    for (const v of fresh) {
+      const key2 = String(v.id), result = bindings.get(key2);
+      if (!result || result.ambiguous) continue;
+      const members = result.source === "vehicle" ? [...individual.get(key2)].map((pid) => byId2.get(pid)) : byName.get(normalized(v.caption)) ?? [];
+      if (members.length === result.count && members.every(Boolean)) crew.set(key2, members);
+    }
+    return { bindings, crew, persons, vehicles: fresh };
+  }
+
+  // src/modules/personnel-assignment.js
+  var integer = (value) => Number.isSafeInteger(value) && value >= 0;
+  function personnelBounds(meta) {
+    if (!meta || meta.isTrailer === true || meta.isSwapBody === true || meta.isRollOffContainer === true) return null;
+    const min = meta.staff?.min ?? meta.minPersonnel;
+    const max = meta.staff?.max ?? meta.maxPersonnel;
+    return integer(min) && integer(max) && max > 0 && min <= max ? { min, max } : null;
+  }
+  function emptyTrainingTree(tree) {
+    if (tree == null) return true;
+    if (typeof tree !== "object" || Array.isArray(tree)) return false;
+    return Object.values(tree).every((group) => group && typeof group === "object" && !Array.isArray(group) && Object.keys(group).length === 0);
+  }
+  function definitelyNoTraining(meta) {
+    return !!meta && emptyTrainingTree(meta.staff?.training) && emptyTrainingTree(meta.schooling);
+  }
+  function localTrainingSkips(data) {
+    const noTraining = new Set(Object.entries(data.vehicleMeta).filter(([id, m]) => String(id) !== "173" && definitelyNoTraining(m)).map(([id]) => String(id)));
+    const byStation = /* @__PURE__ */ new Map();
+    const fleet = data.compactVehicles;
+    if (!Array.isArray(fleet)) return () => false;
+    for (const v of fleet) {
+      const m = data.vehicleMeta[v.typeId];
+      if (m && (!(m.isTrailer || m.isSwapBody || m.isRollOffContainer) || noTraining.has(String(v.typeId)))) continue;
+      let risk = byStation.get(String(v.buildingId));
+      if (!risk) {
+        risk = { unknown: false, types: /* @__PURE__ */ new Set() };
+        byStation.set(String(v.buildingId), risk);
+      }
+      if (!m || !Array.isArray(m.tractiveVehicles) || !m.tractiveVehicles.length || m.tractiveVehicles.some((id) => !/^\d+$/.test(String(id)))) risk.unknown = true;
+      else for (const id of m.tractiveVehicles) risk.types.add(String(id));
+    }
+    return (v) => {
+      const risk = byStation.get(String(v.buildingId));
+      return noTraining.has(String(v.typeId)) && !risk?.unknown && !risk?.types.has(String(v.typeId));
+    };
+  }
+  function assignmentTypes(data) {
+    const skippable = localTrainingSkips(data);
+    return [...data.vehicleByType].flatMap(([id, vehicles]) => {
+      const meta = data.vehicleMeta[id];
+      const bounds = personnelBounds(meta);
+      return bounds ? [{ id, name: meta.caption ?? vehicles[0].type, ...bounds, globalSkip: vehicles.length > 0 && vehicles.every(skippable) }] : [];
+    }).sort((a, b) => a.name.localeCompare(b.name, "de"));
+  }
+  function assignmentTarget(value, bounds) {
+    if (bounds.min === bounds.max || value === "" || value == null) return bounds.max;
+    const n = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+    return integer(n) && n >= bounds.min && n <= bounds.max ? n : null;
+  }
+  function assignmentRow(v, station, meta, pref = {}) {
+    const min = meta?.staff?.min ?? meta?.minPersonnel;
+    const max = meta?.staff?.max ?? meta?.maxPersonnel;
+    if (meta?.isTrailer === true || meta?.isSwapBody === true || meta?.isRollOffContainer === true || min === 0 && max === 0) return null;
+    const row = { v, station, target: null, status: "unknown" };
+    const bounds = personnelBounds(meta);
+    if (!bounds) return { ...row, reason: !meta ? "Fahrzeugtypdaten fehlen" : `Besatzungsgrenzen unklar (Min: ${min ?? "fehlt"}, Max: ${max ?? "fehlt"})` };
+    if (pref.ignored === true) return { ...row, status: "ignored" };
+    const desired = assignmentTarget(pref.target, bounds);
+    const override = v.maxPersonnelOverride;
+    const reasons = [];
+    if (desired === null) reasons.push("Soll-Wert ungültig");
+    if (!station) reasons.push("Wache fehlt");
+    const missingCount = !integer(v.assignedPersonnel);
+    if (missingCount) reasons.push("Personalzähler fehlt oder ungültig");
+    if (override !== null && (!integer(override) || override < bounds.min || override === 0)) {
+      reasons.push(`Fahrzeugmaximum ungültig (${override === -1 ? "API-Wert ungültig" : override ?? "fehlt"}; Min: ${bounds.min})`);
+    }
+    if (reasons.length) return { ...row, target: missingCount && reasons.length === 1 ? override === null ? desired : Math.min(desired, override) : null, reason: reasons.join(" · ") };
+    const target = override === null ? desired : Math.min(desired, override);
+    return { ...row, target, status: v.assignedPersonnel < target ? "under" : v.assignedPersonnel > target ? "over" : "equal" };
+  }
+  function assignmentFilterTypes(data) {
+    return [...data.vehicleByType].flatMap(([id, vehicles]) => {
+      const v = vehicles[0];
+      const meta = data.vehicleMeta[id];
+      if (!v || !assignmentRow(v, null, meta)) return [];
+      return [{ id: String(id), name: meta?.caption ?? v.type ?? String(id) }];
+    }).sort((a, b) => a.name.localeCompare(b.name, "de"));
+  }
+  function assignmentRows(data, prefs, { center = "all", type: type2 = "all", search = "", verificationCache = null, skipUntrained = false } = {}) {
+    const q = search.trim().toLocaleLowerCase("de");
+    const rows = [];
+    const skippable = skipUntrained ? localTrainingSkips(data) : () => false;
+    const indexed = type2 === "all" ? null : data.vehicleByType?.get(String(type2)) ?? data.vehicleByType?.get(Number(type2));
+    const now = Date.now();
+    for (const v of indexed ?? data.compactVehicles) {
+      if (type2 !== "all" && String(v.typeId) !== String(type2)) continue;
+      const station = data.byBuilding.get(v.buildingId);
+      if (center !== "all" && station?.center !== center) continue;
+      if (q && ![v.name, v.type, v.id, station?.name, station?.id].some((x) => String(x ?? "").toLocaleLowerCase("de").includes(q))) continue;
+      const verified = verificationEntry(v, station, verificationCache, now);
+      const effective = verified ? { ...v, assignedPersonnel: verified.count } : v;
+      let row = assignmentRow(effective, station, data.vehicleMeta[v.typeId], skippable(v) ? { ...prefs[v.typeId], ignored: true } : prefs[v.typeId]);
+      if (row) {
+        row = { ...row, apiCount: v.assignedPersonnel, verified };
+        if (verified?.warning && row.status !== "ignored") row.reason = verified.warning;
+        if (verified?.ambiguous && row.status !== "ignored") row.reason = verified.error ? `Einzelprüfung: ${verified.error}` : "Mehrere gleichnamige Fahrzeuge mit Personalbindungen – Einzelprüfung nötig";
+        rows.push(row);
+      }
+    }
+    return rows;
+  }
+  function verificationCandidate(row, { force = false, planning = false } = {}) {
+    if (row.status === "ignored" || !row.station) return false;
+    if (force) return true;
+    if (!planning) return row.verified?.source !== "vehicle" || row.verified?.ambiguous === true;
+    return ["under", "over", "unknown"].includes(row.status);
+  }
+
+  // src/modules/personnel-planning.js
+  function trainingRules(metaList) {
+    const rules = /* @__PURE__ */ new Map();
+    for (const meta of metaList) {
+      if (!meta) throw Error("Fahrzeug-/Anhängermetadaten fehlen");
+      if (definitelyNoTraining(meta)) continue;
+      const training = meta.staff?.training;
+      if (training == null) {
+        if (!emptyTrainingTree(meta.schooling)) throw Error("Technische Ausbildungsschlüssel fehlen");
+        continue;
+      }
+      if (typeof training !== "object" || Array.isArray(training)) throw Error("Unbekannte Ausbildungsregeln");
+      let group = null;
+      for (const department of Object.values(training)) {
+        if (!department || typeof department !== "object" || Array.isArray(department)) throw Error("Unbekannte Ausbildungsgruppe");
+        const entries = [];
+        for (const [key2, rule] of Object.entries(department)) {
+          if (!key2 || !rule || typeof rule !== "object" || Object.keys(rule).some((k) => !["all", "min"].includes(k)) || "all" in rule && typeof rule.all !== "boolean" || "min" in rule && (!Number.isSafeInteger(rule.min) || rule.min < 0) || !("min" in rule) && typeof rule.all !== "boolean") throw Error(`Unbekannte Ausbildungsregel: ${key2}`);
+          entries.push({ key: key2, all: rule.all === true, min: rule.all === true ? rule.min ?? 0 : Math.max(1, rule.min ?? 0) });
+        }
+        entries.sort((a, b) => a.key.localeCompare(b.key));
+        if (group && JSON.stringify(group) !== JSON.stringify(entries)) throw Error("Abteilungsspezifische Ausbildungsregeln unterscheiden sich – manuell prüfen");
+        group = entries;
+      }
+      if (!(group ?? []).length && !emptyTrainingTree(meta.schooling)) throw Error("Technische Ausbildungsschlüssel fehlen");
+      for (const rule of group ?? []) {
+        const prior = rules.get(rule.key) ?? { key: rule.key, all: false, min: 0 };
+        if (prior.min > 0 && rule.min > 0 && !prior.all && !rule.all) throw Error(`Überlappende Anhänger-Mindestquote: ${rule.key} – manuell prüfen`);
+        rules.set(rule.key, { key: rule.key, all: prior.all || rule.all, min: Math.max(prior.min, rule.min) });
+      }
+    }
+    return [...rules.values()].filter((r) => r.all || r.min > 0);
+  }
+  var qualifies = (p, keys) => keys.every((k) => p.trainings.includes(k));
+  var unique = (a) => [...new Set(a)];
+  var byId = (a, b) => String(a.id).localeCompare(String(b.id), "de", { numeric: true });
+  function matchSlots(slots, candidates, eligible) {
+    const owners = /* @__PURE__ */ new Map(), assigned = /* @__PURE__ */ new Map();
+    const pools = /* @__PURE__ */ new Map();
+    const options = new Map(slots.map((s) => {
+      const key2 = JSON.stringify([...s.keys].sort());
+      if (!pools.has(key2)) pools.set(key2, candidates.filter((p) => eligible(p, s)));
+      return [s, pools.get(key2)];
+    }));
+    function visit(slot, seen) {
+      for (const person of options.get(slot)) {
+        if (seen.has(person.id)) continue;
+        seen.add(person.id);
+        const old = owners.get(person.id);
+        if (!old || visit(old, seen)) {
+          owners.set(person.id, slot);
+          assigned.set(slot, person);
+          return true;
+        }
+      }
+      return false;
+    }
+    for (const slot of slots) visit(slot, /* @__PURE__ */ new Set());
+    return assigned;
+  }
+  function planBuilding(rows, snapshot, metaByType, prefs) {
+    const { persons, crew, vehicles, bindings } = snapshot;
+    const people = persons.map((p) => ({ ...p, id: String(p.id) }));
+    if (new Set(people.map((p) => p.id)).size !== people.length || people.some((p) => !Array.isArray(p.trainings) || typeof p.bound !== "string" || typeof p.available !== "boolean")) throw Error("Personaldaten unvollständig");
+    const free = people.filter((p) => !p.bound && p.available).sort((a, b) => a.trainings.length - b.trainings.length || byId(a, b));
+    const available = new Map(free.map((p) => [p.id, p]));
+    const scarcityByKeys = /* @__PURE__ */ new Map();
+    const countQualified = (keys) => {
+      const key2 = JSON.stringify([...keys].sort());
+      if (!scarcityByKeys.has(key2)) scarcityByKeys.set(key2, free.filter((p) => qualifies(p, keys)).length);
+      return scarcityByKeys.get(key2);
+    };
+    const anyOrder = prefs.policy === "any" ? [...free].sort(byId) : free;
+    const raw = new Map(vehicles.map((v) => [String(v.id), v]));
+    const trailers = /* @__PURE__ */ new Map();
+    for (const v of vehicles) if (v.tractive_vehicle_id != null && Number(v.tractive_vehicle_id) > 0) {
+      const key2 = String(v.tractive_vehicle_id);
+      if (!trailers.has(key2)) trailers.set(key2, []);
+      trailers.get(key2).push(v);
+    }
+    const results = [], tasks = [];
+    for (const r of rows) {
+      const id = String(r.v.id);
+      const current = crew.get(id);
+      const out = {
+        id,
+        name: r.v.name,
+        type: r.v.type,
+        station: r.station?.name,
+        current: current?.length ?? null,
+        target: r.target,
+        assignments: [],
+        status: "blocked",
+        reason: ""
+      };
+      results.push(out);
+      try {
+        if (!raw.has(id)) throw Error("Fahrzeug fehlt im aktuellen Bestand");
+        const meta = metaByType[r.v.typeId];
+        const attached = trailers.get(id) ?? [];
+        const rules = trainingRules([meta, ...attached.map((v) => metaByType[v.vehicle_type])]);
+        if (String(r.v.typeId) === "173") {
+          const key2 = "disaster_response_technology";
+          const known = rules.find((rule) => rule.key === key2);
+          if (known) known.all = true;
+          else rules.push({ key: key2, all: true, min: 0 });
+        }
+        if (prefs.skipUntrained && rules.length === 0) {
+          out.status = "ignored";
+          out.reason = "Ohne Ausbildungsanforderungen – global übersprungen";
+          continue;
+        }
+        if (!current || bindings.get(id)?.ambiguous) throw Error(bindings.get(id)?.error || "Personalbindung nicht eindeutig");
+        const row = assignmentRow({ ...r.v, assignedPersonnel: current.length }, r.station, meta, prefs.types[r.v.typeId]);
+        if (!row || row.status === "ignored" || row.status === "unknown") throw Error(row?.reason || "Fahrzeug nicht planbar");
+        out.target = row.target;
+        const all = rules.filter((x) => x.all).map((x) => x.key);
+        const quotas = rules.filter((x) => !x.all && x.min > 0);
+        if (rules.some((x) => x.min > row.target) || quotas.reduce((s, x) => s + x.min, 0) > row.target) throw Error("Soll zu niedrig für Ausbildungsanforderungen");
+        if (current.length > row.target) {
+          if (prefs.removeExcess !== true) throw Error("Überbesetzt – keine automatische Lösung von Bindungen");
+          if (row.target < 1) throw Error("Vollständiges Lösen aller Bindungen nicht unterstützt – manuell prüfen");
+          const ordered = current.map((p) => ({ ...p, id: String(p.id) })).sort((a, b) => Number(a.available) - Number(b.available) || b.trainings.length - a.trainings.length || byId(a, b));
+          const keep = new Set(ordered.filter((p) => !p.available).map((p) => p.id));
+          if (ordered.some((p) => keep.has(p.id) && !qualifies(p, all))) throw Error("Nicht verfügbares Personal ohne Pflichtausbildung – manuell prüfen");
+          const eligible = ordered.filter((p) => qualifies(p, all));
+          const slots2 = quotas.flatMap((x) => Array.from({ length: x.min }, () => ({ keys: unique([...all, x.key]) })));
+          const matched = matchSlots(slots2, eligible, (p, s) => qualifies(p, s.keys));
+          if (matched.size !== slots2.length) throw Error("Ausbildungsquoten bei Entfernung nicht erfüllbar");
+          for (const p of matched.values()) keep.add(p.id);
+          if (keep.size > row.target || eligible.length < row.target) throw Error("Sichere Soll-Besetzung nicht möglich");
+          for (const p of eligible) if (keep.size < row.target) keep.add(p.id);
+          out.removals = ordered.filter((p) => !keep.has(p.id)).map((p) => ({ id: p.id, trainings: [...p.trainings] }));
+          out.status = "complete";
+          out.reason = "Überschüssige Bindungen lösen; Soll und Ausbildungsregeln bleiben erfüllt";
+          continue;
+        }
+        if (current.some((p) => !qualifies(p, all))) throw Error("Bestehendes Personal erfüllt nicht alle Pflichtausbildungen – manuell prüfen");
+        const remaining = row.target - current.length;
+        const roleSlots = quotas.flatMap((x) => Array.from({ length: x.min }, () => ({ keys: unique([...all, x.key]) })));
+        roleSlots.sort((a, b) => countQualified(a.keys) - countQualified(b.keys));
+        const existing = matchSlots(roleSlots, current.map((p) => ({ ...p, id: String(p.id) })), (p, s) => qualifies(p, s.keys));
+        const required = roleSlots.filter((s) => !existing.has(s));
+        if (required.length > remaining) throw Error("Bestehende Besatzung erfüllt Mindestquoten nicht – manuell prüfen");
+        const task = { out, remaining, all, rules, required, missing: [], optional: remaining - required.length };
+        for (const s of required) s.task = task;
+        if (all.length) {
+          for (let i = 0; i < task.optional; i++) required.push({ keys: all, task });
+          task.optional = 0;
+        }
+        tasks.push(task);
+      } catch (e) {
+        out.reason = e.message;
+      }
+    }
+    const priority = (t) => t.rules.length > 1 ? 0 : t.rules.length ? 1 : 2;
+    const slots = tasks.flatMap((t) => t.required);
+    const scarcity = new Map(slots.map((s) => [s, countQualified(s.keys)]));
+    slots.sort((a, b) => priority(a.task) - priority(b.task) || scarcity.get(a) - scarcity.get(b) || b.keys.length - a.keys.length);
+    const selected = matchSlots(slots, free, (p, s) => qualifies(p, s.keys));
+    const add = (t, p) => {
+      t.out.assignments.push({ id: p.id, trainings: [...p.trainings] });
+      available.delete(p.id);
+    };
+    for (const s of slots) {
+      const p = selected.get(s);
+      if (p) add(s.task, p);
+      else s.task.missing.push(s.keys.join(" + "));
+    }
+    for (const t of tasks.sort((a, b) => priority(a) - priority(b))) {
+      if (!t.missing.length) for (let i = 0; i < t.optional; i++) {
+        const p = !t.rules.length && prefs.policy === "any" ? anyOrder.find((p2) => available.has(p2.id)) : !t.rules.length && prefs.policy === "strict" ? free.find((p2) => available.has(p2.id) && p2.trainings.length === 0) : available.values().next().value;
+        if (!p) break;
+        add(t, p);
+      }
+      const missingSeats = t.remaining - t.out.assignments.length;
+      t.out.status = missingSeats ? "shortage" : "complete";
+      const missing2 = /* @__PURE__ */ new Map();
+      for (const key2 of t.missing) missing2.set(key2, (missing2.get(key2) ?? 0) + 1);
+      t.out.reason = missingSeats ? `${missingSeats} Platz/Plätze offen · ` + (missing2.size ? [...missing2].map(([key2, n]) => `${n}× ${key2} fehlt`).join(" · ") : !t.rules.length && prefs.policy === "strict" ? "Ungeschultes verfügbares Personal fehlt" : "Verfügbares Personal fehlt") : t.out.assignments.length ? "Soll und Ausbildungsregeln nach Plan erfüllt" : "Soll und Ausbildungsregeln erfüllt";
+    }
+    return results;
+  }
+
+  // src/modules/personnel-execution.js
+  var validId = (id) => /^\d+$/.test(String(id));
+  var sameSet = (a, b) => a.size === b.size && [...a].every((x) => b.has(x));
+  var key = (p) => JSON.stringify([String(p.id), [...p.trainings].sort()]);
+  var planActionCount = (r) => r.assignments.length + (r.removals?.length ?? 0);
+  var executable = (r, allowPartial = false) => (r.status === "complete" || allowPartial === true && r.status === "shortage") && planActionCount(r) > 0;
+  function sameApprovedPlan(approved, fresh, allowPartial = false) {
+    return !!fresh && executable(approved, allowPartial) && executable(fresh, allowPartial) && approved.status === fresh.status && String(approved.id) === String(fresh.id) && approved.current === fresh.current && approved.target === fresh.target && sameSet(new Set(approved.assignments.map(key)), new Set(fresh.assignments.map(key))) && approved.assignments.length === fresh.assignments.length && sameSet(new Set((approved.removals ?? []).map(key)), new Set((fresh.removals ?? []).map(key))) && (approved.removals?.length ?? 0) === (fresh.removals?.length ?? 0);
+  }
+  function directBuildingTargets(plans, prefs, reservedPeople) {
+    if (prefs.skipBlocked === false && plans.some((p) => p.status === "blocked")) throw Object.assign(Error("Blockiertes Fahrzeug – Aktion gestoppt"), { stopVerification: true });
+    const targets = plans.filter((p) => executable(p, prefs.allowPartial));
+    const ids = targets.flatMap((p) => [...p.assignments, ...p.removals ?? []].map((person) => String(person.id)));
+    if (new Set(ids).size !== ids.length || ids.some((id) => !validId(id) || reservedPeople.has(id)))
+      throw Object.assign(Error("Doppelte oder ungültige Personal-ID im wachenweisen Plan – Aktion gestoppt"), { stopVerification: true });
+    for (const id of ids) reservedPeople.add(id);
+    return new Set(targets.map((p) => String(p.id)));
+  }
+  function assignmentPath(href, origin, vehicleId, personId) {
+    if (!href || !validId(vehicleId) || !validId(personId)) throw Error("Zuweisungslink fehlt oder ID ungültig");
+    const u = new URL(href, origin);
+    if (u.origin !== origin || u.username || u.password || u.search || u.hash || u.pathname !== `/vehicles/${vehicleId}/zuweisungDo/${personId}`) throw Error("Unerwarteter Zuweisungslink");
+    return u.pathname;
+  }
+  function inspectAssignmentPage(doc, vehicleId, persons, caption, origin) {
+    const assigned = parseVehicleAssignments(doc, persons.map((p) => ({ ...p, bound: caption })), caption);
+    const table2 = doc.querySelector("#personal_table");
+    const counter = doc.querySelector("#count_personal");
+    const text = counter?.parentElement?.textContent ?? "";
+    const caps = [...text.matchAll(/Max\.\s*Personenzahl\s*:\s*(\d+)/gi)];
+    const capacity = caps.length === 1 ? Number(caps[0][1]) : null;
+    if (!Number.isSafeInteger(capacity) || capacity < 1) throw Error("Tatsächliche Fahrzeugkapazität nicht lesbar");
+    const links = /* @__PURE__ */ new Map(), removalLinks = /* @__PURE__ */ new Map();
+    for (const row of table2.querySelectorAll("tbody tr")) {
+      const attrs = [...row.querySelectorAll("[personal_id]")];
+      if (row.hasAttribute("personal_id")) attrs.push(row);
+      const id = attrs[0]?.getAttribute("personal_id");
+      const removing = assigned.has(id);
+      const buttons = [...row.querySelectorAll(removing ? "a.btn-assigned" : "a.btn-success")];
+      if (buttons.length !== 1) continue;
+      const button = buttons[0];
+      if (button.classList.contains("disabled") || button.getAttribute("aria-disabled") === "true") continue;
+      const method = button.getAttribute("data-method");
+      if (method && method.toLowerCase() !== "post") continue;
+      try {
+        (removing ? removalLinks : links).set(id, assignmentPath(button.getAttribute("href"), origin, vehicleId, id));
+      } catch {
+      }
+    }
+    return { assigned, capacity, links, removalLinks };
+  }
+  function executionFailureScope(error, skipBlocked = true) {
+    if (!skipBlocked) return "all";
+    return ["vehicle", "building"].includes(error?.executionScope) ? error.executionScope : "all";
+  }
+  var scopedError = (message, executionScope, extra = {}) => Object.assign(Error(message), { executionScope, ...extra });
+  async function request(path, options = {}, before = () => {
+  }) {
+    await verificationPause();
+    before();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 25e3);
+    try {
+      const response = await fetch(path, { ...options, credentials: "same-origin", cache: "no-store", redirect: "error", signal: controller.signal });
+      if (!response.ok || response.redirected) throw scopedError(
+        `HTTP ${response.status}${response.redirected ? " (Weiterleitung)" : ""}`,
+        response.redirected || [401, 403, 429].includes(response.status) || response.status >= 500 ? "all" : "vehicle"
+      );
+      return await response.text();
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  function vehicleExecutionIO(vehicleId, persons, caption, csrf, shouldAbort = () => false) {
+    if (!validId(vehicleId) || !csrf) throw Error("Fahrzeug-ID oder CSRF-Token fehlt");
+    return {
+      read: async () => {
+        const html = await request(`/vehicles/${vehicleId}/zuweisung`);
+        const doc = new DOMParser().parseFromString(html, "text/html");
+        if (!doc.querySelector("#personal_table")) throw scopedError("Fahrzeug-Personaltabelle fehlt – Seite/Anmeldung prüfen", "all");
+        try {
+          return inspectAssignmentPage(doc, vehicleId, persons, caption, location.origin);
+        } catch (e) {
+          throw scopedError(e.message, "vehicle");
+        }
+      },
+      post: async (path) => {
+        if (shouldAbort()) throw Object.assign(Error("Abbruch vor Schreibzugriff"), { noWrite: true });
+        await request(path, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8", "X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest" } }, () => {
+          if (shouldAbort()) throw Object.assign(Error("Abbruch vor Schreibzugriff"), { noWrite: true });
+        });
+      }
+    };
+  }
+  async function executeVehiclePlan(plan, currentCrew, io, { shouldStop = () => false, shouldAbort = () => false, onConfirmed = () => {
+  }, onUncertain = () => {
+  }, allowPartial = false } = {}) {
+    const expected = new Set(currentCrew.map((p) => String(p.id)));
+    const additions = plan.assignments.map((p) => String(p.id));
+    const removals = (plan.removals ?? []).map((p) => String(p.id));
+    const removing = removals.length > 0;
+    const changes = removing ? removals : additions;
+    const label = removing ? "Entfernung" : "Zuweisung";
+    const actionLinks = (live2) => removing ? live2.removalLinks : live2.links;
+    if (!executable(plan, allowPartial) || expected.size !== currentCrew.length || expected.size !== plan.current || !Number.isSafeInteger(plan.target) || plan.target < 1 || removing && (additions.length || plan.status !== "complete" || expected.size - removals.length !== plan.target) || !removing && (plan.status === "complete" ? expected.size + additions.length !== plan.target : expected.size + additions.length >= plan.target) || new Set(changes).size !== changes.length || changes.some((id) => !validId(id) || (removing ? !expected.has(id) : expected.has(id)))) throw Error("Ungültiger Zuweisungsplan");
+    if (shouldStop() || shouldAbort()) return { confirmed: 0, stopped: true };
+    let live = await io.read(), confirmed = 0;
+    if (!sameSet(live.assigned, expected) || live.capacity < plan.target) throw scopedError("Besatzung oder Kapazität seit der Planung geändert", "vehicle", { confirmedCount: live.assigned.size });
+    const unavailable = changes.filter((id) => !actionLinks(live)?.has(id));
+    if (unavailable.length) throw scopedError(`Geplante Person auf Fahrzeugseite ${removing ? "nicht entfernbar" : "nicht zuweisbar"} (Personal-ID: ${unavailable.join(", ")})`, "vehicle", { confirmedCount: expected.size });
+    for (const id of changes) {
+      if (shouldAbort()) return { confirmed, stopped: true };
+      if (!actionLinks(live)?.has(id)) throw scopedError(`Geplante Person auf Fahrzeugseite ${removing ? "nicht mehr entfernbar" : "nicht mehr zuweisbar"} (Personal-ID: ${id})`, "vehicle", { confirmedCount: expected.size });
+      if (live.capacity < plan.target || (removing ? expected.size <= plan.target : expected.size >= plan.target)) throw scopedError("Fahrzeugkapazität nicht mehr ausreichend", "vehicle", { confirmedCount: expected.size });
+      const next = new Set(expected);
+      if (removing) next.delete(id);
+      else next.add(id);
+      let postError = null;
+      try {
+        await io.post(actionLinks(live).get(id));
+      } catch (e) {
+        postError = e;
+      }
+      if (postError?.noWrite) return { confirmed, stopped: true };
+      try {
+        live = await io.read();
+      } catch (e) {
+        onUncertain();
+        throw scopedError(`${label} ${id} nicht verifizierbar: ${e.message}${postError ? " · POST: " + postError.message : ""}`, executionFailureScope(e) === "all" || postError && executionFailureScope(postError) === "all" ? "all" : "building");
+      }
+      if (!sameSet(live.assigned, next)) {
+        onUncertain();
+        throw scopedError(`${label} ${id} nicht eindeutig bestätigt${postError ? " · POST: " + postError.message : ""}`, postError && executionFailureScope(postError) === "all" ? "all" : "building");
+      }
+      if (removing) expected.delete(id);
+      else expected.add(id);
+      confirmed++;
+      onConfirmed({ id, count: expected.size, ...removing ? { removed: true } : {} });
+      if (postError) throw Object.assign(Error(`Bindung bestätigt, aber POST meldete Fehler: ${postError.message}. Ausführung vorsorglich beendet.`), { confirmedCount: expected.size });
+    }
+    return { confirmed, stopped: false };
+  }
+
+  // src/ui/views/personnel-assignment.js
+  var labels = {
+    equal: "Soll-Anzahl erfüllt",
+    under: "Unter Soll",
+    over: "Über Soll",
+    ignored: "Ignoriert",
+    unknown: "Daten unklar"
+  };
+  var policies = [["strict", "Nur Personal ohne Ausbildung"], ["prefer", "Ohne Ausbildung bevorzugen"], ["any", "Beliebiges Personal"]];
+  function createPersonnelAssignmentViews({ state, pageRows, render }) {
+    let saved = loadAssignmentPreferences();
+    let draft = structuredClone(saved);
+    let cache = loadVerificationCache(), checking = false, cancelCheck = false;
+    let checkMessage = "", checkErrors = [];
+    let preview = null, previewPage = 0, advancedOpen = false;
+    const canExecute = (r) => executable(r, saved.allowPartial);
+    const skipBlocked = () => saved.skipBlocked !== false;
+    let executing = false, activeVehicle = "", executionMessage = "", executionLog = [], executionProgress = null, executionLogOpen = false;
+    let executionLogScrollTop = null, executionLogScrollLeft = 0;
+    let settingsOpen = false, center = "all", type2 = "all", status = "needs", message = "";
+    const busy = () => state.loading || state.writing;
+    const readPref = (id) => draft.types[id] ?? {};
+    const display = (n) => n == null ? "—" : fmt(n);
+    const update = (id, patch) => {
+      draft.types[id] = { ...readPref(id), ...patch };
+    };
+    function settings(types) {
+      const options = [
+        ["skipUntrained", "Fahrzeuge ohne Ausbildungsanforderungen überspringen", "Eigene Sollwerte bleiben erhalten. Mögliche Ausbildungsanhänger derselben Wache werden berücksichtigt; die tatsächliche Kopplung wird bei der Planung geprüft."],
+        ["skipFull", "Schnellmodus: laut API/Cache volle Fahrzeuge überspringen", "Kann falsch als voll gemeldete Fahrzeuge übersehen. Deaktivieren für eine vollständige Einzelprüfung bei Planung und Zuweisung."],
+        ["skipBlocked", "Bei blockierten Fahrzeugen fortfahren", "Lokale Probleme überspringen; bei Server-/Anmeldefehlern wird weiterhin gestoppt."],
+        ["allowPartial", "Teilbesetzungen zulassen", "Passendes Personal auch bei nicht vollständig erreichbarem Soll ergänzen."],
+        ["removeExcess", "Überschüssiges Personal entfernen", "Bestehende Bindungen oberhalb des Solls lösen, sofern Ausbildungsquoten erhalten bleiben. Freie Personen beim nächsten Lauf neu einplanen."]
+      ];
+      return `<details id="lssstat-assignment-settings" class="personnel-defaults" ${settingsOpen ? "open" : ""}>
+            <summary>⚙ Einstellungen und Soll-Besatzungen</summary>
+            <div class="personnel-defaults-content">
+            <p class="muted">Leer = API-Maximum. Individuelle Fahrzeuggrenzen werden berücksichtigt.
+            Einstellungen gelten leitstellenübergreifend und ändern keine Personalbindungen.</p>
+            <div style="margin:8px 0 16px">${options.map(([key2, label, description]) => `<div style="margin:8px 0"><label><input type="checkbox" role="switch" class="assignment-switch" data-assignment-option="${key2}" ${draft[key2] ? "checked" : ""} ${busy() ? "disabled" : ""}> ${esc(label)}</label><div class="muted">${esc(description)}</div></div>`).join("")}</div>
+            <div class="personnel-defaults-table">${table([
+        ["Fahrzeugtyp"],
+        ["Ignorieren"],
+        ["Mind. Besatzung", true],
+        ["Max. Besatzung", true],
+        ["Eigenes Soll"]
+      ], types.map((t) => {
+        const p = readPref(t.id);
+        const global = draft.skipUntrained && t.globalSkip;
+        return `<tr><td>${esc(t.name)}${global ? '<div class="muted">Global ignoriert</div>' : ""}</td><td><input type="checkbox" role="switch" class="assignment-switch"
+                    aria-label="${esc(t.name)} ignorieren" data-assignment-ignore="${esc(t.id)}" ${p.ignored || global ? "checked" : ""} ${busy() || global ? "disabled" : ""}></td>
+                    <td class="num">${fmt(t.min)}</td><td class="num">${fmt(t.max)}</td>
+                    <td><input type="number" min="${t.min}" max="${t.max}" step="1" placeholder="${t.max}"
+                    aria-label="Soll für ${esc(t.name)}" data-assignment-target="${esc(t.id)}" value="${esc(t.min === t.max ? t.max : p.target ?? "")}"
+                    ${global || p.ignored || busy() || t.min === t.max ? "disabled" : ""}></td></tr>`;
+      }).join(""), ["34%", "15%", "17%", "17%", "17%"])}</div>
+            <div class="toolbar" style="margin:12px 0"><label>Personal für Fahrzeuge ohne Ausbildungsanforderungen:
+                ${personnelSelect("lssstat-assignment-policy", draft.policy, policies)}</label></div>
+            <div class="personnel-defaults-footer"><button class="primary" id="lssstat-assignment-save" ${busy() ? "disabled" : ""}>Einstellungen speichern</button>
+            <span class="muted">Dauerhaft in Tampermonkey gespeichert</span></div>
+            </div></details>`;
+    }
+    function previewView() {
+      if (!preview) return "";
+      if (preview.data !== state.data || preview.saved !== saved || preview.center !== center || preview.type !== type2 || preview.search !== state.search) {
+        preview = null;
+        return "";
+      }
+      if (preview.hidden) return "";
+      const all = preview.rows;
+      const actions = all.reduce((n, r) => n + planActionCount(r), 0);
+      const executableRows = all.filter(canExecute);
+      const executableCount = executableRows.reduce((n, r) => n + planActionCount(r), 0);
+      const complete = all.filter((r) => r.status === "complete").length;
+      const shortage = all.filter((r) => r.status === "shortage").length;
+      const blocked = all.filter((r) => r.status === "blocked").length;
+      const pages = Math.max(1, Math.ceil(all.length / 50));
+      previewPage = Math.max(0, Math.min(previewPage, pages - 1));
+      const items = all.slice(previewPage * 50, previewPage * 50 + 50);
+      return `<div class="notice"><h4>Zuweisungsvorschau (nur lesend)</h4>
+            <div>${fmt(all.length)} Fahrzeuge · ${fmt(actions)} mögliche Personaländerungen (${fmt(executableCount)} ausführbar) · ${fmt(complete)} vollständig · ${fmt(shortage)} Personalmangel · ${fmt(blocked)} blockiert</div>
+            <div class="muted">${preview.running ? "Planung läuft …" : preview.partial ? "Teilplan – abgebrochen oder nicht alle Wachen geprüft." : "Stand: " + esc(new Date(preview.at).toLocaleString("de-DE"))}. ${executing ? "Ausführung läuft – die Vorschau zeigt den ursprünglichen Plan." : "Vorschau gilt nur für die gewählten Filter und gespeicherten Sollwerte."}</div>
+            ${table([["Fahrzeug"], ["Wache"], ["Ist", true], ["Soll", true], ["Geplant", true], ["Ergebnis"]], items.map((r) => `<tr>
+                <td><a href="/vehicles/${encodeURIComponent(r.id)}" target="_blank" rel="noopener">${esc(r.name)}</a></td><td>${esc(r.station ?? "Unbekannt")}</td>
+                <td class="num">${display(r.current)}</td><td class="num">${display(r.target)}</td><td class="num">${r.removals?.length ? "-" + fmt(r.removals.length) : "+" + fmt(r.assignments.length)}</td>
+                <td>${esc({ complete: "Vollständig", shortage: "Personalmangel", blocked: "Blockiert", ignored: "Ignoriert" }[r.status])}<div class="muted">${esc(r.reason)}</div>
+                ${planActionCount(r) ? `<details><summary>${r.removals?.length ? "Zu lösende Bindungen" : "Geplantes Personal"} (${planActionCount(r)})</summary>${(r.removals?.length ? r.removals : r.assignments).map((p) => `<div>${esc(p.id)}: ${esc(p.trainings.join(", ") || "Ohne Ausbildung")}</div>`).join("")}</details>` : ""}</td></tr>`).join("") || '<tr><td colspan="6">Noch keine Ergebnisse.</td></tr>')}
+            <div class="toolbar"><button class="primary" id="lssstat-assignment-execute-plan" ${busy() || preview.running || preview.partial || !executableCount || !skipBlocked() && blocked ? "disabled" : ""}>Plan ausführen (${fmt(executableCount)} Änderungen)</button><span class="muted">${saved.allowPartial ? "Teilbesetzungen sind zugelassen." : "Nur vollständig planbare Fahrzeuge."}</span></div>
+            <div class="toolbar"><button id="lssstat-assignment-plan-prev" ${previewPage === 0 ? "disabled" : ""}>Zurück</button><span>Seite ${previewPage + 1} / ${pages}</span><button id="lssstat-assignment-plan-next" ${previewPage + 1 >= pages ? "disabled" : ""}>Weiter</button></div></div>`;
+    }
+    function personnelAssignmentView() {
+      const d = state.data;
+      const types = assignmentTypes(d);
+      if (center !== "all" && !d.centers.some((c) => c.id === center)) center = "all";
+      const filterTypes = assignmentFilterTypes(d);
+      if (type2 !== "all" && !filterTypes.some((t) => t.id === type2)) type2 = "all";
+      const rows = assignmentRows(d, saved.types, { center, type: type2, search: state.search, verificationCache: cache, skipUntrained: saved.skipUntrained });
+      const counts = Object.fromEntries(Object.keys(labels).map((k) => [k, 0]));
+      const diagnostics = /* @__PURE__ */ new Map();
+      const checked = rows.filter((r) => r.status !== "ignored" && r.verified && !r.verified.ambiguous).length;
+      const differences = rows.filter((r) => r.status !== "ignored" && r.verified && !r.verified.ambiguous && r.apiCount !== r.verified.count).length;
+      for (const r of rows) {
+        counts[r.status]++;
+        if (r.status === "unknown") {
+          const key2 = `${r.v.type} (Typ ${r.v.typeId}): ${r.reason}`;
+          diagnostics.set(key2, (diagnostics.get(key2) ?? 0) + 1);
+        }
+      }
+      const diagnosticRows = [...diagnostics].sort((a, b) => b[1] - a[1]);
+      const visible = (r) => status === "all" || (status === "needs" ? ["under", "over", "unknown"].includes(r.status) : r.status === status);
+      const shown = rows.filter(visible);
+      const sorting = tableSorting(state, "personnel-assignment");
+      const { items, pageCtl } = pageRows(sorting.rows(shown));
+      const centers = d.centers.slice().sort((a, b) => a.name.localeCompare(b.name, "de")).map((c) => [c.id, c.name]);
+      return `<h3>Personalzuweisung</h3><div class="notice">Leitstelle und Fahrzeugtyp auswählen, dann „Personal zuweisen“. Nach Bestätigung prüft und bearbeitet das Dashboard jede Wache direkt. Für eine vollständige Vorschau „Zuweisungsplan erstellen“ wählen.</div>
+            ${settings(types)}${message ? `<div class="notice">${esc(message)}</div>` : ""}
+            <div class="toolbar" style="margin:12px 0"><label>Leitstellenbereich: ${personnelSelect("lssstat-assignment-center", center, [["all", "Alle Leitstellen"], ...centers])}</label>
+            <label>Fahrzeugtyp: ${personnelSelect("lssstat-assignment-type", type2, [["all", "Alle Fahrzeugtypen"], ...filterTypes.map((t) => [t.id, t.name])])}</label>
+            <label>Anzeigen: ${personnelSelect("lssstat-assignment-status", status, [["needs", "Handlungsbedarf"], ["all", "Alle Fahrzeuge"], ...Object.entries(labels)])}</label></div>
+            <div class="toolbar" style="margin:12px 0">
+                <button class="primary" id="lssstat-assignment-direct" ${busy() ? "disabled" : ""}>Personal zuweisen</button>
+                <button id="lssstat-assignment-plan" ${busy() ? "disabled" : ""}>Zuweisungsplan erstellen</button>
+                ${checking ? `<button id="lssstat-assignment-verify-stop" ${cancelCheck || state.stopWrite ? "disabled" : ""}>${cancelCheck || state.stopWrite ? "Abbruch angefordert" : "Abbrechen"}</button>` : ""}
+            </div>
+            ${checking && (cancelCheck || state.stopWrite) ? `<div class="notice" role="status">${executing && activeVehicle ? `Abbruch angefordert – aktuelles Fahrzeug wird noch fertiggestellt: ${esc(activeVehicle)}` : "Abbruch angefordert – keine weiteren Fahrzeuge werden gestartet."}</div>` : ""}
+            <div class="muted">Aktionen gelten für Leitstelle, Fahrzeugtyp und Suche, unabhängig von Tabellenstatus und Seite. ${saved.skipFull !== false ? "Schnellmodus: laut API/Cache volle Fahrzeuge können übersprungen werden." : "Alle berücksichtigten Fahrzeuge werden einzeln geprüft."}</div>
+            <details id="lssstat-assignment-advanced" ${advancedOpen ? "open" : ""}><summary>Erweiterte Funktionen <span style="font-size:.9em;font-weight:400;margin-left:10px"><span aria-hidden="true" style="color:#d97706">⚠</span> <strong>Hinweis:</strong> API-bedingt sind fehlerhafte Besetzungsanzeigen möglich. Vor jeder Personalzuweisung werden die Daten automatisch überprüft.</span></summary>
+                <div class="toolbar"><button id="lssstat-assignment-verify" ${busy() ? "disabled" : ""}>Noch nicht einzeln geprüfte Fahrzeuge prüfen</button>
+                <button id="lssstat-assignment-verify-all" ${busy() ? "disabled" : ""}>Alle im Filter einzeln prüfen</button>
+                <button id="lssstat-assignment-clear-cache" ${busy() ? "disabled" : ""}>Verifikationscache zurücksetzen</button></div>
+                <div class="muted">Verifiziert: ${fmt(checked)} · API-Abweichung/fehlender API-Wert: ${fmt(differences)}. Verifizierte Werte bleiben bis zu 24 Stunden gültig; die Zuweisungsplanung verwendet frische Daten.</div>
+                ${diagnosticRows.length ? `<details><summary>API-Diagnose: ${fmt(counts.unknown)} Fahrzeuge mit unklaren Daten</summary>${table([["Fahrzeugtyp / Ursache"], ["Anzahl", true]], diagnosticRows.map(([reason, n]) => `<tr><td>${esc(reason)}</td><td class="num">${fmt(n)}</td></tr>`).join(""))}</details>` : ""}
+            </details>
+            ${checkMessage ? `<div class="notice">${esc(checkMessage)}</div>` : ""}
+            ${checkErrors.length ? `<details><summary>Prüfprotokoll (${checkErrors.length} letzte Fehler)</summary><pre>${esc(checkErrors.join("\n"))}</pre></details>` : ""}
+            ${executionMessage ? `<div class="notice" role="status">${esc(executionMessage)}${executionProgress ? `<div><progress aria-label="${executionProgress.unit === "buildings" ? "Bearbeitete Wachen" : "Bestätigte Personalzuweisungen"}" value="${executionProgress.done}" max="${executionProgress.total}" style="width:100%"></progress></div>` : ""}</div>` : ""}
+            ${executionLog.length ? `<details id="lssstat-assignment-execution-log" ${executionLogOpen ? "open" : ""}><summary>Zuweisungsprotokoll (letzte ${executionLog.length} Einträge)</summary><pre id="lssstat-assignment-execution-log-scroll" tabindex="0" aria-label="Zuweisungsprotokoll – scrollbare Einträge" style="box-sizing:content-box;max-height:15em;line-height:1.5;overflow:auto;white-space:pre;">${esc(executionLog.join("\n"))}</pre></details>` : ""}
+            ${previewView()}
+            <div class="notice">Fahrzeuge: <b>${fmt(rows.length)}</b> · ${Object.entries(labels).map(([k, label]) => `${label}: <b>${fmt(counts[k])}</b>`).join(" · ")}</div>
+            ${table([["Fahrzeug"], ["Fahrzeugtyp"], ["Wache"], ["Ist", true], ["Soll", true], ["Status"]], items.map((r) => `<tr>
+                <td><a href="/vehicles/${encodeURIComponent(r.v.id)}" target="_blank" rel="noopener">${esc(r.v.name)}</a></td>
+                <td>${esc(r.v.type)}</td><td>${r.station ? hrefB(r.station) : "Unbekannt"}</td>
+                <td class="num">${display(r.v.assignedPersonnel)}${r.verified && !r.verified.ambiguous ? `<div class="muted" title="${esc(new Date(r.verified.at).toLocaleString("de-DE"))}">Geprüft${r.verified.source === "vehicle" ? " (Fahrzeug)" : ""}${r.apiCount !== r.verified.count ? ` · API: ${display(r.apiCount)}` : ""}</div>` : r.verified?.ambiguous ? `<div class="muted">API: ${display(r.apiCount)}</div>` : '<div class="muted">API</div>'}</td><td class="num">${display(r.target)}</td>
+                <td>${esc(labels[r.status])}${r.reason ? `<div class="muted">${esc(r.reason)}</div>` : ""}</td></tr>`).join("") || '<tr><td colspan="6">Keine passenden Fahrzeuge.</td></tr>', [], "lssstat-assignment-table", sorting)}
+            ${pageCtl}`;
+    }
+    async function runVerification(force, planning = false) {
+      if (busy() || checking) return;
+      const d = state.data;
+      const candidates = assignmentRows(d, saved.types, { center, type: type2, search: state.search, verificationCache: cache, skipUntrained: saved.skipUntrained }).filter((r) => verificationCandidate(r, { force, planning }));
+      const forceIndividual = !planning || force;
+      const groups = /* @__PURE__ */ new Map();
+      for (const r of candidates) {
+        if (!groups.has(r.v.buildingId)) groups.set(r.v.buildingId, []);
+        groups.get(r.v.buildingId).push(r);
+      }
+      if (!groups.size) {
+        preview = null;
+        previewPage = 0;
+        if (planning) executionMessage = "";
+        checkMessage = "Keine Fahrzeuge mit neuem Prüfbedarf im gewählten Filter.";
+        render();
+        return;
+      }
+      if (!window.confirm(`${fmt(candidates.length)} Fahrzeuge auf ${fmt(groups.size)} Wachen prüfen? Bis zu ${fmt(groups.size * 2 + candidates.length)} Leseanfragen ${forceIndividual ? "inkl. vollständiger Einzelprüfung" : "inkl. ggf. Einzelprüfungen"}. Keine Änderungen im Spiel.`)) return;
+      preview = null;
+      previewPage = 0;
+      if (planning) executionMessage = "";
+      if (planning) preview = { data: d, saved, center, type: type2, search: state.search, rows: [], running: true, partial: false, hidden: false, at: Date.now() };
+      const selectedSearch = state.search;
+      checking = true;
+      cancelCheck = false;
+      checkErrors = [];
+      state.writing = true;
+      state.stopWrite = false;
+      let done = 0, resolved = 0, ambiguous = 0, failures = 0, lastError = "", lastRender = 0;
+      const report = () => {
+        checkMessage = `${done}/${groups.size} Wachen · ${resolved} Fahrzeuge verifiziert · ${ambiguous} nicht eindeutig · ${failures} Wachen fehlgeschlagen${lastError ? " · Letzter Fehler: " + lastError : ""}`;
+      };
+      try {
+        report();
+        render();
+        for (const [buildingId, rows] of groups) {
+          if (cancelCheck || state.stopWrite || state.data !== d || planning && state.search !== selectedSearch) break;
+          for (const r of rows) delete cache[r.v.id];
+          try {
+            const resultData = await verifyBuilding(rows[0].station, d.vehiclesByBuilding.get(buildingId) ?? [], {
+              vehicleIds: rows.map((r) => r.v.id),
+              detailed: planning,
+              vehicleMeta: d.vehicleMeta,
+              forceIndividual,
+              shouldStop: () => cancelCheck || state.stopWrite || state.data !== d || planning && state.search !== selectedSearch
+            });
+            if (state.data !== d) break;
+            const bindings = planning ? resultData.bindings : resultData;
+            if (!forceIndividual && !cancelCheck && !state.stopWrite && ![...bindings.values()].some((e) => e.stopVerification)) {
+              cacheBuildingBindings(cache, d.vehiclesByBuilding.get(buildingId) ?? [], rows[0].station, bindings, rows.map((r) => r.v.id));
+            }
+            if (planning && preview && !cancelCheck && !state.stopWrite && ![...bindings.values()].some((e) => e.stopVerification)) {
+              preview.rows.push(...planBuilding(rows, resultData, d.vehicleMeta, saved));
+            }
+            for (const r of rows) {
+              const original = d.vehicleById.get(r.v.id);
+              const result = bindings.get(r.v.id);
+              if (!original || !result) continue;
+              const { stopVerification, ...entry } = result;
+              cache[r.v.id] = { ...entry, at: Date.now(), signature: verificationSignature(original, r.station) };
+              if (result.error || result.warning) {
+                lastError = `Fahrzeug ${r.v.id}: ${result.error || result.warning}`;
+                checkErrors.push(lastError);
+                if (checkErrors.length > 100) checkErrors.shift();
+              }
+              if (stopVerification) cancelCheck = true;
+              if (result.ambiguous) ambiguous++;
+              else resolved++;
+            }
+          } catch (e) {
+            if (planning && preview) for (const r of rows) preview.rows.push({ id: r.v.id, name: r.v.name, station: r.station?.name, current: null, target: r.target, assignments: [], status: "blocked", reason: e.message });
+            failures++;
+            lastError = `Wache ${buildingId}: ${e.message}`;
+            checkErrors.push(lastError);
+            if (checkErrors.length > 100) checkErrors.shift();
+            if (e.stopVerification) cancelCheck = true;
+          }
+          done++;
+          report();
+          if (Date.now() - lastRender > 1e3) {
+            lastRender = Date.now();
+            render();
+          }
+          if (cancelCheck || state.stopWrite) break;
+          await verificationPause();
+        }
+      } finally {
+        try {
+          saveVerificationCache(cache);
+        } catch (e) {
+          lastError = `Cache nicht gespeichert: ${e.message}`;
+        }
+        report();
+        checkMessage += done < groups.size || cancelCheck || state.stopWrite ? " · Abgebrochen" : " · Fertig";
+        if (planning && preview) {
+          preview.running = false;
+          preview.partial = cancelCheck || state.stopWrite || done < groups.size || !skipBlocked() && failures > 0 || state.data !== d || state.search !== selectedSearch;
+          preview.at = Date.now();
+        }
+        checking = false;
+        cancelCheck = false;
+        state.writing = false;
+        state.stopWrite = false;
+        render();
+      }
+    }
+    async function executePreview(direct = false) {
+      if (busy() || checking || !direct && (!preview || preview.running || preview.partial)) return;
+      const d = state.data;
+      const approved = direct ? null : preview;
+      const scope = direct ? { data: d, saved, center, type: type2, search: state.search } : approved;
+      const sameScope = () => scope.data === state.data && scope.saved === saved && scope.center === center && scope.type === type2 && scope.search === state.search;
+      if (!sameScope()) {
+        preview = null;
+        executionMessage = "Filter oder Daten geändert – neuen Plan erstellen.";
+        render();
+        return;
+      }
+      if (!direct && !skipBlocked() && approved.rows.some((r) => r.status === "blocked")) {
+        executionMessage = "Blockierte Fahrzeuge im Plan – keine Zuweisung. In den Einstellungen kann das Überspringen aktiviert werden.";
+        approved.hidden = false;
+        render();
+        return;
+      }
+      const targets = direct ? [] : approved.rows.filter(canExecute);
+      const total = targets.reduce((n, r) => n + planActionCount(r), 0);
+      if (!direct && !total) {
+        executionMessage = "Keine ausführbaren Personaländerungen im gewählten Filter.";
+        approved.hidden = false;
+        render();
+        return;
+      }
+      const people = targets.flatMap((r) => [...r.assignments, ...r.removals ?? []].map((p) => String(p.id)));
+      if (new Set(people).size !== people.length) {
+        executionMessage = "Doppelte Personal-ID im Plan – keine Ausführung.";
+        render();
+        return;
+      }
+      const csrf = document.querySelector('meta[name="csrf-token"]')?.content;
+      if (!csrf) {
+        executionMessage = "CSRF-Token fehlt – keine Ausführung.";
+        render();
+        return;
+      }
+      const currentRows = new Map(assignmentRows(d, saved.types, { center, type: type2, search: state.search, verificationCache: cache, skipUntrained: saved.skipUntrained }).map((r) => [String(r.v.id), r]));
+      const groups = /* @__PURE__ */ new Map(), eligibleIds = new Set(targets.map((r) => String(r.id)));
+      const candidates = direct ? [...currentRows.values()].filter((r) => r.status !== "ignored" && r.station && (saved.skipFull === false || ["under", "over", "unknown"].includes(r.status))) : approved.rows.map((p) => currentRows.get(String(p.id)));
+      for (const r of candidates) {
+        if (!r?.station || r.status === "ignored") {
+          executionMessage = "Plan nicht mehr im aktuellen Filter – neuen Plan erstellen.";
+          render();
+          return;
+        }
+        const id = r.v.buildingId;
+        if (!groups.has(id)) groups.set(id, []);
+        groups.get(id).push(r);
+      }
+      const approvedById = new Map((approved?.rows ?? []).map((p) => [String(p.id), p]));
+      const activeGroups = [...groups].filter(([, rows]) => direct || rows.some((r) => eligibleIds.has(String(r.v.id))));
+      let shortageCount = direct ? 0 : approved.rows.filter((r) => r.status === "shortage").length;
+      let blockedCount = direct ? 0 : approved.rows.filter((r) => r.status === "blocked").length;
+      let notExecuted = direct ? 0 : approved.rows.filter((r) => !canExecute(r) && (r.status === "shortage" || r.status === "blocked")).length;
+      const partialCount = targets.filter((r) => r.status === "shortage").length;
+      if (direct && !activeGroups.length) {
+        preview = null;
+        checkMessage = "";
+        executionProgress = null;
+        executionMessage = "Keine Fahrzeuge mit Prüfbedarf im gewählten Filter.";
+        render();
+        return;
+      }
+      const confirmation = direct ? `${fmt(candidates.length)} Fahrzeuge in ${fmt(activeGroups.length)} Wachen prüfen und fehlendes Personal direkt zuweisen? Jede Wache wird einzeln geprüft, geplant und bearbeitet. Die Anzahl der tatsächlichen Änderungen steht erst während der Aktion fest. ${saved.allowPartial ? "Teilbesetzungen sind zugelassen." : "Nur vollständig planbare Fahrzeuge werden bearbeitet."} ${skipBlocked() ? "Blockierte Fahrzeuge werden, soweit sicher möglich, übersprungen." : "Bei einer Blockierung wird die Aktion gestoppt; vorherige Änderungen bleiben bestehen."} ${saved.removeExcess ? "Überschüssige Bindungen werden unter Beachtung der Ausbildungsregeln gelöst." : "Bestehende Bindungen werden nicht gelöst."} Änderungen werden sofort im Spiel gespeichert; bei manuellem Abbruch wird das laufende Fahrzeug soweit sicher möglich fertiggestellt.` : `${fmt(total)} Personaländerungen an ${fmt(targets.length)} Fahrzeugen in ${fmt(activeGroups.length)} Wachen ausführen? ${fmt(partialCount)} davon werden teilweise besetzt. ${fmt(notExecuted)} Fahrzeuge mit Mangel/Blockierung bleiben unverändert. Es werden ausschließlich die geplanten Änderungen ausgeführt. ${saved.removeExcess ? "Der Plan kann auch das Lösen überschüssiger Bindungen enthalten." : "Keine Bindungen werden gelöst."} Bei Änderungen oder Fehlern werden betroffene Fahrzeuge bzw. Wachen sicher übersprungen oder die Aktion gestoppt. Änderungen werden sofort im Spiel gespeichert; bei manuellem Abbruch wird das laufende Fahrzeug soweit sicher möglich fertiggestellt.`;
+      if (!window.confirm(confirmation)) {
+        if (approved) approved.hidden = false;
+        render();
+        return;
+      }
+      if (direct) {
+        preview = null;
+        previewPage = 0;
+        checkMessage = "";
+        checkErrors = [];
+      }
+      executing = true;
+      checking = true;
+      cancelCheck = false;
+      state.writing = true;
+      state.stopWrite = false;
+      executionLog = [];
+      executionLogOpen = true;
+      executionLogScrollTop = null;
+      executionLogScrollLeft = 0;
+      let confirmed = 0, removed = 0, finished = 0, partialFinished = 0, skipped = 0, fatal = "", lastRender = 0;
+      let processedBuildings = 0, currentBuilding = "", stage = "";
+      const reservedPeople = /* @__PURE__ */ new Set();
+      const hardStop = () => !sameScope();
+      const stop = () => cancelCheck || state.stopWrite || hardStop();
+      const renderProgress = () => {
+        const now = Date.now();
+        if (now - lastRender >= 750) {
+          lastRender = now;
+          render();
+        }
+      };
+      const log = (text) => {
+        executionLog.push(text);
+        if (executionLog.length > 200) executionLog.shift();
+      };
+      const progress = () => {
+        executionProgress = direct ? { done: processedBuildings, total: activeGroups.length, unit: "buildings" } : { done: confirmed, total };
+        const prefix = direct ? `${processedBuildings}/${activeGroups.length} Wachen bearbeitet · ${confirmed} Änderungen bestätigt (${removed} Bindungen gelöst)` : `${confirmed}/${total} Änderungen bestätigt (${removed} Bindungen gelöst)`;
+        executionMessage = `${prefix} · ${finished} Fahrzeuge vollständig · ${partialFinished} teilweise · ${skipped} Fahrzeuge bei Ausführung übersprungen · ${notExecuted} nicht ausführbar (${shortageCount} mit Personalmangel, ${blockedCount} blockiert)${direct && currentBuilding ? " · " + stage + ": " + currentBuilding : ""}${fatal ? " · " + fatal : ""}`;
+      };
+      const cacheCount = (r, count) => {
+        const original = d.vehicleById.get(r.v.id);
+        if (original) cache[r.v.id] = { count, source: "vehicle", at: Date.now(), signature: verificationSignature(original, r.station) };
+      };
+      try {
+        progress();
+        render();
+        lastRender = Date.now();
+        for (const [buildingId, rows] of activeGroups) {
+          if (stop()) break;
+          let targetRows = direct ? rows : rows.filter((r) => eligibleIds.has(String(r.v.id)));
+          let snapshot, fresh;
+          currentBuilding = rows[0].station?.name ?? String(buildingId);
+          stage = "Prüfe Wache";
+          if (direct) {
+            progress();
+            renderProgress();
+          }
+          try {
+            snapshot = await verifyBuilding(rows[0].station, d.vehiclesByBuilding.get(buildingId) ?? [], { vehicleIds: rows.map((r) => r.v.id), detailed: true, vehicleMeta: d.vehicleMeta, forceIndividual: saved.skipFull === false, shouldStop: stop });
+            if (stop()) break;
+            if ([...snapshot.bindings.values()].some((e) => e.stopVerification)) throw Object.assign(Error("Server hat Prüfung abgebrochen"), { stopVerification: true });
+            const plans = planBuilding(rows, snapshot, d.vehicleMeta, saved);
+            fresh = new Map(plans.map((p) => [String(p.id), p]));
+            if (direct) cacheBuildingBindings(cache, saved.skipFull === false ? rows.map((r) => d.vehicleById.get(r.v.id)).filter(Boolean) : d.vehiclesByBuilding.get(buildingId) ?? [], rows[0].station, snapshot.bindings, rows.map((r) => r.v.id));
+            for (const r of rows) {
+              const b = snapshot.bindings.get(String(r.v.id));
+              if (!direct) {
+                const original = d.vehicleById.get(r.v.id);
+                if (b && !b.ambiguous && original) cache[r.v.id] = { ...b, at: Date.now(), signature: verificationSignature(original, r.station) };
+                else delete cache[r.v.id];
+              }
+            }
+            if (direct) {
+              shortageCount += plans.filter((p) => p.status === "shortage").length;
+              blockedCount += plans.filter((p) => p.status === "blocked").length;
+              const eligible = directBuildingTargets(plans, saved, reservedPeople);
+              for (const p of plans.filter((p2) => !canExecute(p2) && ["shortage", "blocked"].includes(p2.status))) {
+                notExecuted++;
+                log(`${p.name} #${p.id}: ${p.reason} – übersprungen`);
+              }
+              targetRows = rows.filter((r) => eligible.has(String(r.v.id)));
+            } else if (!skipBlocked() && targetRows.some((r) => !sameApprovedPlan(approvedById.get(String(r.v.id)), fresh.get(String(r.v.id)), saved.allowPartial))) throw Object.assign(Error("Zuweisungsplan seit Vorschau geändert – neuen Plan erstellen"), { stopVerification: true });
+          } catch (e) {
+            if (stop()) break;
+            skipped += targetRows.length;
+            log(`Wache ${buildingId}: ${e.message}`);
+            if (e.stopVerification || !skipBlocked()) {
+              fatal = e.message;
+              break;
+            }
+            processedBuildings++;
+            currentBuilding = "";
+            progress();
+            renderProgress();
+            await verificationPause();
+            continue;
+          }
+          stage = saved.removeExcess ? "Passe Personalbesetzung an" : "Weise Personal zu";
+          if (direct) {
+            progress();
+            renderProgress();
+          }
+          for (const [index, r] of targetRows.entries()) {
+            if (stop()) break;
+            const id = String(r.v.id), p = direct ? fresh.get(id) : approvedById.get(id);
+            if (!direct && !sameApprovedPlan(p, fresh.get(id), saved.allowPartial)) {
+              skipped++;
+              log(`${r.v.name} #${id}: Plan geändert – übersprungen`);
+              progress();
+              renderProgress();
+              continue;
+            }
+            try {
+              activeVehicle = r.v.name;
+              const io = vehicleExecutionIO(id, snapshot.persons, r.v.name, csrf, hardStop);
+              const result = await executeVehiclePlan(p, snapshot.crew.get(id), io, {
+                shouldStop: stop,
+                shouldAbort: hardStop,
+                allowPartial: saved.allowPartial === true,
+                onConfirmed: ({ id: personId, count, removed: wasRemoved }) => {
+                  confirmed++;
+                  if (wasRemoved) removed++;
+                  cacheCount(r, count);
+                  log(`${r.v.name} #${id}: Personal ${personId} ${wasRemoved ? "gelöst" : "zugewiesen"} (${count}/${p.target})`);
+                  progress();
+                  renderProgress();
+                },
+                onUncertain: () => {
+                  for (const v of d.vehiclesByBuilding.get(buildingId) ?? []) delete cache[v.id];
+                }
+              });
+              if (result.stopped) break;
+              if (p.status === "complete") finished++;
+              else partialFinished++;
+              progress();
+              renderProgress();
+            } catch (e) {
+              if (Number.isSafeInteger(e.confirmedCount)) cacheCount(r, e.confirmedCount);
+              else {
+                const original = d.vehicleById.get(r.v.id);
+                if (original) cache[id] = { count: null, ambiguous: true, error: e.message, at: Date.now(), signature: verificationSignature(original, r.station) };
+              }
+              const scope2 = executionFailureScope(e, skipBlocked());
+              const detail = `${r.v.name} #${id}: ${e.message}`;
+              log(detail);
+              skipped++;
+              if (scope2 === "all") {
+                fatal = detail;
+                break;
+              }
+              if (scope2 === "building") {
+                skipped += targetRows.length - index - 1;
+                log(`Wache ${buildingId}: übrige Fahrzeuge aus Sicherheitsgründen übersprungen`);
+                break;
+              }
+              progress();
+              renderProgress();
+            } finally {
+              activeVehicle = "";
+            }
+          }
+          try {
+            saveVerificationCache(cache);
+          } catch (e) {
+            log(`Cache nicht gespeichert: ${e.message}`);
+          }
+          if (fatal || stop()) break;
+          processedBuildings++;
+          currentBuilding = "";
+          progress();
+          renderProgress();
+          await verificationPause();
+        }
+      } catch (e) {
+        fatal = e.message;
+        log(fatal);
+      } finally {
+        try {
+          saveVerificationCache(cache);
+        } catch (e) {
+          log(`Cache nicht gespeichert: ${e.message}`);
+        }
+        const stopped = stop();
+        activeVehicle = "";
+        currentBuilding = "";
+        progress();
+        executionMessage += fatal ? " · Ausführung gestoppt" : stopped ? " · Abgebrochen" : " · Fertig";
+        executionMessage += " · Weitere Aktionen sind direkt möglich. Nur bei geändertem Fahrzeugbestand Daten neu laden.";
+        preview = null;
+        previewPage = 0;
+        executing = false;
+        checking = false;
+        cancelCheck = false;
+        state.writing = false;
+        state.stopWrite = false;
+        render();
+      }
+    }
+    async function planAndExecute() {
+      await executePreview(true);
+    }
+    function bindPersonnelAssignment(c) {
+      const $ = (sel) => c.querySelector(sel);
+      $("#lssstat-assignment-execute-plan")?.addEventListener("click", () => void executePreview());
+      $("#lssstat-assignment-direct")?.addEventListener("click", () => void planAndExecute());
+      $("#lssstat-assignment-plan")?.addEventListener("click", () => void runVerification(saved.skipFull === false, true));
+      $("#lssstat-assignment-advanced")?.addEventListener("toggle", (e) => {
+        if (e.currentTarget.isConnected) advancedOpen = e.currentTarget.open;
+      });
+      $("#lssstat-assignment-clear-cache")?.addEventListener("click", () => {
+        if (busy() || !window.confirm("Alle gespeicherten Besatzungsprüfungen zurücksetzen? Keine Änderungen im Spiel.")) return;
+        try {
+          saveVerificationCache({});
+          cache = /* @__PURE__ */ Object.create(null);
+          preview = null;
+          checkMessage = "Verifikationscache zurückgesetzt.";
+        } catch (e) {
+          checkMessage = `Cache nicht zurückgesetzt: ${e.message}`;
+        }
+        render();
+      });
+      c.querySelectorAll("[data-assignment-option]").forEach((el) => el.onchange = () => {
+        draft[el.dataset.assignmentOption] = el.checked;
+        render();
+      });
+      $("#lssstat-assignment-plan-prev")?.addEventListener("click", () => {
+        previewPage--;
+        render();
+      });
+      $("#lssstat-assignment-plan-next")?.addEventListener("click", () => {
+        previewPage++;
+        render();
+      });
+      $("#lssstat-assignment-verify")?.addEventListener("click", () => void runVerification(false));
+      $("#lssstat-assignment-verify-all")?.addEventListener("click", () => void runVerification(true));
+      $("#lssstat-assignment-verify-stop")?.addEventListener("click", (e) => {
+        cancelCheck = true;
+        e.currentTarget.disabled = true;
+        render();
+      });
+      if (checking) for (const id of ["center", "type", "status"]) {
+        const el = $("#lssstat-assignment-" + id);
+        if (el) el.disabled = true;
+      }
+      const logDetails = $("#lssstat-assignment-execution-log");
+      const logScroll = $("#lssstat-assignment-execution-log-scroll");
+      const restoreLogScroll = () => {
+        if (!logDetails?.open || !logScroll?.clientHeight) return;
+        logScroll.scrollTop = executionLogScrollTop ?? logScroll.scrollHeight;
+        logScroll.scrollLeft = executionLogScrollLeft;
+      };
+      logDetails?.addEventListener("toggle", (e) => {
+        if (!e.currentTarget.isConnected) return;
+        executionLogOpen = e.currentTarget.open;
+        if (executionLogOpen) restoreLogScroll();
+      });
+      logScroll?.addEventListener("scroll", () => {
+        if (!logScroll.isConnected || !logDetails?.open || !logScroll.clientHeight) return;
+        const atBottom = logScroll.scrollHeight - logScroll.clientHeight - logScroll.scrollTop <= 2;
+        executionLogScrollTop = atBottom ? null : logScroll.scrollTop;
+        executionLogScrollLeft = logScroll.scrollLeft;
+      });
+      restoreLogScroll();
+      $("#lssstat-assignment-settings")?.addEventListener("toggle", (e) => {
+        if (e.currentTarget.isConnected) settingsOpen = e.currentTarget.open;
+      });
+      c.querySelectorAll("[data-assignment-ignore]").forEach((el) => el.onchange = () => {
+        update(el.dataset.assignmentIgnore, { ignored: el.checked });
+        const target = el.closest("tr").querySelector("[data-assignment-target]");
+        target.disabled = el.checked || busy() || target.min === target.max;
+      });
+      c.querySelectorAll("[data-assignment-target]").forEach((el) => el.oninput = () => {
+        update(el.dataset.assignmentTarget, { target: el.validity.badInput ? "invalid" : el.value });
+      });
+      const policy = $("#lssstat-assignment-policy");
+      if (policy) {
+        policy.disabled = busy() || draft.skipUntrained;
+        policy.onchange = () => {
+          draft.policy = policy.value;
+        };
+      }
+      $("#lssstat-assignment-save")?.addEventListener("click", () => {
+        if (busy()) return;
+        const types = assignmentTypes(state.data);
+        const next = structuredClone(draft);
+        for (const t of types) {
+          const p = next.types[t.id];
+          if (!p) continue;
+          if (t.min === t.max) {
+            p.target = null;
+            continue;
+          }
+          const target = assignmentTarget(p.target, t);
+          if (target === null && (p.ignored || next.skipUntrained && t.globalSkip)) {
+            p.target = assignmentTarget(saved.types[t.id]?.target, t);
+            continue;
+          }
+          if (target === null) {
+            message = `${t.name}: Soll muss zwischen ${t.min} und ${t.max} liegen.`;
+            render();
+            return;
+          }
+          p.target = p.target == null || p.target === "" ? null : target;
+        }
+        try {
+          saveAssignmentPreferences(next);
+          saved = next;
+          draft = structuredClone(next);
+          message = "Einstellungen gespeichert.";
+        } catch (e) {
+          message = `Speichern fehlgeschlagen: ${e.message}`;
+        }
+        state.page = 0;
+        render();
+      });
+      $("#lssstat-assignment-center")?.addEventListener("change", (e) => {
+        center = e.target.value;
+        state.page = 0;
+        render();
+      });
+      $("#lssstat-assignment-type")?.addEventListener("change", (e) => {
+        type2 = e.target.value;
+        state.page = 0;
+        render();
+      });
+      $("#lssstat-assignment-status")?.addEventListener("change", (e) => {
+        status = e.target.value;
+        state.page = 0;
+        render();
+      });
+    }
+    return { personnelAssignmentView, bindPersonnelAssignment };
+  }
+
   // src/modules/trailers.js
   function isManagedTrailer(meta) {
     return meta?.isTrailer === true && typeof meta.caption === "string" && !meta.isSwapBody && !meta.isRollOffContainer && !/^(?:AB(?:\b|[-_])|Abrollbehälter)/i.test(meta.caption.trim());
   }
   function trailerCatalog(d) {
     const groups = /* @__PURE__ */ new Map();
-    const byId = d.vehicleById;
+    const byId2 = d.vehicleById;
     const byStation = d.vehiclesByBuilding;
     const occupied = /* @__PURE__ */ new Map();
     const uncertain = /* @__PURE__ */ new Set();
@@ -2187,11 +3552,11 @@
       if (!isManagedTrailer(meta)) continue;
       const station = d.byBuilding.get(v.buildingId);
       const org = station?.org || "Weitere";
-      const key = `${org}:${v.typeId}`;
-      if (!groups.has(key)) {
+      const key2 = `${org}:${v.typeId}`;
+      if (!groups.has(key2)) {
         const compatible = Array.isArray(meta.tractiveVehicles) ? [...new Set(meta.tractiveVehicles.map(String))] : [];
-        groups.set(key, {
-          key,
+        groups.set(key2, {
+          key: key2,
           org,
           type: v.type,
           typeId: v.typeId,
@@ -2201,12 +3566,12 @@
           vehicles: []
         });
       }
-      const group = groups.get(key);
+      const group = groups.get(key2);
       group.count++;
       group.vehicles.push(v);
     }
     const sortedGroups = [...groups.values()].sort((a, b) => ORGS.indexOf(a.org) - ORGS.indexOf(b.org) || a.type.localeCompare(b.type, "de"));
-    return { groups: sortedGroups, byId, byStation, occupied, uncertain };
+    return { groups: sortedGroups, byId: byId2, byStation, occupied, uncertain };
   }
   function trailerPreference(group, prefs) {
     const value = String(prefs[group.key] ?? "off");
@@ -2264,29 +3629,29 @@
     for (const v of d.compactVehicles) {
       const meta = d.vehicleMeta[v.typeId];
       if (!meta || meta.isTrailer === true || catalog.occupied.has(v.id)) continue;
-      const key = `${v.buildingId}:${v.typeId}`;
-      if (!candidatePool.has(key)) candidatePool.set(key, []);
-      candidatePool.get(key).push(v.id);
+      const key2 = `${v.buildingId}:${v.typeId}`;
+      if (!candidatePool.has(key2)) candidatePool.set(key2, []);
+      candidatePool.get(key2).push(v.id);
     }
     const requests = waiting.filter((r) => !r.keep).map((row) => ({
       row,
       candidates: row.allowed.flatMap((type2) => candidatePool.get(`${row.v.buildingId}:${type2}`) || [])
     }));
     requests.sort((a, b) => a.candidates.length - b.candidates.length || a.row.v.id.localeCompare(b.row.v.id, "de", { numeric: true }));
-    function match(request, seen) {
-      for (const id of request.candidates) {
+    function match(request2, seen) {
+      for (const id of request2.candidates) {
         if (seen.has(id)) continue;
         seen.add(id);
         const previous = assigned.get(id);
         if (!previous || match(previous, seen)) {
-          assigned.set(id, request);
+          assigned.set(id, request2);
           return true;
         }
       }
       return false;
     }
-    for (const request of requests) match(request, /* @__PURE__ */ new Set());
-    for (const [tow, request] of assigned) request.row.proposal = { random: false, tow };
+    for (const request2 of requests) match(request2, /* @__PURE__ */ new Set());
+    for (const [tow, request2] of assigned) request2.row.proposal = { random: false, tow };
     for (const { row } of requests) if (!row.proposal) row.noTow = true;
     return { ...catalog, rows };
   }
@@ -2493,9 +3858,9 @@
         state.page = 0;
         render();
       });
-      for (const key of ["center", "type", "status"]) {
-        c.querySelector(`#lssstat-trailer-${key}`)?.addEventListener("change", (e) => {
-          trailerUI[key] = e.target.value;
+      for (const key2 of ["center", "type", "status"]) {
+        c.querySelector(`#lssstat-trailer-${key2}`)?.addEventListener("change", (e) => {
+          trailerUI[key2] = e.target.value;
           trailerUI.pending = null;
           state.page = 0;
           render();
@@ -3300,7 +4665,7 @@ ${pageCtl}
           ]
         ]
       ];
-      for (const [key, label, options] of entries) {
+      for (const [key2, label, options] of entries) {
         const selectLabel = document.createElement("label");
         selectLabel.textContent = `${label}: `;
         const select = document.createElement("select");
@@ -3311,9 +4676,9 @@ ${pageCtl}
           option.textContent = text;
           select.append(option);
         }
-        select.value = stationFilters[key];
+        select.value = stationFilters[key2];
         select.addEventListener("change", () => {
-          stationFilters[key] = select.value;
+          stationFilters[key2] = select.value;
           state.page = 0;
           render();
         });
@@ -3544,14 +4909,14 @@ ${readOnly ? "" : "<td></td>"}
             (s, x) => s + x.bought,
             0
           );
-          const key = "family:" + g.key;
-          const open = state.openE.has(key);
+          const key2 = "family:" + g.key;
+          const open = state.openE.has(key2);
           body += `
          <tr class="subrow">
              <td class="indent">
                  <button
 class="linkbtn"
-data-expand="${esc(key)}"
+data-expand="${esc(key2)}"
 >
     ${open ? "▾" : "▸"}
 ${esc(g.name)}
@@ -4247,12 +5612,12 @@ ${p.ready.length ? "" : "disabled"}
     </tr>
 `;
         if (can && open) {
-          for (const [key, label] of [
+          for (const [key2, label] of [
             ["normal", "normal"],
             ["small", "Kleinwache"]
           ]) {
             const part = stations.filter(
-              (s) => s.small === (key === "small")
+              (s) => s.small === (key2 === "small")
             );
             body += `
                                 <tr class="subrow">
@@ -4260,7 +5625,7 @@ ${p.ready.length ? "" : "disabled"}
                                         ↳ ${esc(label)}
                                     </td>
 
-                                    ${cells(r[key], part)}
+                                    ${cells(r[key2], part)}
                                 </tr>
                             `;
           }
@@ -4537,9 +5902,9 @@ ${p.ready.length ? "" : "disabled"}
       $("#lssstat-progress").hidden = Boolean(view);
       if (!view) return;
       panel.dataset.phase = view.phase;
-      for (const key of ["title", "count", "changed", "skipped", "errors"]) {
-        const el = $(`#lssstat-batch-${key}`);
-        if (el.textContent !== view[key]) el.textContent = view[key];
+      for (const key2 of ["title", "count", "changed", "skipped", "errors"]) {
+        const el = $(`#lssstat-batch-${key2}`);
+        if (el.textContent !== view[key2]) el.textContent = view[key2];
       }
       $("#lssstat-batch-bar").value = view.percent;
     }
@@ -4838,9 +6203,9 @@ ${p.ready.length ? "" : "disabled"}
   }
 
   // src/core/datastore.js
-  function addToIndex(index, key, value) {
-    if (!index.has(key)) index.set(key, []);
-    index.get(key).push(value);
+  function addToIndex(index, key2, value) {
+    if (!index.has(key2)) index.set(key2, []);
+    index.get(key2).push(value);
   }
   function compile(buildings, vehicles, bmeta, vmeta) {
     const stations = [];
@@ -4954,9 +6319,9 @@ ${p.ready.length ? "" : "disabled"}
           x.caption || `Erweiterung ${x.type_id ?? "?"}`
         );
         const typeKey = String(x.type_id ?? "?");
-        const key = `${familyKey}::${typeId}::${typeKey}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
+        const key2 = `${familyKey}::${typeId}::${typeKey}`;
+        if (seen.has(key2)) continue;
+        seen.add(key2);
         const definitions = metaExt(typeId);
         let index = null;
         if (Array.isArray(definitions)) {
@@ -4967,9 +6332,9 @@ ${p.ready.length ? "" : "disabled"}
             index = matches[0].i;
           }
         }
-        if (!extensions.has(key)) {
-          extensions.set(key, {
-            key,
+        if (!extensions.has(key2)) {
+          extensions.set(key2, {
+            key: key2,
             caption,
             org,
             familyKey,
@@ -4979,7 +6344,7 @@ ${p.ready.length ? "" : "disabled"}
             sites: []
           });
         }
-        const ex = extensions.get(key);
+        const ex = extensions.get(key2);
         const site = {
           buildingId: st.id,
           center,
@@ -5014,6 +6379,9 @@ ${p.ready.length ? "" : "disabled"}
         typeId,
         buildingId,
         assignment: trailerAssignment(v),
+        // Fehlende oder ungültige Zähler niemals als 0 interpretieren.
+        assignedPersonnel: Number.isSafeInteger(v.assigned_personnel_count) && v.assigned_personnel_count >= 0 ? v.assigned_personnel_count : null,
+        maxPersonnelOverride: v.max_personnel_override == null ? null : Number.isSafeInteger(v.max_personnel_override) ? v.max_personnel_override : -1,
         status: v.fms_real ?? v.fms ?? v.state ?? null
       };
       compactVehicles.push(cv);
@@ -5280,6 +6648,7 @@ ${p.ready.length ? "" : "disabled"}
     };
     const personnelManager = management?.createPersonnelManager({ state, dataStore, actionManager, render, progress, scrollToTop });
     const { personnelView, bindPersonnel } = management?.createPersonnelViews({ state, actionManager, personnelManager, pageRows, render }) ?? {};
+    const { personnelAssignmentView, bindPersonnelAssignment } = management?.createPersonnelAssignmentViews({ state, pageRows, render }) ?? {};
     const trailerManager = management?.createTrailerManager({ state, trailerUI, statusState, actionManager, dataStore, render, progress, scrollToTop });
     const { trailerView, bindTrailers } = management?.createTrailerViews({ state, trailerUI, trailerManager, pageRows, render }) ?? {};
     async function load() {
@@ -5371,7 +6740,7 @@ ${p.ready.length ? "" : "disabled"}
       ["vehicletypes", "Fahrzeugtypen"],
       ["extensions", "Erweiterungen"],
       ["stations", "Einzelne Wachen"],
-      ...management ? [["personnel", "Personalverwaltung"], ["trailers", "Anhängerzuweisung"]] : [],
+      ...management ? [["personnel", "Personalwerbung"], ["personnel-assignment", "Personalzuweisung"], ["trailers", "Anhängerzuweisung"]] : [],
       ["centers", "Leitstellenbereiche"]
     ];
     let lastNavigationHTML;
@@ -5392,7 +6761,7 @@ ${p.ready.length ? "" : "disabled"}
         navigation.innerHTML = navigationHTML;
         lastNavigationHTML = navigationHTML;
       }
-      $("#lssstat-export").disabled = !state.data || state.tab === "overview" || state.writing;
+      $("#lssstat-export").disabled = !state.data || state.tab === "overview" || state.tab === "personnel-assignment" || state.writing;
       $("#lssstat-load").disabled = state.loading || state.writing || actionManager.singleBusy;
       if (!state.data) {
         content.innerHTML = `
@@ -5439,6 +6808,8 @@ ${p.ready.length ? "" : "disabled"}
         html += trailerView();
       } else if (management && state.tab === "personnel") {
         html += personnelView();
+      } else if (management && state.tab === "personnel-assignment") {
+        html += personnelAssignmentView();
       } else if (state.tab === "buildingtypes" && state.detail?.kind === "building") {
         html += buildingTypeDetail();
       } else if (state.tab === "vehicletypes" && state.detail?.kind === "vehicle") {
@@ -5469,6 +6840,7 @@ ${p.ready.length ? "" : "disabled"}
       const c = $("#lssstat-content");
       if (management && state.tab === "trailers") bindTrailers(c);
       if (management && state.tab === "personnel") bindPersonnel(c);
+      if (management && state.tab === "personnel-assignment" && state.data) bindPersonnelAssignment(c);
       $(".tabs").querySelectorAll("[data-tab]").forEach((b) => {
         b.onclick = () => {
           state.tab = b.dataset.tab;
@@ -5580,6 +6952,7 @@ ${p.ready.length ? "" : "disabled"}
       bindCharts();
     }
     function exportCSV() {
+      if (state.tab === "personnel-assignment") return;
       const csv = buildCSV({ state, stationFilters, filter, personnelManager, trailerManager, statistics });
       downloadCSV(csv, state.tab);
     }
@@ -5587,12 +6960,696 @@ ${p.ready.length ? "" : "disabled"}
   }
 
   // src/ui/styles.css
-  var styles_default = '\r\n #lssstat-launcher {\r\n   display:block!important;\r\n   position:static!important;\r\n   padding:15px!important;\r\n   margin:0!important;\r\n   background:transparent!important;\r\n   color:white!important;\r\n   border:0!important;\r\n   box-shadow:none!important;\r\n   font:14px system-ui!important;\r\n   cursor:pointer!important;\r\n }\r\n\r\n #lssstat-launcher:hover {\r\n   background:#0002!important;\r\n }\r\n\r\n #lssstat-nav-item.lssstat-fallback {\r\n   position:fixed!important;\r\n   left:18px!important;\r\n   bottom:18px!important;\r\n   z-index:2147483600!important;\r\n   background:#b8242e!important;\r\n   border-radius:9px!important;\r\n   list-style:none!important;\r\n }\r\n\r\n #lssstat-root {\r\n   --bg:#14181e;\r\n   --panel:#202630;\r\n   --alt:#252c36;\r\n   --head:#363f4b;\r\n   --text:#f0f3f6;\r\n   --muted:#afbac7;\r\n   --line:#414955;\r\n   --input:#292f39;\r\n   --link:#ffa0a5;\r\n   --hover:#343d49;\r\n   --notice:#262d37;\r\n   --red:#b8242e;\r\n\r\n   position:fixed!important;\r\n   inset:3vh 3vw!important;\r\n   z-index:2147483601!important;\r\n   display:none;\r\n   flex-direction:column!important;\r\n   overflow:hidden!important;\r\n   border-radius:14px!important;\r\n   border:1px solid var(--line)!important;\r\n   background:var(--bg)!important;\r\n   color:var(--text)!important;\r\n   font:16px/1.5 system-ui,sans-serif!important;\r\n   box-shadow:0 20px 70px #000b!important;\r\n   color-scheme:dark!important;\r\n }\r\n\r\n #lssstat-root[data-theme=light] {\r\n   --bg:#f3f5f8;\r\n   --panel:#fff;\r\n   --alt:#f5f7fa;\r\n   --head:#e5e9ee;\r\n   --text:#202631;\r\n   --muted:#64717e;\r\n   --line:#d3dbe5;\r\n   --input:#fff;\r\n   --link:#a6212e;\r\n   --hover:#e9edf2;\r\n   --notice:#e8edf3;\r\n   color-scheme:light!important;\r\n }\r\n\r\n #lssstat-root * {\r\n   box-sizing:border-box!important;\r\n }\r\n\r\n #lssstat-root header {\r\n   display:flex!important;\r\n   align-items:center!important;\r\n   justify-content:space-between!important;\r\n   gap:10px!important;\r\n   flex-wrap:wrap!important;\r\n   padding:12px 18px!important;\r\n   background:linear-gradient(\r\n     100deg,#b8242e,#751722\r\n   )!important;\r\n   color:white!important;\r\n }\r\n\r\n #lssstat-root h2 {\r\n   font:700 21px system-ui!important;\r\n   color:white!important;\r\n   margin:0!important;\r\n }\r\n\r\n #lssstat-root h3 {\r\n   font-size:21px!important;\r\n   color:var(--text)!important;\r\n   margin:15px 0 10px!important;\r\n }\r\n\r\n #lssstat-root button,\r\n #lssstat-root input,\r\n #lssstat-root select {\r\n   font:inherit!important;\r\n   min-height:34px!important;\r\n   border:1px solid var(--line)!important;\r\n   border-radius:7px!important;\r\n   padding:7px 10px!important;\r\n   background:var(--input)!important;\r\n   color:var(--text)!important;\r\n }\r\n\r\n #lssstat-root button {\r\n   cursor:pointer!important;\r\n   font-weight:600!important;\r\n }\r\n #lssstat-root button.lssstat-detail-btn {\r\n    min-height: 26px !important;\r\n    padding: 3px 9px !important;\r\n    margin-left: 12px !important;\r\n    font-size: 13px !important;\r\n    font-weight: 500 !important;\r\n    color: var(--muted) !important;\r\n    background: var(--panel) !important;\r\n    border: 1px solid var(--line) !important;\r\n}\r\n\r\n#lssstat-root button.lssstat-detail-btn:hover {\r\n    color: var(--text) !important;\r\n    border-color: var(--link) !important;\r\n}\r\n\r\n  /* ==========================================\r\n     STATUSBUTTONS – AKTIV / INAKTIV\r\n     ========================================== */\r\n\r\n  #lssstat-root button.lssstat-status-active {\r\n    background: rgba(63, 142, 106, 0.18) !important;\r\n    border: 1px solid rgba(95, 170, 130, 0.48) !important;\r\n    color: #91d5aa !important;\r\n    font-weight: 600 !important;\r\n    min-width: 92px !important;\r\n    transition: background .15s ease, border-color .15s ease !important;\r\n  }\r\n\r\n  #lssstat-root button.lssstat-status-inactive {\r\n    background: rgba(184, 91, 94, 0.18) !important;\r\n    border: 1px solid rgba(200, 110, 115, 0.48) !important;\r\n    color: #eba0a4 !important;\r\n    font-weight: 600 !important;\r\n    min-width: 92px !important;\r\n    transition: background .15s ease, border-color .15s ease !important;\r\n  }\r\n\r\n  #lssstat-root button.lssstat-status-active:hover:not(:disabled) {\r\n    background: rgba(63, 142, 106, 0.30) !important;\r\n    border-color: #73b791 !important;\r\n  }\r\n\r\n  #lssstat-root button.lssstat-status-inactive:hover:not(:disabled) {\r\n    background: rgba(184, 91, 94, 0.30) !important;\r\n    border-color: #d18b90 !important;\r\n  }\r\n\r\n  /* Angepasste Farben für den Light Mode */\r\n\r\n  #lssstat-root[data-theme=light] button.lssstat-status-active {\r\n    background: #e1f1e7 !important;\r\n    border-color: #a5cbb3 !important;\r\n    color: #276b46 !important;\r\n  }\r\n\r\n  #lssstat-root[data-theme=light] button.lssstat-status-inactive {\r\n    background: #f8e6e7 !important;\r\n    border-color: #dbafb2 !important;\r\n    color: #97454c !important;\r\n  }\r\n\r\n\r\n #lssstat-root button:disabled {\r\n   opacity:.42!important;\r\n   cursor:default!important;\r\n }\r\n\r\n #lssstat-root button:hover:not(:disabled) {\r\n   border-color:#df6870!important;\r\n   background:var(--hover)!important;\r\n }\r\n\r\n #lssstat-root button.primary,\r\n #lssstat-root .tabs button.active {\r\n   background:var(--red)!important;\r\n   border-color:#e45760!important;\r\n   color:white!important;\r\n }\r\n\r\n #lssstat-root .toolbar,\r\n #lssstat-root .tabs {\r\n   display:flex!important;\r\n   gap:8px!important;\r\n   flex-wrap:wrap!important;\r\n   align-items:center!important;\r\n   padding:10px 17px!important;\r\n   background:var(--panel)!important;\r\n   border-bottom:1px solid var(--line)!important;\r\n }\r\n\r\n /* Zentraler Fortschritt für bestätigte Massenaktionen */\r\n #lssstat-root #lssstat-batch-progress {\r\n   flex:1 1 270px;\r\n   max-width:540px;\r\n   min-width:0;\r\n   display:grid;\r\n   gap:3px;\r\n   font-size:12px;\r\n   line-height:1.35;\r\n   color:var(--text);\r\n   --batch-color:#d5a848;\r\n   --batch-ok:#91d5aa;\r\n   --batch-error:#ee858b;\r\n }\r\n #lssstat-root #lssstat-batch-progress[hidden],\r\n #lssstat-root #lssstat-progress[hidden] {display:none!important;}\r\n #lssstat-root[data-theme=light] #lssstat-batch-progress {\r\n   --batch-ok:#247344;\r\n   --batch-error:#ad2632;\r\n }\r\n #lssstat-root #lssstat-batch-progress[data-phase="done"] {--batch-color:var(--batch-ok);}\r\n #lssstat-root #lssstat-batch-progress[data-phase="error"] {--batch-color:var(--batch-error);}\r\n #lssstat-root #lssstat-batch-progress[data-phase="preparing"],\r\n #lssstat-root #lssstat-batch-progress[data-phase="aborted"] {--batch-color:var(--muted);}\r\n #lssstat-root .batch-progress-head {\r\n   display:flex;\r\n   justify-content:space-between;\r\n   align-items:baseline;\r\n   flex-wrap:wrap;\r\n   gap:2px 10px;\r\n   font-weight:600;\r\n }\r\n #lssstat-root #lssstat-batch-count {white-space:nowrap;font-variant-numeric:tabular-nums;}\r\n #lssstat-root #lssstat-batch-bar {\r\n   appearance:none;\r\n   display:block;\r\n   width:100%;\r\n   height:7px;\r\n   border:0;\r\n   border-radius:999px;\r\n   overflow:hidden;\r\n   background:var(--line);\r\n   color:var(--batch-color);\r\n }\r\n #lssstat-root #lssstat-batch-bar::-webkit-progress-bar {background:var(--line);}\r\n #lssstat-root #lssstat-batch-bar::-webkit-progress-value {background:var(--batch-color);border-radius:999px;}\r\n #lssstat-root #lssstat-batch-bar::-moz-progress-bar {background:var(--batch-color);border-radius:999px;}\r\n #lssstat-root .batch-progress-details {display:flex;flex-wrap:wrap;gap:2px 10px;color:var(--muted);}\r\n #lssstat-root #lssstat-batch-changed {color:var(--batch-ok);}\r\n #lssstat-root #lssstat-batch-progress[data-phase="error"] #lssstat-batch-errors {color:var(--batch-error);}\r\n\r\n #lssstat-root .body {\r\n   flex:1!important;\r\n   min-height:0!important;\r\n   overflow:auto!important;\r\n   padding:16px 18px!important;\r\n   background:var(--bg)!important;\r\n   color:var(--text)!important;\r\n }\r\n\r\n #lssstat-root .notice {\r\n   padding:10px 13px!important;\r\n   background:var(--notice)!important;\r\n   color:var(--text)!important;\r\n   border:1px solid var(--line)!important;\r\n   border-radius:8px!important;\r\n   margin:0 0 12px!important;\r\n   font-size:16px!important;\r\n }\r\n\r\n #lssstat-root .error {\r\n   border-color:#d24f5b!important;\r\n }\r\n\r\n #lssstat-root .muted {\r\n   color:var(--muted)!important;\r\n }\r\n\r\n #lssstat-root .metrics {\r\n   display:grid!important;\r\n   grid-template-columns:\r\n     repeat(auto-fit,minmax(175px,1fr))!important;\r\n   gap:12px!important;\r\n   margin:12px 0 20px!important;\r\n }\r\n\r\n #lssstat-root .metric,\r\n #lssstat-root .chart {\r\n   background:var(--panel)!important;\r\n   color:var(--text)!important;\r\n   border:1px solid var(--line)!important;\r\n   border-radius:11px!important;\r\n   padding:15px!important;\r\n }\r\n\r\n #lssstat-root .metric strong {\r\n   display:block!important;\r\n   font-size:29px!important;\r\n   color:var(--text)!important;\r\n }\r\n\r\n #lssstat-root .tablebox {\r\n   width:100%!important;\r\n   overflow-x:auto!important;\r\n   border:1px solid var(--line)!important;\r\n   border-radius:9px!important;\r\n }\r\n\r\n #lssstat-root table {\r\n   width:100%!important;\r\n   border-collapse:collapse!important;\r\n   table-layout:fixed!important;\r\n   color:var(--text)!important;\r\n   background:var(--panel)!important;\r\n }\r\n\r\n #lssstat-root th,\r\n #lssstat-root td {\r\n   padding:9px 12px!important;\r\n   border-bottom:1px solid var(--line)!important;\r\n   color:var(--text)!important;\r\n   vertical-align:top!important;\r\n   font-size:18px!important;\r\n   overflow-wrap:anywhere!important;\r\n }\r\n\r\n #lssstat-root th {\r\n   background:var(--head)!important;\r\n   text-align:left!important;\r\n }\r\n\r\n #lssstat-root tr:nth-child(even) td {\r\n   background:var(--alt)!important;\r\n }\r\n\r\n #lssstat-root tr:hover td {\r\n   background:var(--hover)!important;\r\n }\r\n\r\n #lssstat-root .num {\r\n   text-align:right!important;\r\n   white-space:nowrap!important;\r\n   font-variant-numeric:tabular-nums!important;\r\n }\r\n\r\n #lssstat-root .linkbtn {\r\n   border:0!important;\r\n   min-height:0!important;\r\n   padding:0!important;\r\n   background:transparent!important;\r\n   color:var(--link)!important;\r\n   font-size:18px!important;\r\n   text-decoration:underline!important;\r\n }\r\n\r\n #lssstat-root a,\r\n #lssstat-root summary {\r\n   color:var(--link)!important;\r\n   cursor:pointer!important;\r\n }\r\n\r\n #lssstat-root .subrow td {\r\n   font-size:18px!important;\r\n   color:var(--muted)!important;\r\n }\r\n\r\n #lssstat-root .indent {\r\n   padding-left:30px!important;\r\n }\r\n\r\n #lssstat-root .pager {\r\n   display:flex!important;\r\n   gap:12px!important;\r\n   align-items:center!important;\r\n   justify-content:center!important;\r\n   margin:15px!important;\r\n }\r\n\r\n #lssstat-root .charts {\r\n   display:grid!important;\r\n   grid-template-columns:\r\n     repeat(auto-fit,minmax(410px,1fr))!important;\r\n   gap:14px!important;\r\n   margin:15px 0!important;\r\n }\r\n\r\n #lssstat-root .chartrow {\r\n   display:flex!important;\r\n   gap:16px!important;\r\n   align-items:center!important;\r\n   flex-wrap:wrap!important;\r\n }\r\n\r\n #lssstat-root .legend {\r\n   flex:1!important;\r\n   min-width:170px!important;\r\n   max-height:300px!important;\r\n   overflow:auto!important;\r\n }\r\n\r\n #lssstat-root .legenditem {\r\n   display:flex!important;\r\n   gap:8px!important;\r\n   align-items:flex-start!important;\r\n   margin:5px 0!important;\r\n   font-size:14px!important;\r\n   cursor:pointer!important;\r\n   padding:3px!important;\r\n   border-radius:5px!important;\r\n }\r\n\r\n #lssstat-root .legenditem.active {\r\n   background:var(--hover)!important;\r\n   font-weight:700!important;\r\n }\r\n\r\n #lssstat-root .swatch {\r\n   width:11px!important;\r\n   height:11px!important;\r\n   min-width:11px!important;\r\n   margin-top:5px!important;\r\n   border-radius:3px!important;\r\n }\r\n\r\n #lssstat-root .pie {\r\n   width:220px!important;\r\n   height:220px!important;\r\n   flex:none!important;\r\n   overflow:visible!important;\r\n }\r\n\r\n #lssstat-root .pie-segment {\r\n   cursor:pointer!important;\r\n   transition:transform .12s ease,\r\n     opacity .12s ease!important;\r\n   transform-box:fill-box!important;\r\n   transform-origin:center!important;\r\n }\r\n\r\n #lssstat-root .pie-segment.active {\r\n   transform:scale(1.035)!important;\r\n   filter:brightness(1.16)!important;\r\n   stroke:var(--panel)!important;\r\n   stroke-width:2px!important;\r\n }\r\n\r\n /* ==========================================\r\n   AUSBAUSTUFEN\r\n   ========================================== */\r\n\r\n#lssstat-root .level-info {\r\n    min-width: 65px !important;\r\n    max-width: 120px !important;\r\n}\r\n\r\n#lssstat-root .level-text {\r\n    font-size: 15px !important;\r\n    font-weight: 600 !important;\r\n    white-space: nowrap !important;\r\n}\r\n\r\n#lssstat-root .level-track {\r\n    width: 100% !important;\r\n    height: 6px !important;\r\n    margin-top: 5px !important;\r\n    background: var(--line) !important;\r\n    border-radius: 4px !important;\r\n    overflow: hidden !important;\r\n}\r\n\r\n#lssstat-root .level-fill {\r\n    height: 100% !important;\r\n    background: var(--red) !important;\r\n    border-radius: 4px !important;\r\n}\r\n\r\n#lssstat-root .level-fill.complete {\r\n    background: #47986c !important;\r\n}\r\n /* ==========================================\r\n   PERSONALVERWALTUNG\r\n   ========================================== */\r\n\r\n#lssstat-root .personnel-defaults {\r\n    border: 1px solid var(--line) !important;\r\n    background: var(--panel) !important;\r\n    border-radius: 9px !important;\r\n    padding: 12px 15px !important;\r\n    margin: 12px 0 !important;\r\n}\r\n\r\n#lssstat-root .personnel-defaults summary {\r\n    font-size: 16px !important;\r\n    font-weight: 600 !important;\r\n    cursor: pointer !important;\r\n    user-select: none !important;\r\n}\r\n\r\n#lssstat-root .personnel-defaults-content {\r\n    margin-top: 15px !important;\r\n}\r\n\r\n#lssstat-root .personnel-defaults-table {\r\n    max-width: 700px !important;\r\n}\r\n\r\n#lssstat-root .personnel-defaults-table td {\r\n    vertical-align: middle !important;\r\n    padding: 6px 12px !important;\r\n    font-size: 16px !important;\r\n}\r\n\r\n#lssstat-root .personnel-defaults-table input {\r\n    width: 110px !important;\r\n}\r\n\r\n#lssstat-root .personnel-defaults-footer {\r\n    display: flex !important;\r\n    align-items: center !important;\r\n    flex-wrap: wrap !important;\r\n    gap: 12px !important;\r\n    margin-top: 12px !important;\r\n}\r\n\r\n#lssstat-root .lssstat-personnel-table {\r\n    min-width: 1100px !important;\r\n}\r\n\r\n#lssstat-root .lssstat-personnel-table td {\r\n    vertical-align: middle !important;\r\n}\r\n\r\n#lssstat-root .lssstat-personnel-table .actions {\r\n    flex-wrap: wrap !important;\r\n}\r\n\r\n#lssstat-root .lssstat-personnel-table .actions button {\r\n    font-size: 14px !important;\r\n    padding: 5px 9px !important;\r\n}\r\n\r\n #lssstat-root .chart-focus {\r\n   margin-top:10px!important;\r\n   min-height:25px!important;\r\n   font-size:14px!important;\r\n   color:var(--text)!important;\r\n }\r\n\r\n #lssstat-root .stat {\r\n   display:inline-block!important;\r\n   padding:3px 7px!important;\r\n   background:var(--head)!important;\r\n   color:var(--text)!important;\r\n   border-radius:5px!important;\r\n   font-size:18px!important;\r\n }\r\n\r\n #lssstat-root .actionline {\r\n   display:flex!important;\r\n   gap:8px!important;\r\n   align-items:center!important;\r\n   flex-wrap:wrap!important;\r\n }\r\n\r\n #lssstat-root .danger {\r\n   border-color:#a82d39!important;\r\n   color:#f08088!important;\r\n }\r\n\r\n #lssstat-root .actions {\r\n    display: flex !important;\r\n    gap: 8px !important;\r\n    align-items: center !important;\r\n    flex-wrap: nowrap !important;\r\n}\r\n\r\n #lssstat-root .confirmbox {\r\n   border:2px solid #b8242e!important;\r\n   padding:14px!important;\r\n   border-radius:10px!important;\r\n   margin:12px 0!important;\r\n   background:var(--panel)!important;\r\n }\r\n /* Breite Wachenliste mit horizontalem Scrollen */\r\n\r\n#lssstat-root .tablebox:has(\r\n    table.lssstat-stations-table\r\n) table {\r\n    min-width: 1250px !important;\r\n}\r\n\r\n @media(max-width:700px) {\r\n   #lssstat-root {\r\n     inset:0!important;\r\n     border-radius:0!important;\r\n   }\r\n\r\n   #lssstat-root .charts {\r\n     grid-template-columns:1fr!important;\r\n   }\r\n\r\n   #lssstat-root .body {\r\n     padding:10px!important;\r\n   }\r\n\r\n   #lssstat-root table {\r\n     min-width:650px!important;\r\n   }\r\n }\r\n\r\n/* Shared sortable headers (both editions). */\r\n#lssstat-root th button.lssstat-sort-header {\r\n    display: inline-flex !important;\r\n    min-height: 0 !important;\r\n    align-items: center !important;\r\n    gap: 5px !important;\r\n    background: transparent !important;\r\n    border: 0 !important;\r\n    box-shadow: none !important;\r\n    padding: 0 !important;\r\n    margin: 0 !important;\r\n    color: inherit !important;\r\n    font: inherit !important;\r\n    text-align: inherit !important;\r\n    cursor: pointer !important;\r\n    white-space: normal !important;\r\n}\r\n#lssstat-root .lssstat-sort-arrow { color: var(--muted); flex-shrink: 0; }\r\n#lssstat-root th button.lssstat-sort-header.selected,\r\n#lssstat-root th button.lssstat-sort-header:hover,\r\n#lssstat-root th button.lssstat-sort-header.selected .lssstat-sort-arrow {\r\n    color: var(--link) !important;\r\n}\r\n#lssstat-root th button.lssstat-sort-header:focus-visible { outline: 2px solid var(--link) !important; }\r\n';
+  var styles_default = `\r
+ #lssstat-launcher {\r
+   display:block!important;\r
+   position:static!important;\r
+   padding:15px!important;\r
+   margin:0!important;\r
+   background:transparent!important;\r
+   color:white!important;\r
+   border:0!important;\r
+   box-shadow:none!important;\r
+   font:14px system-ui!important;\r
+   cursor:pointer!important;\r
+ }\r
+\r
+ #lssstat-launcher:hover {\r
+   background:#0002!important;\r
+ }\r
+\r
+ #lssstat-nav-item.lssstat-fallback {\r
+   position:fixed!important;\r
+   left:18px!important;\r
+   bottom:18px!important;\r
+   z-index:2147483600!important;\r
+   background:#b8242e!important;\r
+   border-radius:9px!important;\r
+   list-style:none!important;\r
+ }\r
+\r
+ #lssstat-root {\r
+   --bg:#14181e;\r
+   --panel:#202630;\r
+   --alt:#252c36;\r
+   --head:#363f4b;\r
+   --text:#f0f3f6;\r
+   --muted:#afbac7;\r
+   --line:#414955;\r
+   --input:#292f39;\r
+   --link:#ffa0a5;\r
+   --hover:#343d49;\r
+   --notice:#262d37;\r
+   --red:#b8242e;\r
+\r
+   position:fixed!important;\r
+   inset:3vh 3vw!important;\r
+   z-index:2147483601!important;\r
+   display:none;\r
+   flex-direction:column!important;\r
+   overflow:hidden!important;\r
+   border-radius:14px!important;\r
+   border:1px solid var(--line)!important;\r
+   background:var(--bg)!important;\r
+   color:var(--text)!important;\r
+   font:16px/1.5 system-ui,sans-serif!important;\r
+   box-shadow:0 20px 70px #000b!important;\r
+   color-scheme:dark!important;\r
+ }\r
+\r
+ #lssstat-root[data-theme=light] {\r
+   --bg:#f3f5f8;\r
+   --panel:#fff;\r
+   --alt:#f5f7fa;\r
+   --head:#e5e9ee;\r
+   --text:#202631;\r
+   --muted:#64717e;\r
+   --line:#d3dbe5;\r
+   --input:#fff;\r
+   --link:#a6212e;\r
+   --hover:#e9edf2;\r
+   --notice:#e8edf3;\r
+   color-scheme:light!important;\r
+ }\r
+\r
+ #lssstat-root * {\r
+   box-sizing:border-box!important;\r
+ }\r
+\r
+ #lssstat-root header {\r
+   display:flex!important;\r
+   align-items:center!important;\r
+   justify-content:space-between!important;\r
+   gap:10px!important;\r
+   flex-wrap:wrap!important;\r
+   padding:12px 18px!important;\r
+   background:linear-gradient(\r
+     100deg,#b8242e,#751722\r
+   )!important;\r
+   color:white!important;\r
+ }\r
+\r
+ #lssstat-root h2 {\r
+   font:700 21px system-ui!important;\r
+   color:white!important;\r
+   margin:0!important;\r
+ }\r
+\r
+ #lssstat-root h3 {\r
+   font-size:21px!important;\r
+   color:var(--text)!important;\r
+   margin:15px 0 10px!important;\r
+ }\r
+\r
+ #lssstat-root button,\r
+ #lssstat-root input,\r
+ #lssstat-root select {\r
+   font:inherit!important;\r
+   min-height:34px!important;\r
+   border:1px solid var(--line)!important;\r
+   border-radius:7px!important;\r
+   padding:7px 10px!important;\r
+   background:var(--input)!important;\r
+   color:var(--text)!important;\r
+ }\r
+\r
+ #lssstat-root button {\r
+   cursor:pointer!important;\r
+   font-weight:600!important;\r
+ }\r
+ #lssstat-root button.lssstat-detail-btn {\r
+    min-height: 26px !important;\r
+    padding: 3px 9px !important;\r
+    margin-left: 12px !important;\r
+    font-size: 13px !important;\r
+    font-weight: 500 !important;\r
+    color: var(--muted) !important;\r
+    background: var(--panel) !important;\r
+    border: 1px solid var(--line) !important;\r
+}\r
+\r
+#lssstat-root button.lssstat-detail-btn:hover {\r
+    color: var(--text) !important;\r
+    border-color: var(--link) !important;\r
+}\r
+\r
+  /* ==========================================\r
+     STATUSBUTTONS – AKTIV / INAKTIV\r
+     ========================================== */\r
+\r
+  #lssstat-root button.lssstat-status-active {\r
+    background: rgba(63, 142, 106, 0.18) !important;\r
+    border: 1px solid rgba(95, 170, 130, 0.48) !important;\r
+    color: #91d5aa !important;\r
+    font-weight: 600 !important;\r
+    min-width: 92px !important;\r
+    transition: background .15s ease, border-color .15s ease !important;\r
+  }\r
+\r
+  #lssstat-root button.lssstat-status-inactive {\r
+    background: rgba(184, 91, 94, 0.18) !important;\r
+    border: 1px solid rgba(200, 110, 115, 0.48) !important;\r
+    color: #eba0a4 !important;\r
+    font-weight: 600 !important;\r
+    min-width: 92px !important;\r
+    transition: background .15s ease, border-color .15s ease !important;\r
+  }\r
+\r
+  #lssstat-root button.lssstat-status-active:hover:not(:disabled) {\r
+    background: rgba(63, 142, 106, 0.30) !important;\r
+    border-color: #73b791 !important;\r
+  }\r
+\r
+  #lssstat-root button.lssstat-status-inactive:hover:not(:disabled) {\r
+    background: rgba(184, 91, 94, 0.30) !important;\r
+    border-color: #d18b90 !important;\r
+  }\r
+\r
+  /* Angepasste Farben für den Light Mode */\r
+\r
+  #lssstat-root[data-theme=light] button.lssstat-status-active {\r
+    background: #e1f1e7 !important;\r
+    border-color: #a5cbb3 !important;\r
+    color: #276b46 !important;\r
+  }\r
+\r
+  #lssstat-root[data-theme=light] button.lssstat-status-inactive {\r
+    background: #f8e6e7 !important;\r
+    border-color: #dbafb2 !important;\r
+    color: #97454c !important;\r
+  }\r
+\r
+\r
+ #lssstat-root button:disabled {\r
+   opacity:.42!important;\r
+   cursor:default!important;\r
+ }\r
+\r
+ #lssstat-root button:hover:not(:disabled) {\r
+   border-color:#df6870!important;\r
+   background:var(--hover)!important;\r
+ }\r
+\r
+ #lssstat-root button.primary,\r
+ #lssstat-root .tabs button.active {\r
+   background:var(--red)!important;\r
+   border-color:#e45760!important;\r
+   color:white!important;\r
+ }\r
+\r
+ #lssstat-root .toolbar,\r
+ #lssstat-root .tabs {\r
+   display:flex!important;\r
+   gap:8px!important;\r
+   flex-wrap:wrap!important;\r
+   align-items:center!important;\r
+   padding:10px 17px!important;\r
+   background:var(--panel)!important;\r
+   border-bottom:1px solid var(--line)!important;\r
+ }\r
+\r
+ /* Zentraler Fortschritt für bestätigte Massenaktionen */\r
+ #lssstat-root #lssstat-batch-progress {\r
+   flex:1 1 270px;\r
+   max-width:540px;\r
+   min-width:0;\r
+   display:grid;\r
+   gap:3px;\r
+   font-size:12px;\r
+   line-height:1.35;\r
+   color:var(--text);\r
+   --batch-color:#d5a848;\r
+   --batch-ok:#91d5aa;\r
+   --batch-error:#ee858b;\r
+ }\r
+ #lssstat-root #lssstat-batch-progress[hidden],\r
+ #lssstat-root #lssstat-progress[hidden] {display:none!important;}\r
+ #lssstat-root[data-theme=light] #lssstat-batch-progress {\r
+   --batch-ok:#247344;\r
+   --batch-error:#ad2632;\r
+ }\r
+ #lssstat-root #lssstat-batch-progress[data-phase="done"] {--batch-color:var(--batch-ok);}\r
+ #lssstat-root #lssstat-batch-progress[data-phase="error"] {--batch-color:var(--batch-error);}\r
+ #lssstat-root #lssstat-batch-progress[data-phase="preparing"],\r
+ #lssstat-root #lssstat-batch-progress[data-phase="aborted"] {--batch-color:var(--muted);}\r
+ #lssstat-root .batch-progress-head {\r
+   display:flex;\r
+   justify-content:space-between;\r
+   align-items:baseline;\r
+   flex-wrap:wrap;\r
+   gap:2px 10px;\r
+   font-weight:600;\r
+ }\r
+ #lssstat-root #lssstat-batch-count {white-space:nowrap;font-variant-numeric:tabular-nums;}\r
+ #lssstat-root #lssstat-batch-bar {\r
+   appearance:none;\r
+   display:block;\r
+   width:100%;\r
+   height:7px;\r
+   border:0;\r
+   border-radius:999px;\r
+   overflow:hidden;\r
+   background:var(--line);\r
+   color:var(--batch-color);\r
+ }\r
+ #lssstat-root #lssstat-batch-bar::-webkit-progress-bar {background:var(--line);}\r
+ #lssstat-root #lssstat-batch-bar::-webkit-progress-value {background:var(--batch-color);border-radius:999px;}\r
+ #lssstat-root #lssstat-batch-bar::-moz-progress-bar {background:var(--batch-color);border-radius:999px;}\r
+ #lssstat-root .batch-progress-details {display:flex;flex-wrap:wrap;gap:2px 10px;color:var(--muted);}\r
+ #lssstat-root #lssstat-batch-changed {color:var(--batch-ok);}\r
+ #lssstat-root #lssstat-batch-progress[data-phase="error"] #lssstat-batch-errors {color:var(--batch-error);}\r
+\r
+ #lssstat-root .body {\r
+   flex:1!important;\r
+   min-height:0!important;\r
+   overflow:auto!important;\r
+   padding:16px 18px!important;\r
+   background:var(--bg)!important;\r
+   color:var(--text)!important;\r
+ }\r
+\r
+ #lssstat-root .notice {\r
+   padding:10px 13px!important;\r
+   background:var(--notice)!important;\r
+   color:var(--text)!important;\r
+   border:1px solid var(--line)!important;\r
+   border-radius:8px!important;\r
+   margin:0 0 12px!important;\r
+   font-size:16px!important;\r
+ }\r
+\r
+ #lssstat-root .error {\r
+   border-color:#d24f5b!important;\r
+ }\r
+\r
+ #lssstat-root .muted {\r
+   color:var(--muted)!important;\r
+ }\r
+\r
+ #lssstat-root .metrics {\r
+   display:grid!important;\r
+   grid-template-columns:\r
+     repeat(auto-fit,minmax(175px,1fr))!important;\r
+   gap:12px!important;\r
+   margin:12px 0 20px!important;\r
+ }\r
+\r
+ #lssstat-root .metric,\r
+ #lssstat-root .chart {\r
+   background:var(--panel)!important;\r
+   color:var(--text)!important;\r
+   border:1px solid var(--line)!important;\r
+   border-radius:11px!important;\r
+   padding:15px!important;\r
+ }\r
+\r
+ #lssstat-root .metric strong {\r
+   display:block!important;\r
+   font-size:29px!important;\r
+   color:var(--text)!important;\r
+ }\r
+\r
+ #lssstat-root .tablebox {\r
+   width:100%!important;\r
+   overflow-x:auto!important;\r
+   border:1px solid var(--line)!important;\r
+   border-radius:9px!important;\r
+ }\r
+\r
+ #lssstat-root table {\r
+   width:100%!important;\r
+   border-collapse:collapse!important;\r
+   table-layout:fixed!important;\r
+   color:var(--text)!important;\r
+   background:var(--panel)!important;\r
+ }\r
+\r
+ #lssstat-root th,\r
+ #lssstat-root td {\r
+   padding:9px 12px!important;\r
+   border-bottom:1px solid var(--line)!important;\r
+   color:var(--text)!important;\r
+   vertical-align:top!important;\r
+   font-size:18px!important;\r
+   overflow-wrap:anywhere!important;\r
+ }\r
+\r
+ #lssstat-root th {\r
+   background:var(--head)!important;\r
+   text-align:left!important;\r
+ }\r
+\r
+ #lssstat-root tr:nth-child(even) td {\r
+   background:var(--alt)!important;\r
+ }\r
+\r
+ #lssstat-root tr:hover td {\r
+   background:var(--hover)!important;\r
+ }\r
+\r
+ #lssstat-root .num {\r
+   text-align:right!important;\r
+   white-space:nowrap!important;\r
+   font-variant-numeric:tabular-nums!important;\r
+ }\r
+\r
+ #lssstat-root .linkbtn {\r
+   border:0!important;\r
+   min-height:0!important;\r
+   padding:0!important;\r
+   background:transparent!important;\r
+   color:var(--link)!important;\r
+   font-size:18px!important;\r
+   text-decoration:underline!important;\r
+ }\r
+\r
+ #lssstat-root a,\r
+ #lssstat-root summary {\r
+   color:var(--link)!important;\r
+   cursor:pointer!important;\r
+ }\r
+\r
+ #lssstat-root .subrow td {\r
+   font-size:18px!important;\r
+   color:var(--muted)!important;\r
+ }\r
+\r
+ #lssstat-root .indent {\r
+   padding-left:30px!important;\r
+ }\r
+\r
+ #lssstat-root .pager {\r
+   display:flex!important;\r
+   gap:12px!important;\r
+   align-items:center!important;\r
+   justify-content:center!important;\r
+   margin:15px!important;\r
+ }\r
+\r
+ #lssstat-root .charts {\r
+   display:grid!important;\r
+   grid-template-columns:\r
+     repeat(auto-fit,minmax(410px,1fr))!important;\r
+   gap:14px!important;\r
+   margin:15px 0!important;\r
+ }\r
+\r
+ #lssstat-root .chartrow {\r
+   display:flex!important;\r
+   gap:16px!important;\r
+   align-items:center!important;\r
+   flex-wrap:wrap!important;\r
+ }\r
+\r
+ #lssstat-root .legend {\r
+   flex:1!important;\r
+   min-width:170px!important;\r
+   max-height:300px!important;\r
+   overflow:auto!important;\r
+ }\r
+\r
+ #lssstat-root .legenditem {\r
+   display:flex!important;\r
+   gap:8px!important;\r
+   align-items:flex-start!important;\r
+   margin:5px 0!important;\r
+   font-size:14px!important;\r
+   cursor:pointer!important;\r
+   padding:3px!important;\r
+   border-radius:5px!important;\r
+ }\r
+\r
+ #lssstat-root .legenditem.active {\r
+   background:var(--hover)!important;\r
+   font-weight:700!important;\r
+ }\r
+\r
+ #lssstat-root .swatch {\r
+   width:11px!important;\r
+   height:11px!important;\r
+   min-width:11px!important;\r
+   margin-top:5px!important;\r
+   border-radius:3px!important;\r
+ }\r
+\r
+ #lssstat-root .pie {\r
+   width:220px!important;\r
+   height:220px!important;\r
+   flex:none!important;\r
+   overflow:visible!important;\r
+ }\r
+\r
+ #lssstat-root .pie-segment {\r
+   cursor:pointer!important;\r
+   transition:transform .12s ease,\r
+     opacity .12s ease!important;\r
+   transform-box:fill-box!important;\r
+   transform-origin:center!important;\r
+ }\r
+\r
+ #lssstat-root .pie-segment.active {\r
+   transform:scale(1.035)!important;\r
+   filter:brightness(1.16)!important;\r
+   stroke:var(--panel)!important;\r
+   stroke-width:2px!important;\r
+ }\r
+\r
+ /* ==========================================\r
+   AUSBAUSTUFEN\r
+   ========================================== */\r
+\r
+#lssstat-root .level-info {\r
+    min-width: 65px !important;\r
+    max-width: 120px !important;\r
+}\r
+\r
+#lssstat-root .level-text {\r
+    font-size: 15px !important;\r
+    font-weight: 600 !important;\r
+    white-space: nowrap !important;\r
+}\r
+\r
+#lssstat-root .level-track {\r
+    width: 100% !important;\r
+    height: 6px !important;\r
+    margin-top: 5px !important;\r
+    background: var(--line) !important;\r
+    border-radius: 4px !important;\r
+    overflow: hidden !important;\r
+}\r
+\r
+#lssstat-root .level-fill {\r
+    height: 100% !important;\r
+    background: var(--red) !important;\r
+    border-radius: 4px !important;\r
+}\r
+\r
+#lssstat-root .level-fill.complete {\r
+    background: #47986c !important;\r
+}\r
+ /* ==========================================\r
+   PERSONALVERWALTUNG\r
+   ========================================== */\r
+\r
+#lssstat-root .personnel-defaults {\r
+    border: 1px solid var(--line) !important;\r
+    background: var(--panel) !important;\r
+    border-radius: 9px !important;\r
+    padding: 12px 15px !important;\r
+    margin: 12px 0 !important;\r
+}\r
+\r
+#lssstat-root .personnel-defaults summary {\r
+    font-size: 16px !important;\r
+    font-weight: 600 !important;\r
+    cursor: pointer !important;\r
+    user-select: none !important;\r
+}\r
+\r
+#lssstat-root .personnel-defaults-content {\r
+    margin-top: 15px !important;\r
+}\r
+\r
+#lssstat-root .personnel-defaults-table {\r
+    max-width: 700px !important;\r
+}\r
+\r
+#lssstat-root .personnel-defaults-table td {\r
+    vertical-align: middle !important;\r
+    padding: 6px 12px !important;\r
+    font-size: 16px !important;\r
+}\r
+\r
+#lssstat-root .personnel-defaults-table input {\r
+    width: 110px !important;\r
+}\r
+\r
+#lssstat-root .personnel-defaults-footer {\r
+    display: flex !important;\r
+    align-items: center !important;\r
+    flex-wrap: wrap !important;\r
+    gap: 12px !important;\r
+    margin-top: 12px !important;\r
+}\r
+\r
+#lssstat-root .lssstat-personnel-table {\r
+    min-width: 1100px !important;\r
+}\r
+\r
+#lssstat-root .lssstat-personnel-table td {\r
+    vertical-align: middle !important;\r
+}\r
+\r
+#lssstat-root .lssstat-personnel-table .actions {\r
+    flex-wrap: wrap !important;\r
+}\r
+\r
+#lssstat-root .lssstat-personnel-table .actions button {\r
+    font-size: 14px !important;\r
+    padding: 5px 9px !important;\r
+}\r
+\r
+ #lssstat-root .chart-focus {\r
+   margin-top:10px!important;\r
+   min-height:25px!important;\r
+   font-size:14px!important;\r
+   color:var(--text)!important;\r
+ }\r
+\r
+ #lssstat-root .stat {\r
+   display:inline-block!important;\r
+   padding:3px 7px!important;\r
+   background:var(--head)!important;\r
+   color:var(--text)!important;\r
+   border-radius:5px!important;\r
+   font-size:18px!important;\r
+ }\r
+\r
+ #lssstat-root .actionline {\r
+   display:flex!important;\r
+   gap:8px!important;\r
+   align-items:center!important;\r
+   flex-wrap:wrap!important;\r
+ }\r
+\r
+ #lssstat-root .danger {\r
+   border-color:#a82d39!important;\r
+   color:#f08088!important;\r
+ }\r
+\r
+ #lssstat-root .actions {\r
+    display: flex !important;\r
+    gap: 8px !important;\r
+    align-items: center !important;\r
+    flex-wrap: nowrap !important;\r
+}\r
+\r
+ #lssstat-root .confirmbox {\r
+   border:2px solid #b8242e!important;\r
+   padding:14px!important;\r
+   border-radius:10px!important;\r
+   margin:12px 0!important;\r
+   background:var(--panel)!important;\r
+ }\r
+ /* Breite Wachenliste mit horizontalem Scrollen */\r
+\r
+#lssstat-root .tablebox:has(\r
+    table.lssstat-stations-table\r
+) table {\r
+    min-width: 1250px !important;\r
+}\r
+\r
+ @media(max-width:700px) {\r
+   #lssstat-root {\r
+     inset:0!important;\r
+     border-radius:0!important;\r
+   }\r
+\r
+   #lssstat-root .charts {\r
+     grid-template-columns:1fr!important;\r
+   }\r
+\r
+   #lssstat-root .body {\r
+     padding:10px!important;\r
+   }\r
+\r
+   #lssstat-root table {\r
+     min-width:650px!important;\r
+   }\r
+ }\r
+\r
+/* Shared sortable headers (both editions). */\r
+#lssstat-root th button.lssstat-sort-header {\r
+    display: inline-flex !important;\r
+    min-height: 0 !important;\r
+    align-items: center !important;\r
+    gap: 5px !important;\r
+    background: transparent !important;\r
+    border: 0 !important;\r
+    box-shadow: none !important;\r
+    padding: 0 !important;\r
+    margin: 0 !important;\r
+    color: inherit !important;\r
+    font: inherit !important;\r
+    text-align: inherit !important;\r
+    cursor: pointer !important;\r
+    white-space: normal !important;\r
+}\r
+#lssstat-root .lssstat-sort-arrow { color: var(--muted); flex-shrink: 0; }\r
+#lssstat-root th button.lssstat-sort-header.selected,\r
+#lssstat-root th button.lssstat-sort-header:hover,\r
+#lssstat-root th button.lssstat-sort-header.selected .lssstat-sort-arrow {\r
+    color: var(--link) !important;\r
+}\r
+#lssstat-root th button.lssstat-sort-header:focus-visible { outline: 2px solid var(--link) !important; }\r
+\r
+/* Personalzuweisung: nur im Verwaltungs-Tab sichtbar. */\r
+#lssstat-root #lssstat-assignment-settings input.assignment-switch {\r
+    appearance: none !important;\r
+    -webkit-appearance: none !important;\r
+    display: inline-block !important;\r
+    position: relative !important;\r
+    width: 42px !important;\r
+    height: 24px !important;\r
+    min-height: 24px !important;\r
+    padding: 0 !important;\r
+    border-radius: 20px !important;\r
+    background: var(--head) !important;\r
+    vertical-align: middle !important;\r
+    cursor: pointer !important;\r
+}\r
+#lssstat-root #lssstat-assignment-settings input.assignment-switch::after {\r
+    content: '';\r
+    position: absolute;\r
+    top: 3px;\r
+    left: 3px;\r
+    width: 16px;\r
+    height: 16px;\r
+    border-radius: 50%;\r
+    background: #fff;\r
+    transition: transform .15s ease;\r
+}\r
+#lssstat-root #lssstat-assignment-settings input.assignment-switch:checked {\r
+    background: var(--red) !important;\r
+}\r
+#lssstat-root #lssstat-assignment-settings input.assignment-switch:checked::after {\r
+    transform: translateX(18px);\r
+}\r
+#lssstat-root #lssstat-assignment-settings input:disabled {\r
+    opacity: .45 !important;\r
+    cursor: not-allowed !important;\r
+}\r
+#lssstat-root #lssstat-assignment-settings input[type=number] {\r
+    width: 100% !important;\r
+    max-width: 130px !important;\r
+}\r
+`;
 
   // src/entries/management.js
   startApp({ css: styles_default, management: {
     createPersonnelManager,
     createPersonnelViews,
+    createPersonnelAssignmentViews,
     createTrailerManager,
     trailerCatalog,
     createTrailerViews,

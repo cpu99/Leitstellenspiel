@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Statistik-Dashboard
 // @license      MIT
-// @version      3.1.0
+// @version      3.2.0
 // @author       cpu99 x ChatGPT
 // @description  Nur lesende Gebäude- und Fahrzeugstatistiken, Erweiterungsübersicht, Filter, Diagramme und CSV-Export
 // @namespace    local.lss.statistics.readonly
@@ -533,6 +533,21 @@
         }, "Wache", "asc", (r) => r.st?.name ?? r.buildingId);
       case "personnel":
         return named({ "Wache": name, "Gebäudetyp": type, "Werbung": hiring }, "Wache");
+      case "personnel-assignment":
+        return named({
+          "Fahrzeug": (r) => r.v.name,
+          "Fahrzeugtyp": (r) => r.v.type,
+          "Wache": (r) => r.station?.name,
+          "Ist": (r) => r.v.assignedPersonnel,
+          "Soll": (r) => r.target,
+          "Status": (r) => ({
+            equal: "Soll-Anzahl erfüllt",
+            under: "Unter Soll",
+            over: "Über Soll",
+            ignored: "Ignoriert",
+            unknown: "Daten unklar"
+          })[r.status]
+        }, "Wache", "asc", (r) => [r.v.name, r.v.id]);
       case "trailers":
         return named({
           "Anhänger": (r) => r.v.name,
@@ -2971,6 +2986,9 @@ ${p.ready.length ? "" : "disabled"}
         typeId,
         buildingId,
         assignment: trailerAssignment(v),
+        // Fehlende oder ungültige Zähler niemals als 0 interpretieren.
+        assignedPersonnel: Number.isSafeInteger(v.assigned_personnel_count) && v.assigned_personnel_count >= 0 ? v.assigned_personnel_count : null,
+        maxPersonnelOverride: v.max_personnel_override == null ? null : Number.isSafeInteger(v.max_personnel_override) ? v.max_personnel_override : -1,
         status: v.fms_real ?? v.fms ?? v.state ?? null
       };
       compactVehicles.push(cv);
@@ -3237,6 +3255,7 @@ ${p.ready.length ? "" : "disabled"}
     };
     const personnelManager = management?.createPersonnelManager({ state, dataStore, actionManager, render, progress, scrollToTop });
     const { personnelView, bindPersonnel } = management?.createPersonnelViews({ state, actionManager, personnelManager, pageRows, render }) ?? {};
+    const { personnelAssignmentView, bindPersonnelAssignment } = management?.createPersonnelAssignmentViews({ state, pageRows, render }) ?? {};
     const trailerManager = management?.createTrailerManager({ state, trailerUI, statusState, actionManager, dataStore, render, progress, scrollToTop });
     const { trailerView, bindTrailers } = management?.createTrailerViews({ state, trailerUI, trailerManager, pageRows, render }) ?? {};
     async function load() {
@@ -3328,7 +3347,7 @@ ${p.ready.length ? "" : "disabled"}
       ["vehicletypes", "Fahrzeugtypen"],
       ["extensions", "Erweiterungen"],
       ["stations", "Einzelne Wachen"],
-      ...management ? [["personnel", "Personalverwaltung"], ["trailers", "Anhängerzuweisung"]] : [],
+      ...management ? [["personnel", "Personalwerbung"], ["personnel-assignment", "Personalzuweisung"], ["trailers", "Anhängerzuweisung"]] : [],
       ["centers", "Leitstellenbereiche"]
     ];
     let lastNavigationHTML;
@@ -3349,7 +3368,7 @@ ${p.ready.length ? "" : "disabled"}
         navigation.innerHTML = navigationHTML;
         lastNavigationHTML = navigationHTML;
       }
-      $("#lssstat-export").disabled = !state.data || state.tab === "overview" || state.writing;
+      $("#lssstat-export").disabled = !state.data || state.tab === "overview" || state.tab === "personnel-assignment" || state.writing;
       $("#lssstat-load").disabled = state.loading || state.writing || actionManager.singleBusy;
       if (!state.data) {
         content.innerHTML = `
@@ -3396,6 +3415,8 @@ ${p.ready.length ? "" : "disabled"}
         html += trailerView();
       } else if (management && state.tab === "personnel") {
         html += personnelView();
+      } else if (management && state.tab === "personnel-assignment") {
+        html += personnelAssignmentView();
       } else if (state.tab === "buildingtypes" && state.detail?.kind === "building") {
         html += buildingTypeDetail();
       } else if (state.tab === "vehicletypes" && state.detail?.kind === "vehicle") {
@@ -3426,6 +3447,7 @@ ${p.ready.length ? "" : "disabled"}
       const c = $("#lssstat-content");
       if (management && state.tab === "trailers") bindTrailers(c);
       if (management && state.tab === "personnel") bindPersonnel(c);
+      if (management && state.tab === "personnel-assignment" && state.data) bindPersonnelAssignment(c);
       $(".tabs").querySelectorAll("[data-tab]").forEach((b) => {
         b.onclick = () => {
           state.tab = b.dataset.tab;
@@ -3537,6 +3559,7 @@ ${p.ready.length ? "" : "disabled"}
       bindCharts();
     }
     function exportCSV() {
+      if (state.tab === "personnel-assignment") return;
       const csv = buildCSV({ state, stationFilters, filter, personnelManager, trailerManager, statistics });
       downloadCSV(csv, state.tab);
     }
@@ -3544,7 +3567,690 @@ ${p.ready.length ? "" : "disabled"}
   }
 
   // src/ui/styles.css
-  var styles_default = '\r\n #lssstat-launcher {\r\n   display:block!important;\r\n   position:static!important;\r\n   padding:15px!important;\r\n   margin:0!important;\r\n   background:transparent!important;\r\n   color:white!important;\r\n   border:0!important;\r\n   box-shadow:none!important;\r\n   font:14px system-ui!important;\r\n   cursor:pointer!important;\r\n }\r\n\r\n #lssstat-launcher:hover {\r\n   background:#0002!important;\r\n }\r\n\r\n #lssstat-nav-item.lssstat-fallback {\r\n   position:fixed!important;\r\n   left:18px!important;\r\n   bottom:18px!important;\r\n   z-index:2147483600!important;\r\n   background:#b8242e!important;\r\n   border-radius:9px!important;\r\n   list-style:none!important;\r\n }\r\n\r\n #lssstat-root {\r\n   --bg:#14181e;\r\n   --panel:#202630;\r\n   --alt:#252c36;\r\n   --head:#363f4b;\r\n   --text:#f0f3f6;\r\n   --muted:#afbac7;\r\n   --line:#414955;\r\n   --input:#292f39;\r\n   --link:#ffa0a5;\r\n   --hover:#343d49;\r\n   --notice:#262d37;\r\n   --red:#b8242e;\r\n\r\n   position:fixed!important;\r\n   inset:3vh 3vw!important;\r\n   z-index:2147483601!important;\r\n   display:none;\r\n   flex-direction:column!important;\r\n   overflow:hidden!important;\r\n   border-radius:14px!important;\r\n   border:1px solid var(--line)!important;\r\n   background:var(--bg)!important;\r\n   color:var(--text)!important;\r\n   font:16px/1.5 system-ui,sans-serif!important;\r\n   box-shadow:0 20px 70px #000b!important;\r\n   color-scheme:dark!important;\r\n }\r\n\r\n #lssstat-root[data-theme=light] {\r\n   --bg:#f3f5f8;\r\n   --panel:#fff;\r\n   --alt:#f5f7fa;\r\n   --head:#e5e9ee;\r\n   --text:#202631;\r\n   --muted:#64717e;\r\n   --line:#d3dbe5;\r\n   --input:#fff;\r\n   --link:#a6212e;\r\n   --hover:#e9edf2;\r\n   --notice:#e8edf3;\r\n   color-scheme:light!important;\r\n }\r\n\r\n #lssstat-root * {\r\n   box-sizing:border-box!important;\r\n }\r\n\r\n #lssstat-root header {\r\n   display:flex!important;\r\n   align-items:center!important;\r\n   justify-content:space-between!important;\r\n   gap:10px!important;\r\n   flex-wrap:wrap!important;\r\n   padding:12px 18px!important;\r\n   background:linear-gradient(\r\n     100deg,#b8242e,#751722\r\n   )!important;\r\n   color:white!important;\r\n }\r\n\r\n #lssstat-root h2 {\r\n   font:700 21px system-ui!important;\r\n   color:white!important;\r\n   margin:0!important;\r\n }\r\n\r\n #lssstat-root h3 {\r\n   font-size:21px!important;\r\n   color:var(--text)!important;\r\n   margin:15px 0 10px!important;\r\n }\r\n\r\n #lssstat-root button,\r\n #lssstat-root input,\r\n #lssstat-root select {\r\n   font:inherit!important;\r\n   min-height:34px!important;\r\n   border:1px solid var(--line)!important;\r\n   border-radius:7px!important;\r\n   padding:7px 10px!important;\r\n   background:var(--input)!important;\r\n   color:var(--text)!important;\r\n }\r\n\r\n #lssstat-root button {\r\n   cursor:pointer!important;\r\n   font-weight:600!important;\r\n }\r\n #lssstat-root button.lssstat-detail-btn {\r\n    min-height: 26px !important;\r\n    padding: 3px 9px !important;\r\n    margin-left: 12px !important;\r\n    font-size: 13px !important;\r\n    font-weight: 500 !important;\r\n    color: var(--muted) !important;\r\n    background: var(--panel) !important;\r\n    border: 1px solid var(--line) !important;\r\n}\r\n\r\n#lssstat-root button.lssstat-detail-btn:hover {\r\n    color: var(--text) !important;\r\n    border-color: var(--link) !important;\r\n}\r\n\r\n  /* ==========================================\r\n     STATUSBUTTONS – AKTIV / INAKTIV\r\n     ========================================== */\r\n\r\n  #lssstat-root button.lssstat-status-active {\r\n    background: rgba(63, 142, 106, 0.18) !important;\r\n    border: 1px solid rgba(95, 170, 130, 0.48) !important;\r\n    color: #91d5aa !important;\r\n    font-weight: 600 !important;\r\n    min-width: 92px !important;\r\n    transition: background .15s ease, border-color .15s ease !important;\r\n  }\r\n\r\n  #lssstat-root button.lssstat-status-inactive {\r\n    background: rgba(184, 91, 94, 0.18) !important;\r\n    border: 1px solid rgba(200, 110, 115, 0.48) !important;\r\n    color: #eba0a4 !important;\r\n    font-weight: 600 !important;\r\n    min-width: 92px !important;\r\n    transition: background .15s ease, border-color .15s ease !important;\r\n  }\r\n\r\n  #lssstat-root button.lssstat-status-active:hover:not(:disabled) {\r\n    background: rgba(63, 142, 106, 0.30) !important;\r\n    border-color: #73b791 !important;\r\n  }\r\n\r\n  #lssstat-root button.lssstat-status-inactive:hover:not(:disabled) {\r\n    background: rgba(184, 91, 94, 0.30) !important;\r\n    border-color: #d18b90 !important;\r\n  }\r\n\r\n  /* Angepasste Farben für den Light Mode */\r\n\r\n  #lssstat-root[data-theme=light] button.lssstat-status-active {\r\n    background: #e1f1e7 !important;\r\n    border-color: #a5cbb3 !important;\r\n    color: #276b46 !important;\r\n  }\r\n\r\n  #lssstat-root[data-theme=light] button.lssstat-status-inactive {\r\n    background: #f8e6e7 !important;\r\n    border-color: #dbafb2 !important;\r\n    color: #97454c !important;\r\n  }\r\n\r\n\r\n #lssstat-root button:disabled {\r\n   opacity:.42!important;\r\n   cursor:default!important;\r\n }\r\n\r\n #lssstat-root button:hover:not(:disabled) {\r\n   border-color:#df6870!important;\r\n   background:var(--hover)!important;\r\n }\r\n\r\n #lssstat-root button.primary,\r\n #lssstat-root .tabs button.active {\r\n   background:var(--red)!important;\r\n   border-color:#e45760!important;\r\n   color:white!important;\r\n }\r\n\r\n #lssstat-root .toolbar,\r\n #lssstat-root .tabs {\r\n   display:flex!important;\r\n   gap:8px!important;\r\n   flex-wrap:wrap!important;\r\n   align-items:center!important;\r\n   padding:10px 17px!important;\r\n   background:var(--panel)!important;\r\n   border-bottom:1px solid var(--line)!important;\r\n }\r\n\r\n /* Zentraler Fortschritt für bestätigte Massenaktionen */\r\n #lssstat-root #lssstat-batch-progress {\r\n   flex:1 1 270px;\r\n   max-width:540px;\r\n   min-width:0;\r\n   display:grid;\r\n   gap:3px;\r\n   font-size:12px;\r\n   line-height:1.35;\r\n   color:var(--text);\r\n   --batch-color:#d5a848;\r\n   --batch-ok:#91d5aa;\r\n   --batch-error:#ee858b;\r\n }\r\n #lssstat-root #lssstat-batch-progress[hidden],\r\n #lssstat-root #lssstat-progress[hidden] {display:none!important;}\r\n #lssstat-root[data-theme=light] #lssstat-batch-progress {\r\n   --batch-ok:#247344;\r\n   --batch-error:#ad2632;\r\n }\r\n #lssstat-root #lssstat-batch-progress[data-phase="done"] {--batch-color:var(--batch-ok);}\r\n #lssstat-root #lssstat-batch-progress[data-phase="error"] {--batch-color:var(--batch-error);}\r\n #lssstat-root #lssstat-batch-progress[data-phase="preparing"],\r\n #lssstat-root #lssstat-batch-progress[data-phase="aborted"] {--batch-color:var(--muted);}\r\n #lssstat-root .batch-progress-head {\r\n   display:flex;\r\n   justify-content:space-between;\r\n   align-items:baseline;\r\n   flex-wrap:wrap;\r\n   gap:2px 10px;\r\n   font-weight:600;\r\n }\r\n #lssstat-root #lssstat-batch-count {white-space:nowrap;font-variant-numeric:tabular-nums;}\r\n #lssstat-root #lssstat-batch-bar {\r\n   appearance:none;\r\n   display:block;\r\n   width:100%;\r\n   height:7px;\r\n   border:0;\r\n   border-radius:999px;\r\n   overflow:hidden;\r\n   background:var(--line);\r\n   color:var(--batch-color);\r\n }\r\n #lssstat-root #lssstat-batch-bar::-webkit-progress-bar {background:var(--line);}\r\n #lssstat-root #lssstat-batch-bar::-webkit-progress-value {background:var(--batch-color);border-radius:999px;}\r\n #lssstat-root #lssstat-batch-bar::-moz-progress-bar {background:var(--batch-color);border-radius:999px;}\r\n #lssstat-root .batch-progress-details {display:flex;flex-wrap:wrap;gap:2px 10px;color:var(--muted);}\r\n #lssstat-root #lssstat-batch-changed {color:var(--batch-ok);}\r\n #lssstat-root #lssstat-batch-progress[data-phase="error"] #lssstat-batch-errors {color:var(--batch-error);}\r\n\r\n #lssstat-root .body {\r\n   flex:1!important;\r\n   min-height:0!important;\r\n   overflow:auto!important;\r\n   padding:16px 18px!important;\r\n   background:var(--bg)!important;\r\n   color:var(--text)!important;\r\n }\r\n\r\n #lssstat-root .notice {\r\n   padding:10px 13px!important;\r\n   background:var(--notice)!important;\r\n   color:var(--text)!important;\r\n   border:1px solid var(--line)!important;\r\n   border-radius:8px!important;\r\n   margin:0 0 12px!important;\r\n   font-size:16px!important;\r\n }\r\n\r\n #lssstat-root .error {\r\n   border-color:#d24f5b!important;\r\n }\r\n\r\n #lssstat-root .muted {\r\n   color:var(--muted)!important;\r\n }\r\n\r\n #lssstat-root .metrics {\r\n   display:grid!important;\r\n   grid-template-columns:\r\n     repeat(auto-fit,minmax(175px,1fr))!important;\r\n   gap:12px!important;\r\n   margin:12px 0 20px!important;\r\n }\r\n\r\n #lssstat-root .metric,\r\n #lssstat-root .chart {\r\n   background:var(--panel)!important;\r\n   color:var(--text)!important;\r\n   border:1px solid var(--line)!important;\r\n   border-radius:11px!important;\r\n   padding:15px!important;\r\n }\r\n\r\n #lssstat-root .metric strong {\r\n   display:block!important;\r\n   font-size:29px!important;\r\n   color:var(--text)!important;\r\n }\r\n\r\n #lssstat-root .tablebox {\r\n   width:100%!important;\r\n   overflow-x:auto!important;\r\n   border:1px solid var(--line)!important;\r\n   border-radius:9px!important;\r\n }\r\n\r\n #lssstat-root table {\r\n   width:100%!important;\r\n   border-collapse:collapse!important;\r\n   table-layout:fixed!important;\r\n   color:var(--text)!important;\r\n   background:var(--panel)!important;\r\n }\r\n\r\n #lssstat-root th,\r\n #lssstat-root td {\r\n   padding:9px 12px!important;\r\n   border-bottom:1px solid var(--line)!important;\r\n   color:var(--text)!important;\r\n   vertical-align:top!important;\r\n   font-size:18px!important;\r\n   overflow-wrap:anywhere!important;\r\n }\r\n\r\n #lssstat-root th {\r\n   background:var(--head)!important;\r\n   text-align:left!important;\r\n }\r\n\r\n #lssstat-root tr:nth-child(even) td {\r\n   background:var(--alt)!important;\r\n }\r\n\r\n #lssstat-root tr:hover td {\r\n   background:var(--hover)!important;\r\n }\r\n\r\n #lssstat-root .num {\r\n   text-align:right!important;\r\n   white-space:nowrap!important;\r\n   font-variant-numeric:tabular-nums!important;\r\n }\r\n\r\n #lssstat-root .linkbtn {\r\n   border:0!important;\r\n   min-height:0!important;\r\n   padding:0!important;\r\n   background:transparent!important;\r\n   color:var(--link)!important;\r\n   font-size:18px!important;\r\n   text-decoration:underline!important;\r\n }\r\n\r\n #lssstat-root a,\r\n #lssstat-root summary {\r\n   color:var(--link)!important;\r\n   cursor:pointer!important;\r\n }\r\n\r\n #lssstat-root .subrow td {\r\n   font-size:18px!important;\r\n   color:var(--muted)!important;\r\n }\r\n\r\n #lssstat-root .indent {\r\n   padding-left:30px!important;\r\n }\r\n\r\n #lssstat-root .pager {\r\n   display:flex!important;\r\n   gap:12px!important;\r\n   align-items:center!important;\r\n   justify-content:center!important;\r\n   margin:15px!important;\r\n }\r\n\r\n #lssstat-root .charts {\r\n   display:grid!important;\r\n   grid-template-columns:\r\n     repeat(auto-fit,minmax(410px,1fr))!important;\r\n   gap:14px!important;\r\n   margin:15px 0!important;\r\n }\r\n\r\n #lssstat-root .chartrow {\r\n   display:flex!important;\r\n   gap:16px!important;\r\n   align-items:center!important;\r\n   flex-wrap:wrap!important;\r\n }\r\n\r\n #lssstat-root .legend {\r\n   flex:1!important;\r\n   min-width:170px!important;\r\n   max-height:300px!important;\r\n   overflow:auto!important;\r\n }\r\n\r\n #lssstat-root .legenditem {\r\n   display:flex!important;\r\n   gap:8px!important;\r\n   align-items:flex-start!important;\r\n   margin:5px 0!important;\r\n   font-size:14px!important;\r\n   cursor:pointer!important;\r\n   padding:3px!important;\r\n   border-radius:5px!important;\r\n }\r\n\r\n #lssstat-root .legenditem.active {\r\n   background:var(--hover)!important;\r\n   font-weight:700!important;\r\n }\r\n\r\n #lssstat-root .swatch {\r\n   width:11px!important;\r\n   height:11px!important;\r\n   min-width:11px!important;\r\n   margin-top:5px!important;\r\n   border-radius:3px!important;\r\n }\r\n\r\n #lssstat-root .pie {\r\n   width:220px!important;\r\n   height:220px!important;\r\n   flex:none!important;\r\n   overflow:visible!important;\r\n }\r\n\r\n #lssstat-root .pie-segment {\r\n   cursor:pointer!important;\r\n   transition:transform .12s ease,\r\n     opacity .12s ease!important;\r\n   transform-box:fill-box!important;\r\n   transform-origin:center!important;\r\n }\r\n\r\n #lssstat-root .pie-segment.active {\r\n   transform:scale(1.035)!important;\r\n   filter:brightness(1.16)!important;\r\n   stroke:var(--panel)!important;\r\n   stroke-width:2px!important;\r\n }\r\n\r\n /* ==========================================\r\n   AUSBAUSTUFEN\r\n   ========================================== */\r\n\r\n#lssstat-root .level-info {\r\n    min-width: 65px !important;\r\n    max-width: 120px !important;\r\n}\r\n\r\n#lssstat-root .level-text {\r\n    font-size: 15px !important;\r\n    font-weight: 600 !important;\r\n    white-space: nowrap !important;\r\n}\r\n\r\n#lssstat-root .level-track {\r\n    width: 100% !important;\r\n    height: 6px !important;\r\n    margin-top: 5px !important;\r\n    background: var(--line) !important;\r\n    border-radius: 4px !important;\r\n    overflow: hidden !important;\r\n}\r\n\r\n#lssstat-root .level-fill {\r\n    height: 100% !important;\r\n    background: var(--red) !important;\r\n    border-radius: 4px !important;\r\n}\r\n\r\n#lssstat-root .level-fill.complete {\r\n    background: #47986c !important;\r\n}\r\n /* ==========================================\r\n   PERSONALVERWALTUNG\r\n   ========================================== */\r\n\r\n#lssstat-root .personnel-defaults {\r\n    border: 1px solid var(--line) !important;\r\n    background: var(--panel) !important;\r\n    border-radius: 9px !important;\r\n    padding: 12px 15px !important;\r\n    margin: 12px 0 !important;\r\n}\r\n\r\n#lssstat-root .personnel-defaults summary {\r\n    font-size: 16px !important;\r\n    font-weight: 600 !important;\r\n    cursor: pointer !important;\r\n    user-select: none !important;\r\n}\r\n\r\n#lssstat-root .personnel-defaults-content {\r\n    margin-top: 15px !important;\r\n}\r\n\r\n#lssstat-root .personnel-defaults-table {\r\n    max-width: 700px !important;\r\n}\r\n\r\n#lssstat-root .personnel-defaults-table td {\r\n    vertical-align: middle !important;\r\n    padding: 6px 12px !important;\r\n    font-size: 16px !important;\r\n}\r\n\r\n#lssstat-root .personnel-defaults-table input {\r\n    width: 110px !important;\r\n}\r\n\r\n#lssstat-root .personnel-defaults-footer {\r\n    display: flex !important;\r\n    align-items: center !important;\r\n    flex-wrap: wrap !important;\r\n    gap: 12px !important;\r\n    margin-top: 12px !important;\r\n}\r\n\r\n#lssstat-root .lssstat-personnel-table {\r\n    min-width: 1100px !important;\r\n}\r\n\r\n#lssstat-root .lssstat-personnel-table td {\r\n    vertical-align: middle !important;\r\n}\r\n\r\n#lssstat-root .lssstat-personnel-table .actions {\r\n    flex-wrap: wrap !important;\r\n}\r\n\r\n#lssstat-root .lssstat-personnel-table .actions button {\r\n    font-size: 14px !important;\r\n    padding: 5px 9px !important;\r\n}\r\n\r\n #lssstat-root .chart-focus {\r\n   margin-top:10px!important;\r\n   min-height:25px!important;\r\n   font-size:14px!important;\r\n   color:var(--text)!important;\r\n }\r\n\r\n #lssstat-root .stat {\r\n   display:inline-block!important;\r\n   padding:3px 7px!important;\r\n   background:var(--head)!important;\r\n   color:var(--text)!important;\r\n   border-radius:5px!important;\r\n   font-size:18px!important;\r\n }\r\n\r\n #lssstat-root .actionline {\r\n   display:flex!important;\r\n   gap:8px!important;\r\n   align-items:center!important;\r\n   flex-wrap:wrap!important;\r\n }\r\n\r\n #lssstat-root .danger {\r\n   border-color:#a82d39!important;\r\n   color:#f08088!important;\r\n }\r\n\r\n #lssstat-root .actions {\r\n    display: flex !important;\r\n    gap: 8px !important;\r\n    align-items: center !important;\r\n    flex-wrap: nowrap !important;\r\n}\r\n\r\n #lssstat-root .confirmbox {\r\n   border:2px solid #b8242e!important;\r\n   padding:14px!important;\r\n   border-radius:10px!important;\r\n   margin:12px 0!important;\r\n   background:var(--panel)!important;\r\n }\r\n /* Breite Wachenliste mit horizontalem Scrollen */\r\n\r\n#lssstat-root .tablebox:has(\r\n    table.lssstat-stations-table\r\n) table {\r\n    min-width: 1250px !important;\r\n}\r\n\r\n @media(max-width:700px) {\r\n   #lssstat-root {\r\n     inset:0!important;\r\n     border-radius:0!important;\r\n   }\r\n\r\n   #lssstat-root .charts {\r\n     grid-template-columns:1fr!important;\r\n   }\r\n\r\n   #lssstat-root .body {\r\n     padding:10px!important;\r\n   }\r\n\r\n   #lssstat-root table {\r\n     min-width:650px!important;\r\n   }\r\n }\r\n\r\n/* Shared sortable headers (both editions). */\r\n#lssstat-root th button.lssstat-sort-header {\r\n    display: inline-flex !important;\r\n    min-height: 0 !important;\r\n    align-items: center !important;\r\n    gap: 5px !important;\r\n    background: transparent !important;\r\n    border: 0 !important;\r\n    box-shadow: none !important;\r\n    padding: 0 !important;\r\n    margin: 0 !important;\r\n    color: inherit !important;\r\n    font: inherit !important;\r\n    text-align: inherit !important;\r\n    cursor: pointer !important;\r\n    white-space: normal !important;\r\n}\r\n#lssstat-root .lssstat-sort-arrow { color: var(--muted); flex-shrink: 0; }\r\n#lssstat-root th button.lssstat-sort-header.selected,\r\n#lssstat-root th button.lssstat-sort-header:hover,\r\n#lssstat-root th button.lssstat-sort-header.selected .lssstat-sort-arrow {\r\n    color: var(--link) !important;\r\n}\r\n#lssstat-root th button.lssstat-sort-header:focus-visible { outline: 2px solid var(--link) !important; }\r\n';
+  var styles_default = `\r
+ #lssstat-launcher {\r
+   display:block!important;\r
+   position:static!important;\r
+   padding:15px!important;\r
+   margin:0!important;\r
+   background:transparent!important;\r
+   color:white!important;\r
+   border:0!important;\r
+   box-shadow:none!important;\r
+   font:14px system-ui!important;\r
+   cursor:pointer!important;\r
+ }\r
+\r
+ #lssstat-launcher:hover {\r
+   background:#0002!important;\r
+ }\r
+\r
+ #lssstat-nav-item.lssstat-fallback {\r
+   position:fixed!important;\r
+   left:18px!important;\r
+   bottom:18px!important;\r
+   z-index:2147483600!important;\r
+   background:#b8242e!important;\r
+   border-radius:9px!important;\r
+   list-style:none!important;\r
+ }\r
+\r
+ #lssstat-root {\r
+   --bg:#14181e;\r
+   --panel:#202630;\r
+   --alt:#252c36;\r
+   --head:#363f4b;\r
+   --text:#f0f3f6;\r
+   --muted:#afbac7;\r
+   --line:#414955;\r
+   --input:#292f39;\r
+   --link:#ffa0a5;\r
+   --hover:#343d49;\r
+   --notice:#262d37;\r
+   --red:#b8242e;\r
+\r
+   position:fixed!important;\r
+   inset:3vh 3vw!important;\r
+   z-index:2147483601!important;\r
+   display:none;\r
+   flex-direction:column!important;\r
+   overflow:hidden!important;\r
+   border-radius:14px!important;\r
+   border:1px solid var(--line)!important;\r
+   background:var(--bg)!important;\r
+   color:var(--text)!important;\r
+   font:16px/1.5 system-ui,sans-serif!important;\r
+   box-shadow:0 20px 70px #000b!important;\r
+   color-scheme:dark!important;\r
+ }\r
+\r
+ #lssstat-root[data-theme=light] {\r
+   --bg:#f3f5f8;\r
+   --panel:#fff;\r
+   --alt:#f5f7fa;\r
+   --head:#e5e9ee;\r
+   --text:#202631;\r
+   --muted:#64717e;\r
+   --line:#d3dbe5;\r
+   --input:#fff;\r
+   --link:#a6212e;\r
+   --hover:#e9edf2;\r
+   --notice:#e8edf3;\r
+   color-scheme:light!important;\r
+ }\r
+\r
+ #lssstat-root * {\r
+   box-sizing:border-box!important;\r
+ }\r
+\r
+ #lssstat-root header {\r
+   display:flex!important;\r
+   align-items:center!important;\r
+   justify-content:space-between!important;\r
+   gap:10px!important;\r
+   flex-wrap:wrap!important;\r
+   padding:12px 18px!important;\r
+   background:linear-gradient(\r
+     100deg,#b8242e,#751722\r
+   )!important;\r
+   color:white!important;\r
+ }\r
+\r
+ #lssstat-root h2 {\r
+   font:700 21px system-ui!important;\r
+   color:white!important;\r
+   margin:0!important;\r
+ }\r
+\r
+ #lssstat-root h3 {\r
+   font-size:21px!important;\r
+   color:var(--text)!important;\r
+   margin:15px 0 10px!important;\r
+ }\r
+\r
+ #lssstat-root button,\r
+ #lssstat-root input,\r
+ #lssstat-root select {\r
+   font:inherit!important;\r
+   min-height:34px!important;\r
+   border:1px solid var(--line)!important;\r
+   border-radius:7px!important;\r
+   padding:7px 10px!important;\r
+   background:var(--input)!important;\r
+   color:var(--text)!important;\r
+ }\r
+\r
+ #lssstat-root button {\r
+   cursor:pointer!important;\r
+   font-weight:600!important;\r
+ }\r
+ #lssstat-root button.lssstat-detail-btn {\r
+    min-height: 26px !important;\r
+    padding: 3px 9px !important;\r
+    margin-left: 12px !important;\r
+    font-size: 13px !important;\r
+    font-weight: 500 !important;\r
+    color: var(--muted) !important;\r
+    background: var(--panel) !important;\r
+    border: 1px solid var(--line) !important;\r
+}\r
+\r
+#lssstat-root button.lssstat-detail-btn:hover {\r
+    color: var(--text) !important;\r
+    border-color: var(--link) !important;\r
+}\r
+\r
+  /* ==========================================\r
+     STATUSBUTTONS – AKTIV / INAKTIV\r
+     ========================================== */\r
+\r
+  #lssstat-root button.lssstat-status-active {\r
+    background: rgba(63, 142, 106, 0.18) !important;\r
+    border: 1px solid rgba(95, 170, 130, 0.48) !important;\r
+    color: #91d5aa !important;\r
+    font-weight: 600 !important;\r
+    min-width: 92px !important;\r
+    transition: background .15s ease, border-color .15s ease !important;\r
+  }\r
+\r
+  #lssstat-root button.lssstat-status-inactive {\r
+    background: rgba(184, 91, 94, 0.18) !important;\r
+    border: 1px solid rgba(200, 110, 115, 0.48) !important;\r
+    color: #eba0a4 !important;\r
+    font-weight: 600 !important;\r
+    min-width: 92px !important;\r
+    transition: background .15s ease, border-color .15s ease !important;\r
+  }\r
+\r
+  #lssstat-root button.lssstat-status-active:hover:not(:disabled) {\r
+    background: rgba(63, 142, 106, 0.30) !important;\r
+    border-color: #73b791 !important;\r
+  }\r
+\r
+  #lssstat-root button.lssstat-status-inactive:hover:not(:disabled) {\r
+    background: rgba(184, 91, 94, 0.30) !important;\r
+    border-color: #d18b90 !important;\r
+  }\r
+\r
+  /* Angepasste Farben für den Light Mode */\r
+\r
+  #lssstat-root[data-theme=light] button.lssstat-status-active {\r
+    background: #e1f1e7 !important;\r
+    border-color: #a5cbb3 !important;\r
+    color: #276b46 !important;\r
+  }\r
+\r
+  #lssstat-root[data-theme=light] button.lssstat-status-inactive {\r
+    background: #f8e6e7 !important;\r
+    border-color: #dbafb2 !important;\r
+    color: #97454c !important;\r
+  }\r
+\r
+\r
+ #lssstat-root button:disabled {\r
+   opacity:.42!important;\r
+   cursor:default!important;\r
+ }\r
+\r
+ #lssstat-root button:hover:not(:disabled) {\r
+   border-color:#df6870!important;\r
+   background:var(--hover)!important;\r
+ }\r
+\r
+ #lssstat-root button.primary,\r
+ #lssstat-root .tabs button.active {\r
+   background:var(--red)!important;\r
+   border-color:#e45760!important;\r
+   color:white!important;\r
+ }\r
+\r
+ #lssstat-root .toolbar,\r
+ #lssstat-root .tabs {\r
+   display:flex!important;\r
+   gap:8px!important;\r
+   flex-wrap:wrap!important;\r
+   align-items:center!important;\r
+   padding:10px 17px!important;\r
+   background:var(--panel)!important;\r
+   border-bottom:1px solid var(--line)!important;\r
+ }\r
+\r
+ /* Zentraler Fortschritt für bestätigte Massenaktionen */\r
+ #lssstat-root #lssstat-batch-progress {\r
+   flex:1 1 270px;\r
+   max-width:540px;\r
+   min-width:0;\r
+   display:grid;\r
+   gap:3px;\r
+   font-size:12px;\r
+   line-height:1.35;\r
+   color:var(--text);\r
+   --batch-color:#d5a848;\r
+   --batch-ok:#91d5aa;\r
+   --batch-error:#ee858b;\r
+ }\r
+ #lssstat-root #lssstat-batch-progress[hidden],\r
+ #lssstat-root #lssstat-progress[hidden] {display:none!important;}\r
+ #lssstat-root[data-theme=light] #lssstat-batch-progress {\r
+   --batch-ok:#247344;\r
+   --batch-error:#ad2632;\r
+ }\r
+ #lssstat-root #lssstat-batch-progress[data-phase="done"] {--batch-color:var(--batch-ok);}\r
+ #lssstat-root #lssstat-batch-progress[data-phase="error"] {--batch-color:var(--batch-error);}\r
+ #lssstat-root #lssstat-batch-progress[data-phase="preparing"],\r
+ #lssstat-root #lssstat-batch-progress[data-phase="aborted"] {--batch-color:var(--muted);}\r
+ #lssstat-root .batch-progress-head {\r
+   display:flex;\r
+   justify-content:space-between;\r
+   align-items:baseline;\r
+   flex-wrap:wrap;\r
+   gap:2px 10px;\r
+   font-weight:600;\r
+ }\r
+ #lssstat-root #lssstat-batch-count {white-space:nowrap;font-variant-numeric:tabular-nums;}\r
+ #lssstat-root #lssstat-batch-bar {\r
+   appearance:none;\r
+   display:block;\r
+   width:100%;\r
+   height:7px;\r
+   border:0;\r
+   border-radius:999px;\r
+   overflow:hidden;\r
+   background:var(--line);\r
+   color:var(--batch-color);\r
+ }\r
+ #lssstat-root #lssstat-batch-bar::-webkit-progress-bar {background:var(--line);}\r
+ #lssstat-root #lssstat-batch-bar::-webkit-progress-value {background:var(--batch-color);border-radius:999px;}\r
+ #lssstat-root #lssstat-batch-bar::-moz-progress-bar {background:var(--batch-color);border-radius:999px;}\r
+ #lssstat-root .batch-progress-details {display:flex;flex-wrap:wrap;gap:2px 10px;color:var(--muted);}\r
+ #lssstat-root #lssstat-batch-changed {color:var(--batch-ok);}\r
+ #lssstat-root #lssstat-batch-progress[data-phase="error"] #lssstat-batch-errors {color:var(--batch-error);}\r
+\r
+ #lssstat-root .body {\r
+   flex:1!important;\r
+   min-height:0!important;\r
+   overflow:auto!important;\r
+   padding:16px 18px!important;\r
+   background:var(--bg)!important;\r
+   color:var(--text)!important;\r
+ }\r
+\r
+ #lssstat-root .notice {\r
+   padding:10px 13px!important;\r
+   background:var(--notice)!important;\r
+   color:var(--text)!important;\r
+   border:1px solid var(--line)!important;\r
+   border-radius:8px!important;\r
+   margin:0 0 12px!important;\r
+   font-size:16px!important;\r
+ }\r
+\r
+ #lssstat-root .error {\r
+   border-color:#d24f5b!important;\r
+ }\r
+\r
+ #lssstat-root .muted {\r
+   color:var(--muted)!important;\r
+ }\r
+\r
+ #lssstat-root .metrics {\r
+   display:grid!important;\r
+   grid-template-columns:\r
+     repeat(auto-fit,minmax(175px,1fr))!important;\r
+   gap:12px!important;\r
+   margin:12px 0 20px!important;\r
+ }\r
+\r
+ #lssstat-root .metric,\r
+ #lssstat-root .chart {\r
+   background:var(--panel)!important;\r
+   color:var(--text)!important;\r
+   border:1px solid var(--line)!important;\r
+   border-radius:11px!important;\r
+   padding:15px!important;\r
+ }\r
+\r
+ #lssstat-root .metric strong {\r
+   display:block!important;\r
+   font-size:29px!important;\r
+   color:var(--text)!important;\r
+ }\r
+\r
+ #lssstat-root .tablebox {\r
+   width:100%!important;\r
+   overflow-x:auto!important;\r
+   border:1px solid var(--line)!important;\r
+   border-radius:9px!important;\r
+ }\r
+\r
+ #lssstat-root table {\r
+   width:100%!important;\r
+   border-collapse:collapse!important;\r
+   table-layout:fixed!important;\r
+   color:var(--text)!important;\r
+   background:var(--panel)!important;\r
+ }\r
+\r
+ #lssstat-root th,\r
+ #lssstat-root td {\r
+   padding:9px 12px!important;\r
+   border-bottom:1px solid var(--line)!important;\r
+   color:var(--text)!important;\r
+   vertical-align:top!important;\r
+   font-size:18px!important;\r
+   overflow-wrap:anywhere!important;\r
+ }\r
+\r
+ #lssstat-root th {\r
+   background:var(--head)!important;\r
+   text-align:left!important;\r
+ }\r
+\r
+ #lssstat-root tr:nth-child(even) td {\r
+   background:var(--alt)!important;\r
+ }\r
+\r
+ #lssstat-root tr:hover td {\r
+   background:var(--hover)!important;\r
+ }\r
+\r
+ #lssstat-root .num {\r
+   text-align:right!important;\r
+   white-space:nowrap!important;\r
+   font-variant-numeric:tabular-nums!important;\r
+ }\r
+\r
+ #lssstat-root .linkbtn {\r
+   border:0!important;\r
+   min-height:0!important;\r
+   padding:0!important;\r
+   background:transparent!important;\r
+   color:var(--link)!important;\r
+   font-size:18px!important;\r
+   text-decoration:underline!important;\r
+ }\r
+\r
+ #lssstat-root a,\r
+ #lssstat-root summary {\r
+   color:var(--link)!important;\r
+   cursor:pointer!important;\r
+ }\r
+\r
+ #lssstat-root .subrow td {\r
+   font-size:18px!important;\r
+   color:var(--muted)!important;\r
+ }\r
+\r
+ #lssstat-root .indent {\r
+   padding-left:30px!important;\r
+ }\r
+\r
+ #lssstat-root .pager {\r
+   display:flex!important;\r
+   gap:12px!important;\r
+   align-items:center!important;\r
+   justify-content:center!important;\r
+   margin:15px!important;\r
+ }\r
+\r
+ #lssstat-root .charts {\r
+   display:grid!important;\r
+   grid-template-columns:\r
+     repeat(auto-fit,minmax(410px,1fr))!important;\r
+   gap:14px!important;\r
+   margin:15px 0!important;\r
+ }\r
+\r
+ #lssstat-root .chartrow {\r
+   display:flex!important;\r
+   gap:16px!important;\r
+   align-items:center!important;\r
+   flex-wrap:wrap!important;\r
+ }\r
+\r
+ #lssstat-root .legend {\r
+   flex:1!important;\r
+   min-width:170px!important;\r
+   max-height:300px!important;\r
+   overflow:auto!important;\r
+ }\r
+\r
+ #lssstat-root .legenditem {\r
+   display:flex!important;\r
+   gap:8px!important;\r
+   align-items:flex-start!important;\r
+   margin:5px 0!important;\r
+   font-size:14px!important;\r
+   cursor:pointer!important;\r
+   padding:3px!important;\r
+   border-radius:5px!important;\r
+ }\r
+\r
+ #lssstat-root .legenditem.active {\r
+   background:var(--hover)!important;\r
+   font-weight:700!important;\r
+ }\r
+\r
+ #lssstat-root .swatch {\r
+   width:11px!important;\r
+   height:11px!important;\r
+   min-width:11px!important;\r
+   margin-top:5px!important;\r
+   border-radius:3px!important;\r
+ }\r
+\r
+ #lssstat-root .pie {\r
+   width:220px!important;\r
+   height:220px!important;\r
+   flex:none!important;\r
+   overflow:visible!important;\r
+ }\r
+\r
+ #lssstat-root .pie-segment {\r
+   cursor:pointer!important;\r
+   transition:transform .12s ease,\r
+     opacity .12s ease!important;\r
+   transform-box:fill-box!important;\r
+   transform-origin:center!important;\r
+ }\r
+\r
+ #lssstat-root .pie-segment.active {\r
+   transform:scale(1.035)!important;\r
+   filter:brightness(1.16)!important;\r
+   stroke:var(--panel)!important;\r
+   stroke-width:2px!important;\r
+ }\r
+\r
+ /* ==========================================\r
+   AUSBAUSTUFEN\r
+   ========================================== */\r
+\r
+#lssstat-root .level-info {\r
+    min-width: 65px !important;\r
+    max-width: 120px !important;\r
+}\r
+\r
+#lssstat-root .level-text {\r
+    font-size: 15px !important;\r
+    font-weight: 600 !important;\r
+    white-space: nowrap !important;\r
+}\r
+\r
+#lssstat-root .level-track {\r
+    width: 100% !important;\r
+    height: 6px !important;\r
+    margin-top: 5px !important;\r
+    background: var(--line) !important;\r
+    border-radius: 4px !important;\r
+    overflow: hidden !important;\r
+}\r
+\r
+#lssstat-root .level-fill {\r
+    height: 100% !important;\r
+    background: var(--red) !important;\r
+    border-radius: 4px !important;\r
+}\r
+\r
+#lssstat-root .level-fill.complete {\r
+    background: #47986c !important;\r
+}\r
+ /* ==========================================\r
+   PERSONALVERWALTUNG\r
+   ========================================== */\r
+\r
+#lssstat-root .personnel-defaults {\r
+    border: 1px solid var(--line) !important;\r
+    background: var(--panel) !important;\r
+    border-radius: 9px !important;\r
+    padding: 12px 15px !important;\r
+    margin: 12px 0 !important;\r
+}\r
+\r
+#lssstat-root .personnel-defaults summary {\r
+    font-size: 16px !important;\r
+    font-weight: 600 !important;\r
+    cursor: pointer !important;\r
+    user-select: none !important;\r
+}\r
+\r
+#lssstat-root .personnel-defaults-content {\r
+    margin-top: 15px !important;\r
+}\r
+\r
+#lssstat-root .personnel-defaults-table {\r
+    max-width: 700px !important;\r
+}\r
+\r
+#lssstat-root .personnel-defaults-table td {\r
+    vertical-align: middle !important;\r
+    padding: 6px 12px !important;\r
+    font-size: 16px !important;\r
+}\r
+\r
+#lssstat-root .personnel-defaults-table input {\r
+    width: 110px !important;\r
+}\r
+\r
+#lssstat-root .personnel-defaults-footer {\r
+    display: flex !important;\r
+    align-items: center !important;\r
+    flex-wrap: wrap !important;\r
+    gap: 12px !important;\r
+    margin-top: 12px !important;\r
+}\r
+\r
+#lssstat-root .lssstat-personnel-table {\r
+    min-width: 1100px !important;\r
+}\r
+\r
+#lssstat-root .lssstat-personnel-table td {\r
+    vertical-align: middle !important;\r
+}\r
+\r
+#lssstat-root .lssstat-personnel-table .actions {\r
+    flex-wrap: wrap !important;\r
+}\r
+\r
+#lssstat-root .lssstat-personnel-table .actions button {\r
+    font-size: 14px !important;\r
+    padding: 5px 9px !important;\r
+}\r
+\r
+ #lssstat-root .chart-focus {\r
+   margin-top:10px!important;\r
+   min-height:25px!important;\r
+   font-size:14px!important;\r
+   color:var(--text)!important;\r
+ }\r
+\r
+ #lssstat-root .stat {\r
+   display:inline-block!important;\r
+   padding:3px 7px!important;\r
+   background:var(--head)!important;\r
+   color:var(--text)!important;\r
+   border-radius:5px!important;\r
+   font-size:18px!important;\r
+ }\r
+\r
+ #lssstat-root .actionline {\r
+   display:flex!important;\r
+   gap:8px!important;\r
+   align-items:center!important;\r
+   flex-wrap:wrap!important;\r
+ }\r
+\r
+ #lssstat-root .danger {\r
+   border-color:#a82d39!important;\r
+   color:#f08088!important;\r
+ }\r
+\r
+ #lssstat-root .actions {\r
+    display: flex !important;\r
+    gap: 8px !important;\r
+    align-items: center !important;\r
+    flex-wrap: nowrap !important;\r
+}\r
+\r
+ #lssstat-root .confirmbox {\r
+   border:2px solid #b8242e!important;\r
+   padding:14px!important;\r
+   border-radius:10px!important;\r
+   margin:12px 0!important;\r
+   background:var(--panel)!important;\r
+ }\r
+ /* Breite Wachenliste mit horizontalem Scrollen */\r
+\r
+#lssstat-root .tablebox:has(\r
+    table.lssstat-stations-table\r
+) table {\r
+    min-width: 1250px !important;\r
+}\r
+\r
+ @media(max-width:700px) {\r
+   #lssstat-root {\r
+     inset:0!important;\r
+     border-radius:0!important;\r
+   }\r
+\r
+   #lssstat-root .charts {\r
+     grid-template-columns:1fr!important;\r
+   }\r
+\r
+   #lssstat-root .body {\r
+     padding:10px!important;\r
+   }\r
+\r
+   #lssstat-root table {\r
+     min-width:650px!important;\r
+   }\r
+ }\r
+\r
+/* Shared sortable headers (both editions). */\r
+#lssstat-root th button.lssstat-sort-header {\r
+    display: inline-flex !important;\r
+    min-height: 0 !important;\r
+    align-items: center !important;\r
+    gap: 5px !important;\r
+    background: transparent !important;\r
+    border: 0 !important;\r
+    box-shadow: none !important;\r
+    padding: 0 !important;\r
+    margin: 0 !important;\r
+    color: inherit !important;\r
+    font: inherit !important;\r
+    text-align: inherit !important;\r
+    cursor: pointer !important;\r
+    white-space: normal !important;\r
+}\r
+#lssstat-root .lssstat-sort-arrow { color: var(--muted); flex-shrink: 0; }\r
+#lssstat-root th button.lssstat-sort-header.selected,\r
+#lssstat-root th button.lssstat-sort-header:hover,\r
+#lssstat-root th button.lssstat-sort-header.selected .lssstat-sort-arrow {\r
+    color: var(--link) !important;\r
+}\r
+#lssstat-root th button.lssstat-sort-header:focus-visible { outline: 2px solid var(--link) !important; }\r
+\r
+/* Personalzuweisung: nur im Verwaltungs-Tab sichtbar. */\r
+#lssstat-root #lssstat-assignment-settings input.assignment-switch {\r
+    appearance: none !important;\r
+    -webkit-appearance: none !important;\r
+    display: inline-block !important;\r
+    position: relative !important;\r
+    width: 42px !important;\r
+    height: 24px !important;\r
+    min-height: 24px !important;\r
+    padding: 0 !important;\r
+    border-radius: 20px !important;\r
+    background: var(--head) !important;\r
+    vertical-align: middle !important;\r
+    cursor: pointer !important;\r
+}\r
+#lssstat-root #lssstat-assignment-settings input.assignment-switch::after {\r
+    content: '';\r
+    position: absolute;\r
+    top: 3px;\r
+    left: 3px;\r
+    width: 16px;\r
+    height: 16px;\r
+    border-radius: 50%;\r
+    background: #fff;\r
+    transition: transform .15s ease;\r
+}\r
+#lssstat-root #lssstat-assignment-settings input.assignment-switch:checked {\r
+    background: var(--red) !important;\r
+}\r
+#lssstat-root #lssstat-assignment-settings input.assignment-switch:checked::after {\r
+    transform: translateX(18px);\r
+}\r
+#lssstat-root #lssstat-assignment-settings input:disabled {\r
+    opacity: .45 !important;\r
+    cursor: not-allowed !important;\r
+}\r
+#lssstat-root #lssstat-assignment-settings input[type=number] {\r
+    width: 100% !important;\r
+    max-width: 130px !important;\r
+}\r
+`;
 
   // src/entries/statistics.js
   startApp({ css: styles_default });

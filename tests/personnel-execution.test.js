@@ -40,7 +40,7 @@ function fakeDoc({capacity=3,assigned=['1'],wrongLink=false,disabled=false,metho
     const rows=['1','2','3'].map(id=>{
         const attrs={getAttribute:()=>id};
         const btn={classList:{contains:()=>disabled},getAttribute:k=>k==='href'?`/vehicles/10/zuweisungDo/${wrongLink?'9':id}`:k==='data-method'?method:null};
-        return {hasAttribute:()=>false,querySelectorAll:s=>s==='[personal_id]'?[attrs]:s==='.btn-assigned'&&assigned.includes(id)?[attrs]:s==='a.btn-success'&&!assigned.includes(id)?[btn]:[]};
+        return {hasAttribute:()=>false,querySelectorAll:s=>s==='[personal_id]'?[attrs]:s==='.btn-assigned'&&assigned.includes(id)?[attrs]:s==='a.btn-success'&&!assigned.includes(id)||s==='a.btn-assigned'&&assigned.includes(id)?[btn]:[]};
     });
     const table={querySelectorAll:s=>s==='tbody tr'?rows:s==='.btn-assigned'?assigned.map(()=>({})):[]};
     return {querySelector:s=>s==='#personal_table'?table:s==='#count_personal'?{parentElement:{textContent:`Max. Personenzahl: ${capacity} Zugewiesenes Personal: 0`}}:null};
@@ -79,10 +79,31 @@ test('POST-Timeout trotz erfolgreicher Bindung: bestätigen, dann stoppen statt 
     await assert.rejects(executeVehiclePlan(plan,crew,io,{onConfirmed:x=>updates.push(x)}),/Bindung bestätigt/);
     assert.deepEqual(updates,[{id:'2',count:2}]);assert.deepEqual(calls,['read','POST 2','read']);
 });
-test('Abbruch während POST verifiziert laufenden Vorgang, beginnt aber keinen weiteren',async()=>{
+test('Manueller Abbruch während POST beendet das aktuelle Fahrzeug, startet kein weiteres',async()=>{
     const {io,calls}=fixture();let stop=false;const post=io.post;
     io.post=async id=>{await post(id);stop=true;};
-    assert.deepEqual(await executeVehiclePlan(plan,crew,io,{shouldStop:()=>stop}),{confirmed:1,stopped:true});
+    assert.deepEqual(await executeVehiclePlan(plan,crew,io,{shouldStop:()=>stop}),{confirmed:2,stopped:false});
+    assert.deepEqual(calls,['read','POST 2','read','POST 3','read']);
+    const next=fixture();
+    assert.deepEqual(await executeVehiclePlan(plan,crew,next.io,{shouldStop:()=>stop}),{confirmed:0,stopped:true});
+    assert.deepEqual(next.calls,[]);
+});
+test('Manueller Abbruch während erster Live-Prüfung lässt laufendes Fahrzeug fertig werden',async()=>{
+    const {io,calls}=fixture();let stop=false;const read=io.read;
+    io.read=async()=>{const r=await read();stop=true;return r;};
+    assert.deepEqual(await executeVehiclePlan(plan,crew,io,{shouldStop:()=>stop}),{confirmed:2,stopped:false});
+    assert.deepEqual(calls,['read','POST 2','read','POST 3','read']);
+});
+test('Harter Abbruch verifiziert laufenden POST, beginnt aber keinen weiteren',async()=>{
+    const {io,calls}=fixture();let stop=false;const post=io.post;
+    io.post=async id=>{await post(id);stop=true;};
+    assert.deepEqual(await executeVehiclePlan(plan,crew,io,{shouldAbort:()=>stop}),{confirmed:1,stopped:true});
+    assert.deepEqual(calls,['read','POST 2','read']);
+});
+test('Kritischer Fehler hat Vorrang vor manuellem Abbruch',async()=>{
+    const {io,calls}=fixture({noChange:true});let stop=false;const post=io.post;
+    io.post=async id=>{await post(id);stop=true;};
+    await assert.rejects(executeVehiclePlan(plan,crew,io,{shouldStop:()=>stop}),/nicht eindeutig bestätigt/);
     assert.deepEqual(calls,['read','POST 2','read']);
 });
 test('Doppelte Personal-ID und Zielüberschreitung werden vor jeder Abfrage abgewiesen',async()=>{
@@ -91,7 +112,7 @@ test('Doppelte Personal-ID und Zielüberschreitung werden vor jeder Abfrage abge
     await assert.rejects(executeVehiclePlan({...plan,target:2},crew,io),/Ungültig/);
     assert.deepEqual(calls,[]);
 });
-test('Abbruch während Wartezeit vor POST verhindert tatsächlichen Netzwerkzugriff',async()=>{
+test('Harter Abbruch während Wartezeit vor POST verhindert tatsächlichen Netzwerkzugriff',async()=>{
     let stop=false,calls=0;
     const oldFetch=globalThis.fetch;
     globalThis.fetch=async()=>{calls++;throw Error('darf nicht laufen');};
@@ -99,7 +120,7 @@ test('Abbruch während Wartezeit vor POST verhindert tatsächlichen Netzwerkzugr
         const io=vehicleExecutionIO('10',[],'V','test',()=>stop);
         const pending=io.post('/vehicles/10/zuweisungDo/2');
         stop=true;
-        await assert.rejects(pending,/Abbruch/);assert.equal(calls,0);
+        await assert.rejects(pending,e=>e.noWrite===true && /Abbruch/.test(e.message));assert.equal(calls,0);
     } finally {globalThis.fetch=oldFetch;}
 });
 
@@ -170,4 +191,37 @@ test('Direkte Wachenplanung reserviert Personal über Wachengrenzen und stoppt b
     assert.throws(()=>directBuildingTargets([{...plan,id:'11'}],{},reserved),e=>e.stopVerification===true);
     assert.throws(()=>directBuildingTargets([plan,{...plan,id:'11'}],{},new Set()),e=>e.stopVerification===true);
     assert.throws(()=>directBuildingTargets([{...plan,assignments:[{id:'invalid',trainings:[]}]}],{},new Set()),e=>e.stopVerification===true);
+});
+
+test('Sicher nicht gestarteter POST erzeugt keinen unsicheren Cache-Eintrag',async()=>{
+    const {io,calls}=fixture(); let uncertain=0;
+    io.post=async()=>{throw Object.assign(Error('Abbruch'),{noWrite:true});};
+    assert.deepEqual(await executeVehiclePlan(plan,crew,io,{onUncertain:()=>uncertain++}),{confirmed:0,stopped:true});
+    assert.equal(uncertain,0); assert.deepEqual(calls,['read']);
+});
+
+const removalPlan={id:'10',current:3,target:1,status:'complete',assignments:[],removals:[{id:'2',trainings:[]},{id:'3',trainings:[]}]};
+const removalCrew=['1','2','3'].map(id=>({id}));
+function removalFixture({noChange=false,missing=false,postError=false,initial=['1','2','3']}={}) {
+    const assigned=new Set(initial), calls=[];
+    return {calls,io:{read:async()=>{calls.push('read');return {assigned:new Set(assigned),capacity:3,links:new Map(),removalLinks:new Map([...assigned].filter(id=>!missing||id!=='3').map(id=>[id,id]))};},post:async id=>{calls.push('POST '+id);if(!noChange) assigned.delete(id);if(postError) throw Error('Timeout');}}};
+}
+test('Entfernung: nur zugewiesene Links; keine Links bei falschem Pfad',()=>{
+    const persons=['1','2','3'].map(id=>({id,bound:'V'}));
+    const inspect=opts=>inspectAssignmentPage(fakeDoc(opts),'10',persons,'V',origin);
+    assert.deepEqual([...inspect({}).removalLinks],[['1','/vehicles/10/zuweisungDo/1']]);
+    assert.equal(inspect({wrongLink:true}).removalLinks.size,0);
+});
+test('Entfernung: Soll erreichen und manuellen Abbruch erst danach beachten',async()=>{
+    const {io,calls}=removalFixture();let stop=false;const post=io.post;io.post=async id=>{await post(id);stop=true;};const updates=[];
+    assert.equal(executable(removalPlan),true);
+    assert.equal(sameApprovedPlan(removalPlan,{...removalPlan,removals:[{id:'1',trainings:[]},{id:'3',trainings:[]}]}),false);
+    assert.deepEqual(await executeVehiclePlan(removalPlan,removalCrew,io,{shouldStop:()=>stop,onConfirmed:x=>updates.push(x)}),{confirmed:2,stopped:false});
+    assert.deepEqual(calls,['read','POST 2','read','POST 3','read']);assert.deepEqual(updates,[{id:'2',count:2,removed:true},{id:'3',count:1,removed:true}]);
+});
+test('Entfernung: geänderter Iststand oder fehlender Link verhindert jeden POST',async()=>{
+    for(const options of [{initial:['1','2']},{missing:true}]){const {io,calls}=removalFixture(options);await assert.rejects(executeVehiclePlan(removalPlan,removalCrew,io));assert.deepEqual(calls,['read']);}
+});
+test('Entfernung: unbestätigter oder trotz Timeout bestätigter Toggle wird nicht wiederholt',async()=>{
+    for(const options of [{noChange:true},{postError:true}]){const {io,calls}=removalFixture(options);await assert.rejects(executeVehiclePlan(removalPlan,removalCrew,io));assert.deepEqual(calls,['read','POST 2','read']);}
 });

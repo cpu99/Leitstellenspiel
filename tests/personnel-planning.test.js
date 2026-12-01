@@ -96,3 +96,69 @@ test('Wiederholte Ausbildungsplätze bleiben eindeutig und Any-Strategie nach ID
     assert.equal(new Set(r.flatMap(x=>x.assignments.map(p=>p.id))).size,14);
     assert.deepEqual(r[2].assignments.map(p=>p.id),['4','5']);
 });
+
+test('Nur leere Legacy-Gruppen werden auch in der Planung übersprungen',()=>{
+    const f=fixture([[1,2,2]],[p(11),p(12)],[],{skipUntrained:true});
+    for(const tree of [{},{FW:{}},{FW:{},RD:{}}]) {
+        const m={...meta[2],staff:{...meta[2].staff,training:tree},schooling:tree};
+        assert.deepEqual(trainingRules([m]),[]);
+        const [r]=planBuilding(f.rows,f.snapshot,{2:m},f.prefs);
+        assert.equal(r.status,'ignored'); assert.deepEqual(r.assignments,[]);
+    }
+    assert.throws(()=>trainingRules([{staff:{training:{FW:{}}},schooling:{FW:{a:{min:1}}}}]),/Ausbildungsschlüssel/);
+});
+
+
+test('Benannte Nullquote bleibt Ausbildungsregel und wird in der Planung nicht ignoriert',()=>{
+    for (const [type,key] of [[53,'dekon_p'],[64,'gw_wasserrettung']]) {
+        for (const rule of [{min:0},{all:false},{min:0,all:false}]) {
+            const m={staff:{min:1,max:2,training:{FW:{[key]:rule}}}};
+            assert.deepEqual(trainingRules([m]),[{key,all:false,min:1}]);
+            const f=fixture([[1,type,2]],[p(11),p(12,[key])],[],{skipUntrained:true});
+            const [r]=planBuilding(f.rows,f.snapshot,{[type]:m},f.prefs);
+            assert.equal(r.status,'complete');
+            assert.ok(r.assignments.some(a=>a.trainings.includes(key)));
+            const missing=fixture([[1,type,2]],[p(11),p(12)],[],{skipUntrained:true});
+            const [short]=planBuilding(missing.rows,missing.snapshot,{[type]:m},missing.prefs);
+            assert.equal(short.status,'shortage');
+            assert.equal(short.assignments.length,0);
+        }
+    }
+    assert.throws(()=>trainingRules([{schooling:{FW:{'Dekon-P':{min:0}}}}]),/Ausbildungsschlüssel/);
+});
+
+test('MTW-TeSi (173): alle vier Sollplätze qualifiziert, auch bei API min:0 oder min:1',()=>{
+    const key='disaster_response_technology';
+    const people=[p(11,[key]),p(12),p(13),p(14),p(15,[key]),p(16,[key]),p(17,[key])];
+    for (const training of [{RD:{[key]:{min:0}}},{RD:{[key]:{min:1}}},{}]) {
+        const m={staff:{min:1,max:7,training}};
+        const f=fixture([[1,173,4]],people,[],{skipUntrained:true});
+        const [r]=planBuilding(f.rows,f.snapshot,{173:m},f.prefs);
+        assert.equal(r.status,'complete'); assert.equal(r.assignments.length,4);
+        assert.ok(r.assignments.every(x=>x.trainings.includes(key)));
+        const short=fixture([[1,173,4]],people.slice(0,4));
+        const [a]=planBuilding(short.rows,short.snapshot,{173:m},short.prefs);
+        assert.equal(a.status,'shortage'); assert.equal(a.assignments.length,1);
+        assert.deepEqual(a.assignments[0].trainings,[key]);
+        const existing=fixture([[1,173,4]],[p(11,[],'V1'),...people.slice(1)]);
+        assert.equal(planBuilding(existing.rows,existing.snapshot,{173:m},existing.prefs)[0].status,'blocked');
+    }
+});
+
+test('Entfernung standardmäßig aus; bei Freigabe Pflichtqualifikationen erhalten',()=>{
+    const persons=[p(11,['elw2'],'V1'),p(12,['elw2'],'V1'),p(13,[],'V1')];
+    assert.equal(run(fixture([[1,34,2]],persons))[0].status,'blocked');
+    const [r]=run(fixture([[1,34,2]],persons,[],{removeExcess:true}));
+    assert.equal(r.status,'complete');assert.deepEqual(r.removals.map(p=>p.id),['13']);assert.deepEqual(r.assignments,[]);
+    const [bad]=run(fixture([[1,34,2]],[p(11,['elw2'],'V1'),p(12,[],'V1'),p(13,[],'V1')],[],{removeExcess:true}));
+    assert.equal(bad.status,'blocked');assert.equal(bad.removals,undefined);
+});
+test('Entfernung: Anhängerausbildung schützen und Personen erst im Folgelauf freigeben',()=>{
+    const persons=[p(11,['elw2'],'V1'),p(12,[],'V1'),p(13,[],'V1')];
+    const f=fixture([[1,2,1],[2,2,1]],persons,[{id:'100',vehicle_type:999,tractive_vehicle_id:1}],{removeExcess:true});
+    const [a,b]=run(f);assert.equal(a.status,'complete');assert.deepEqual(new Set(a.removals.map(p=>p.id)),new Set(['12','13']));assert.equal(b.status,'shortage');assert.equal(b.assignments.length,0);
+});
+test('Entfernung: nicht verfügbares Personal nicht lösen',()=>{
+    const [r]=run(fixture([[1,2,1]],[p(11,[],'V1',false),p(12,[],'V1',false)],[],{removeExcess:true}));
+    assert.equal(r.status,'blocked');assert.equal(r.removals,undefined);
+});

@@ -3,7 +3,8 @@ const validCount = n => Number.isSafeInteger(n) && n >= 0;
 const normalized = s => String(s ?? '').trim();
 const idValid = id => /^\d+$/.test(String(id));
 export const VERIFICATION_TTL = 24 * 60 * 60 * 1000;
-const KEY = 'personnel_assignment_verification_v1';
+// Alte Wachen-Schätzungen nicht als neue Einzelprüfungen übernehmen.
+const KEY = 'personnel_assignment_verification_v2';
 
 export function verificationSignature(v, station) {
     return JSON.stringify([v.buildingId, v.typeId, v.name, v.assignedPersonnel,
@@ -123,11 +124,12 @@ export function parseVehicleAssignments(doc, persons, caption) {
 // Nur angeforderte, wirklich uneindeutige Fahrzeuge einzeln laden.
 // Bei vollständig geprüften Namensgruppen müssen die Personalmengen exakt
 // aufgehen; ein widersprüchliches Ergebnis bleibt bewusst ungeklärt.
-export async function resolveAmbiguousBindings(bindings, vehicles, persons, vehicleIds, readVehicle, shouldStop = () => false) {
+export async function resolveAmbiguousBindings(bindings, vehicles, persons, vehicleIds, readVehicle, shouldStop = () => false, forceIndividual = false) {
     const selected = new Set(vehicleIds.map(String));
+    if (forceIndividual) for (const id of selected) if (bindings.has(id)) bindings.set(id,{count:null,ambiguous:true,error:'Einzelprüfung noch nicht abgeschlossen'});
     const groups = new Map();
     for (const v of vehicles) {
-        if (!bindings.get(String(v.id))?.ambiguous) continue;
+        if (!forceIndividual && !bindings.get(String(v.id))?.ambiguous) continue;
         const name = normalized(v.caption);
         if (!groups.has(name)) groups.set(name, []);
         groups.get(name).push(v);
@@ -155,10 +157,15 @@ export async function resolveAmbiguousBindings(bindings, vehicles, persons, vehi
             if (!expected.has(id) || used.has(id)) conflict = true;
             used.add(id);
         }
-        if (confirmed.size === group.length && used.size !== expected.size) conflict = true;
+        const missing = confirmed.size === group.length && used.size !== expected.size;
+        // Bei einer ausdrücklich angeforderten Fahrzeugprüfung haben die
+        // eindeutigen IDs der Zuweisungsseite Vorrang vor zu hohen Wachenwerten.
+        // Nicht bestätigte Personen bleiben im Snapshot gebunden und werden
+        // nie als frei eingeplant. Fremde IDs/Doppelbindungen bleiben Fehler.
+        if (missing && !forceIndividual) conflict = true;
         for (const [id, ids] of confirmed) bindings.set(id, conflict
             ? {count:null, ambiguous:true, error:'Einzelprüfungen widersprechen den Personalbindungen der Wache'}
-            : {count:ids.size, source:'vehicle'});
+            : {count:ids.size, source:'vehicle', ...(missing ? {warning:'Fahrzeugseite weicht von Wachen-Personalliste ab; nicht bestätigte Bindungen bleiben reserviert'} : {})});
         if (stop) break;
     }
     return bindings;
@@ -203,7 +210,7 @@ export function assertSameVehicleInventory(station, loadedVehicles, fresh, vehic
                 effectiveCapacity(previous.maxPersonnelOverride, previous.typeId);
         })) throw Error('Fahrzeugbestand hat sich geändert (Daten neu laden)');
 }
-export async function verifyBuilding(station, loadedVehicles, {vehicleIds = [], shouldStop = () => false, detailed = false, vehicleMeta = {}} = {}) {
+export async function verifyBuilding(station, loadedVehicles, {vehicleIds = [], shouldStop = () => false, detailed = false, vehicleMeta = {}, forceIndividual = false} = {}) {
     if (!idValid(station.id)) throw Error('Ungültige Wachen-ID');
     const id = station.id;
     const list = await get(`/api/v2/buildings/${id}/vehicles`, true);
@@ -224,7 +231,7 @@ export async function verifyBuilding(station, loadedVehicles, {vehicleIds = [], 
         const ids = parseVehicleAssignments(doc, persons, v.caption);
         individual.set(String(v.id), ids);
         return ids;
-    }, shouldStop);
+    }, shouldStop, forceIndividual);
     if (!detailed) return bindings;
     const byName = new Map();
     for (const p of persons) {

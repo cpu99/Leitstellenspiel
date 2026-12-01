@@ -1,17 +1,20 @@
 // Reine Planung. Keine Spiel-Schreibzugriffe und keine Speicherung von Personal-IDs.
-import { assignmentRow } from './personnel-assignment.js';
+import { assignmentRow, emptyTrainingTree, definitelyNoTraining } from './personnel-assignment.js';
 
 // staff.training enthält technische Schlüssel, schooling nur die Anzeigenamen.
 // Doppelte Schlüssel verschiedener Abteilungen werden nicht doppelt gezählt.
 // all gilt für jeden Sitz; unterschiedliche min-Quoten werden konservativ
-// mit getrennten Personen belegt. min:0 ist keine Pflichtqualifikation.
+// mit getrennten Personen belegt. Ein benannter Lehrgang mit min:0
+// bleibt relevant (z.B. Dekon-P); wie im bisherigen Personalzuweiser
+// wird dafür mindestens eine qualifizierte Person eingeplant.
 export function trainingRules(metaList) {
     const rules = new Map();
     for (const meta of metaList) {
         if (!meta) throw Error('Fahrzeug-/Anhängermetadaten fehlen');
+        if (definitelyNoTraining(meta)) continue;
         const training = meta.staff?.training;
         if (training == null) {
-            if (meta.schooling && Object.keys(meta.schooling).length) throw Error('Technische Ausbildungsschlüssel fehlen');
+            if (!emptyTrainingTree(meta.schooling)) throw Error('Technische Ausbildungsschlüssel fehlen');
             continue;
         }
         if (typeof training !== 'object' || Array.isArray(training)) throw Error('Unbekannte Ausbildungsregeln');
@@ -23,14 +26,14 @@ export function trainingRules(metaList) {
                 if (!key || !rule || typeof rule !== 'object' || Object.keys(rule).some(k => !['all','min'].includes(k)) ||
                     ('all' in rule && typeof rule.all !== 'boolean') ||
                     ('min' in rule && (!Number.isSafeInteger(rule.min) || rule.min < 0)) ||
-                    (!('min' in rule) && rule.all !== true)) throw Error(`Unbekannte Ausbildungsregel: ${key}`);
-                if (rule.all || rule.min > 0) entries.push({key,all:rule.all === true,min:rule.min ?? 0});
+                    (!('min' in rule) && typeof rule.all !== 'boolean')) throw Error(`Unbekannte Ausbildungsregel: ${key}`);
+                entries.push({key,all:rule.all === true,min:rule.all === true ? rule.min ?? 0 : Math.max(1,rule.min ?? 0)});
             }
             entries.sort((a,b)=>a.key.localeCompare(b.key));
             if (group && JSON.stringify(group) !== JSON.stringify(entries)) throw Error('Abteilungsspezifische Ausbildungsregeln unterscheiden sich – manuell prüfen');
             group = entries;
         }
-        if (!Object.keys(training).length && meta.schooling && Object.keys(meta.schooling).length) throw Error('Technische Ausbildungsschlüssel fehlen');
+        if (!(group ?? []).length && !emptyTrainingTree(meta.schooling)) throw Error('Technische Ausbildungsschlüssel fehlen');
         for (const rule of group ?? []) {
             const prior = rules.get(rule.key) ?? {key:rule.key, all:false, min:0};
             // Ob gleichartige Mindestquoten bei mehreren gekoppelten Einheiten
@@ -106,7 +109,16 @@ export function planBuilding(rows, snapshot, metaByType, prefs) {
             if (!raw.has(id)) throw Error('Fahrzeug fehlt im aktuellen Bestand');
             const meta = metaByType[r.v.typeId];
             const attached = trailers.get(id) ?? [];
+            // MTW-TeSi (173): Transportfahrzeug, dessen Spiel-API ggf. nur eine
+            // Mindestquote liefert. In unserer Zuweisungspolitik jeder Sollplatz
+            // mit TeSi-Ausbildung; keine Änderung für MTW-TZ (40) oder Dekon.
             const rules = trainingRules([meta,...attached.map(v=>metaByType[v.vehicle_type])]);
+            if (String(r.v.typeId)==='173') {
+                const key='disaster_response_technology';
+                const known=rules.find(rule=>rule.key===key);
+                if (known) known.all=true;
+                else rules.push({key,all:true,min:0});
+            }
             if (prefs.skipUntrained && rules.length===0) {
                 out.status='ignored'; out.reason='Ohne Ausbildungsanforderungen – global übersprungen'; continue;
             }
@@ -117,7 +129,27 @@ export function planBuilding(rows, snapshot, metaByType, prefs) {
             const all = rules.filter(x=>x.all).map(x=>x.key);
             const quotas = rules.filter(x=>!x.all && x.min>0);
             if (rules.some(x=>x.min>row.target) || quotas.reduce((s,x)=>s+x.min,0)>row.target) throw Error('Soll zu niedrig für Ausbildungsanforderungen');
-            if (current.length>row.target) throw Error('Überbesetzt – keine automatische Lösung von Bindungen');
+            if (current.length>row.target) {
+                if (prefs.removeExcess!==true) throw Error('Überbesetzt – keine automatische Lösung von Bindungen');
+                if (row.target<1) throw Error('Vollständiges Lösen aller Bindungen nicht unterstützt – manuell prüfen');
+                // Erst alle nicht entfernbaren und alle für Pflichtquoten benötigten Personen sichern.
+                // Eine Person je Mindestquoten-Slot, wie bei der Zuweisung.
+                const ordered = current.map(p=>({...p,id:String(p.id)})).sort((a,b)=>
+                    Number(a.available)-Number(b.available) || b.trainings.length-a.trainings.length || byId(a,b));
+                const keep = new Set(ordered.filter(p=>!p.available).map(p=>p.id));
+                if (ordered.some(p=>keep.has(p.id)&&!qualifies(p,all))) throw Error('Nicht verfügbares Personal ohne Pflichtausbildung – manuell prüfen');
+                const eligible = ordered.filter(p=>qualifies(p,all));
+                const slots = quotas.flatMap(x=>Array.from({length:x.min},()=>({keys:unique([...all,x.key])})));
+                const matched = matchSlots(slots,eligible,(p,s)=>qualifies(p,s.keys));
+                if (matched.size!==slots.length) throw Error('Ausbildungsquoten bei Entfernung nicht erfüllbar');
+                for (const p of matched.values()) keep.add(p.id);
+                if (keep.size>row.target || eligible.length<row.target) throw Error('Sichere Soll-Besetzung nicht möglich');
+                for (const p of eligible) if (keep.size<row.target) keep.add(p.id);
+                out.removals=ordered.filter(p=>!keep.has(p.id)).map(p=>({id:p.id,trainings:[...p.trainings]}));
+                out.status='complete'; out.reason='Überschüssige Bindungen lösen; Soll und Ausbildungsregeln bleiben erfüllt';
+                // Freigegebene Personen erst nach bestätigter Entfernung beim nächsten Lauf neu einplanen.
+                continue;
+            }
             if (current.some(p=>!qualifies(p,all))) throw Error('Bestehendes Personal erfüllt nicht alle Pflichtausbildungen – manuell prüfen');
             const remaining = row.target-current.length;
             const roleSlots = quotas.flatMap(x=>Array.from({length:x.min},()=>({keys:unique([...all,x.key])})));

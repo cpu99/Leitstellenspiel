@@ -1,3 +1,27 @@
+## [3.2.0] – 2026-12-01
+
+### Neu
+- Automatische Personalzuweisung zu Fahrzeugen (Verwaltungs-Dashboard).
+- Individuell konfigurierbare Soll-Besatzungen je Fahrzeugtyp.
+- Berücksichtigung von Ausbildungsanforderungen, Mehrfachausbildungen und gekoppelten Anhängern.
+- Optionales Entfernen überschüssigen Personals unter Berücksichtigung erforderlicher Ausbildungsquoten.
+- Erstellung eines Zuweisungsplans vor der eigentlichen Ausführung.
+- Manuelle Überprüfung bestehender Personalbindungen.
+- Globale Einstellungen zur Steuerung der Personalzuweisung.
+- Live-Fortschrittsanzeige und scrollbares Zuweisungsprotokoll.
+- Kontrollierter Abbruch nach Abschluss des aktuell bearbeiteten Fahrzeugs.
+
+### Verbessert
+- Wachenweise Verarbeitung zur Reduzierung der Wartezeit bis zur ersten Zuweisung.
+- Optimierte Datenverarbeitung bei großen Fahrzeugbeständen.
+- Erweiterte Verifikation von Personalbindungen bei fehlerhaften API-Daten.
+- Fehlerisolierung bei blockierten Fahrzeugen und Wachen.
+
+### Bekannte Einschränkungen
+- Aufgrund fehlerhafter API-Daten können angezeigte Fahrzeugbesetzungen vom tatsächlichen Stand abweichen. Eine manuelle Einzelprüfung ist möglich.
+- Der optionale Schnellmodus kann Fahrzeuge mit fälschlicherweise als vollständig gemeldeter Besetzung überspringen.
+- Freigegebenes Personal wird erst beim nächsten Zuweisungsdurchlauf erneut eingeplant.
+
 ## [3.1.0] – 2026-11-29
 
 ### Neu
