@@ -74,3 +74,20 @@ test('UI: Aktivieren nutzt grüne Variante, Deaktivieren und Kauf behalten roten
     assert.ok(source('ui/views/extensions.js').includes('data-action-direction='));
     assert.ok(source('ui/views/status.js').includes('data-action-direction='));
 });
+
+test('UI: produktive Kaufleisten enthalten Start, Reserve und Rückmeldung; keine separate Erweiterungsprüfung',()=>{
+    for(const [file,start,reserve] of [['purchase','cart-buy','cart-reserve'],['expansion','exp-execute','exp-reserve'],['extension-build','extbuild-buy','extbuild-reserve']]){
+        const s=source('ui/views/'+file+'.js');
+        const bar=s.split('\n').find(l=>l.includes(start)&&l.includes(reserve));
+        assert.ok(bar&&bar.includes('purchaseSummary'),file);
+    }
+    const ext=source('ui/views/extension-build.js');
+    assert.ok(!ext.includes('extbuild-check')&&!ext.includes('Entwicklungsstand'));
+    assert.ok(ext.includes('checkLine:checkExtensionLine'));
+    const purchase=source('ui/views/purchase.js');
+    assert.ok(purchase.split('\n').some(l=>l.includes('cart-status')&&l.includes('cart-expand')));
+    assert.ok(purchase.split('\n').some(l=>l.includes('cart-all')&&l.includes('lssstat-plan-summary')));
+    const expansion=source('ui/views/expansion.js');
+    assert.ok(expansion.split('\n').some(l=>l.includes('exp-reset')&&l.includes('lssstat-plan-summary')));
+    assert.ok(expansion.includes('expanded+=item.target-before;spent+=cost'));
+});

@@ -62,7 +62,8 @@ export function confirmedVehicle(before,after,stationId,type){
     const old=new Map(before.map(v=>[String(v.id),String(v.vehicle_type)]));
     if(before.length!==old.size||after.length!==before.length+1||new Set(after.map(v=>String(v.id))).size!==after.length)return null;
     if(after.some(v=>String(v.building_id)!==stationId||(old.has(String(v.id))&&old.get(String(v.id))!==String(v.vehicle_type))))return null;
-    if(before.some(v=>!after.some(x=>String(x.id)===String(v.id))))return null;
+    const afterIds=new Set(after.map(v=>String(v.id)));
+    if([...old.keys()].some(id=>!afterIds.has(id)))return null;
     const fresh=after.filter(v=>!old.has(String(v.id)));
     return fresh.length===1&&String(fresh[0].vehicle_type)===type?fresh[0]:null;
 }

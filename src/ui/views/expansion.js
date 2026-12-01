@@ -14,7 +14,7 @@ export function createExpansionViews({state,dataStore,actionManager,pageRows,ren
         if (/^\d+$/.test(id) && Number.isSafeInteger(value) && value>=0) defaults[id]=value;
     let reserve=0, balance=null, mode='plan', center='all', type='all', status='all', message='', busy=false;
     const selected=new Set(), manual=new Map(), upgradeCache=new Map();
-    let upgradePage=[];
+    let upgradePage=[], purchaseSummary='', categorySnapshot=null, categoryCache=[];
     let snapshot=null;
     const disabled=()=>busy||state.loading||state.writing||actionManager.isBlocked();
     const filterLocked=()=>filterInteractionLocked(state,actionManager,busy);
@@ -22,21 +22,23 @@ export function createExpansionViews({state,dataStore,actionManager,pageRows,ren
     function data() {
         if(snapshot!==state.data) {
             snapshot=state.data;
-            reset();balance=null;upgradeCache.clear();
+            reset();balance=null;purchaseSummary='';upgradeCache.clear();
             if(center!=='all'&&!snapshot.centers.some(c=>c.id===center))center='all';
             type='all';
         }
         return snapshot;
     }
     function categories(d) {
+        if(categorySnapshot===d)return categoryCache;
         const map=new Map();
-        for(const s of d.stations){const cat=categoryOf(s,d.buildingMeta);if(cat)map.set(cat.id,cat);}
-        return [...map.values()].sort((a,b)=>a.name.localeCompare(b.name,'de'));
+        for(const s of d.stations){const id=effectiveBuildingType(s);if(map.has(id))continue;const cat=categoryOf(s,d.buildingMeta);if(cat)map.set(id,cat);}
+        categoryCache=[...map.values()].sort((a,b)=>a.name.localeCompare(b.name,'de'));categorySnapshot=d;return categoryCache;
     }
     function filtered(d) {
+        const query=low(state.search);
         return d.stations.filter(s=>(center==='all'||s.center===center)&&
             (type==='all'||effectiveBuildingType(s)===type)&&
-            (!state.search||low(s.name).includes(low(state.search))));
+            (!query||low(s.name).includes(query)));
     }
     function rows(d) {
         return filtered(d).map(s=>expansionRow(s,d.buildingMeta,manual.has(s.id)?manual.get(s.id):defaults[effectiveBuildingType(s)]))
@@ -80,9 +82,8 @@ export function createExpansionViews({state,dataStore,actionManager,pageRows,ren
         const plan=createExpansionPlan(ready.filter(r=>selected.has(r.id)));
         const {items,pageCtl}=pageRows(all);
         return toolbar+notice+filterView(d)+
-            '<div class="toolbar"><button id="exp-balance" '+(disabled()?'disabled':'')+'>Creditbestand abrufen</button> Credits: <b>'+esc(balance===null?'Unbekannt':fmt(balance))+'</b> Creditreserve: <input id="exp-reserve" type="number" min="0" step="1" value="'+reserve+'" '+(disabled()?'disabled':'')+'></div>'+
-            '<div class="toolbar"><button id="exp-all" '+(disabled()?'disabled':'')+'>Alle gefilterten kaufbaren Wachen auswählen</button><button id="exp-none" '+(disabled()?'disabled':'')+'>Auswahl aufheben</button><button id="exp-reset" '+(disabled()?'disabled':'')+'>Standardwerte übernehmen</button></div>'+
-            '<div class="notice">'+fmt(plan.items.length)+' Wachen ausgewählt · '+fmt(plan.items.reduce((n,r)=>n+r.target-r.from,0))+' Ausbaustufen · '+fmt(plan.total)+' Credits (Metadaten; Live-Angebot wird geprüft). <button id="exp-execute" class="lssstat-bulk-action" '+(disabled()||!plan.items.length?'disabled':'')+'>Kaufplan prüfen und bestätigen</button></div>'+
+            '<div class="toolbar"><button id="exp-balance" '+(disabled()?'disabled':'')+'>Creditbestand abrufen</button> Credits: <b>'+esc(balance===null?'Unbekannt':fmt(balance))+'</b> Creditreserve: <input id="exp-reserve" type="number" min="0" step="1" value="'+reserve+'" '+(disabled()?'disabled':'')+'><button id="exp-execute" class="lssstat-bulk-action" '+(disabled()||!plan.items.length?'disabled':'')+'>Kaufplan prüfen und bestätigen</button>'+(purchaseSummary?'<span class="lssstat-purchase-summary" role="status">'+esc(purchaseSummary)+'</span>':'')+'</div>'+
+            '<div class="toolbar"><button id="exp-all" '+(disabled()?'disabled':'')+'>Alle gefilterten kaufbaren Wachen auswählen</button><button id="exp-none" '+(disabled()?'disabled':'')+'>Auswahl aufheben</button><button id="exp-reset" '+(disabled()?'disabled':'')+'>Standardwerte übernehmen</button><span class="lssstat-plan-summary">'+fmt(plan.items.length)+' Wachen ausgewählt · '+fmt(plan.items.reduce((n,r)=>n+r.target-r.from,0))+' Ausbaustufen · bis zu '+fmt(plan.total)+' Credits</span></div>'+
             table([[''],['Wache'],['Leitstellenbereich'],['Gebäudetyp'],['Ist',true],['Maximum',true],['Soll',true],['Fehlend',true],['Credits',true],['Status']],items.map(r=>
                 '<tr><td><input type="checkbox" data-exp-check="'+esc(r.id)+'" '+(selected.has(r.id)&&r.status==='Ausbau möglich'?'checked':'')+' '+(disabled()||r.status!=='Ausbau möglich'?'disabled':'')+'></td><td>'+hrefB(r)+'</td><td>'+esc(r.centerName)+'</td><td>'+esc(r.categoryName)+'</td><td class="num">'+esc(r.level??'—')+'</td><td class="num">'+r.maxLevel+'</td><td>'+
                 levelSelect('data-exp-target',r.id,r.target,r.maxLevel)+'</td><td class="num">'+esc(r.missing??'—')+'</td><td class="num">'+(r.cost===null?'—':fmt(r.cost))+'</td><td>'+esc(r.status)+'</td></tr>').join(''),[],'',sort)+pageCtl;
@@ -176,8 +177,11 @@ export function createExpansionViews({state,dataStore,actionManager,pageRows,ren
             if(!canAfford(balance,plan.total,fixedReserve)) {message='Nicht genügend Credits für den gesamten Kaufplan.';return;}
             if(!window.confirm(plan.items.length+' Wachen ausbauen? Maximal '+fmt(plan.total)+' Credits. Reserve: '+fmt(fixedReserve)+' Credits.'))return;
             const budget={remaining:balance};
+            let expanded=0,spent=0;
+            const updateSummary=()=>{purchaseSummary=fmt(expanded)+' Ausbauten · '+fmt(spent)+' Credits';if(state.batchProgress?.label==='Wachenausbau')state.batchProgress.detail=purchaseSummary;};
+            updateSummary();
             // Wachenweise; der Server bietet einen direkten Ausbau auf die Sollstufe an.
-            const result=await actionManager.runBatch({items:plan.items,label:'Wachenausbau',onStart:()=>{state.batchProgress.unit='Wachen';},
+            const result=await actionManager.runBatch({items:plan.items,label:'Wachenausbau',onStart:()=>{state.batchProgress.unit='Wachen';updateSummary();},
                 execute:async(item,stopped)=>{
                     const before=liveLevel(await readPurchaseBuilding(item.id),item);
                     if(stopped())return null;
@@ -201,11 +205,12 @@ export function createExpansionViews({state,dataStore,actionManager,pageRows,ren
                         balance=outcome.available;state.stopWrite=true;
                         return {changed:false,message:'STOPP: Nicht genügend Credits für '+item.name};
                     }
-                    balance=outcome.remaining;selected.delete(item.id);
+                    balance=outcome.remaining;selected.delete(item.id);expanded+=item.target-before;spent+=cost;updateSummary();
                     return {changed:true,message:item.name+': Stufe '+item.target+' bestätigt · '+fmt(cost)+' Credits'};
                 }
             });
-            message=result?.failed?'Kauf gestoppt. Zustand prüfen und Daten neu laden.':result?.aborted?'Kauf gestoppt.':'Kaufvorgang beendet.';
+            updateSummary();purchaseSummary=(result?.failed?'Fehler – ':result?.aborted?'Gestoppt – ':'Fertig – ')+purchaseSummary;
+            message=result?.failed?'Kauf gestoppt. Zustand prüfen und Daten neu laden.':result?.aborted?'Kauf gestoppt.':'';
             if(!result||result.failed)balance=null;
         }catch(e){balance=null;message=e.message;}
         finally{busy=false;render();}

@@ -710,7 +710,8 @@
 #lssstat-root input[type="checkbox"][data-extbuild-station],
 #lssstat-root input[type="checkbox"][data-extbuild-target],
 #lssstat-root input[type="checkbox"][data-cart-select],
-#lssstat-root input[type="checkbox"][data-exp-check] {
+#lssstat-root input[type="checkbox"][data-exp-check],
+#lssstat-root input[type="checkbox"]#cart-expand {
   box-sizing: border-box !important;
   width: 20px !important;
   height: 20px !important;
@@ -779,3 +780,9 @@
   color: #fff !important;
   border-color: #42a76b !important;
 }
+
+/* Shared purchase toolbars: compact option, summary and consistent wrapping. */
+#lssstat-root .lssstat-inline-check { display:inline-flex !important; align-items:center !important; gap:5px !important; cursor:pointer; }
+#lssstat-root .lssstat-inline-check input[type="checkbox"] { padding:0 !important; flex:none; }
+#lssstat-root .lssstat-plan-summary { margin-left:auto; font-weight:600; overflow-wrap:anywhere; min-width:0; }
+#lssstat-root .lssstat-purchase-summary { min-width:0; overflow-wrap:anywhere; }
