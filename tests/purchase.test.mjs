@@ -75,3 +75,34 @@ test('THW-Fachgruppen: bestätigter return_tab erlaubt, unbekannte Parameter ble
     assert.equal(parseVehicleQuote(doc(a('https://example.com'+specialized)),id,type,origin),null);
     assert.throws(()=>parseVehicleQuote(doc(a(path),a(specialized)),id,type,origin),/nicht eindeutig/);
 });
+
+test('Werkfeuerwehr und ELW 2: gemeldete aktive Credit-Kaufangebote werden erkannt',()=>{
+    const origin='https://www.leitstellenspiel.de',id='28810826';
+    const cases=[
+        ['34','firefighting_other','25.500 Credits',25500],
+        ['83','factory_fire_brigade','15.000 Credits',15000],
+        ['84','factory_fire_brigade','20.000 Credits',20000],
+        ['85','factory_fire_brigade','20.000 Credits',20000],
+        ['86','factory_fire_brigade','12.500 Credits',12500]
+    ];
+    for(const [type,tab,label,cost] of cases){
+        const path=vehiclePurchasePath(id,type)+'&return_tab='+tab;
+        const a=(href,disabled=false,ancestor=false,method=null)=>({
+            getAttribute:k=>k==='href'?href:k==='data-method'?method:null,
+            matches:()=>disabled,closest:()=>ancestor?{}:null,textContent:label
+        });
+        const doc=(...links)=>({querySelectorAll:()=>links});
+        assert.equal(validVehiclePurchasePath(path,id,type),true);
+        assert.deepEqual(parseVehicleQuote(doc(a(path)),id,type,origin),{path,cost});
+        for(const bad of [path+'&extra=1',path+'&return_tab='+tab,path.replace('building='+id,'building=2'),path.replace('/credits','/coins'),path.replace('/'+type+'/credits','/999/credits'),path.replace('return_tab='+tab,'return_tab=unknown')]){
+            assert.equal(validVehiclePurchasePath(bad,id,type),false);
+            assert.equal(parseVehicleQuote(doc(a(bad)),id,type,origin),null);
+        }
+        assert.equal(parseVehicleQuote(doc(a(path,true)),id,type,origin),null);
+        assert.equal(parseVehicleQuote(doc(a(path,false,true)),id,type,origin),null);
+        assert.equal(parseVehicleQuote(doc(a(path,false,false,'post')),id,type,origin),null);
+        assert.equal(parseVehicleQuote(doc(a('https://example.com'+path)),id,type,origin),null);
+        assert.equal(parseVehicleQuote(doc(a(path+'#fragment')),id,type,origin),null);
+        assert.throws(()=>parseVehicleQuote(doc(a(path),a(path)),id,type,origin),/nicht eindeutig/);
+    }
+});
