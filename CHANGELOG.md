@@ -1,3 +1,34 @@
+## [3.4.0] – 2026-12-01
+
+### Neu (Verwaltungs-Dashboard)
+- Erweiterungsbau mit Warenkorb: gewünschte Erweiterungen und Zielbestände für einzelne oder mehrere gefilterte Wachen zusammenstellen und mit Credits starten.
+- Unterstützung mehrfach baubarer Erweiterungen (z. B. Zellen), einschließlich Berücksichtigung laufender Bauaufträge und der Sonderregelungen für Kleinwachen.
+- Filter nach Leitstellenbereich, Gebäudetyp, Erweiterungstyp und Erweiterungsstatus; einklappbarer Warenkorb und Erweiterungsauswahl.
+- Automatische Angebots-, Bestands- und Preisprüfung vor jedem Kauf; Creditreserve und serverseitige Bestätigung jedes Bauauftrags.
+
+### Verbessert
+- Ein gemeinsames Ereignisprotokoll für Verwaltungsaktionen einschließlich Personalzuweisung.
+- Einheitliche Aktionsbuttons (Aktivieren grün, Deaktivieren und sonstige Massenaktionen rot), Filterbeschriftungen und Auswahlkästchen.
+- Kompakte Kaufleisten und Live-Ergebnisanzeigen bei Erweiterungsbau, Fahrzeugbeschaffung und Wachenausbau.
+- Gemeinsame Auswahl der Personalwerbedauer: 1–3 Tage oder automatische Werbung bei bestätigtem Premiumstatus (Standard bei Premium).
+- Weniger wiederholte Katalog- und Bestandsberechnungen in den Kaufmodulen.
+
+### Behoben
+- Korrekte Aktualisierung des Erweiterungsbestands und Statistik-Caches ohne Veränderung der ursprünglichen API-Daten.
+- Reine Filteränderungen bleiben bei erforderlicher Datenaktualisierung verfügbar; Schreibsperren bleiben bestehen.
+
+### Grenzen
+- Ausschließlich Credit-Käufe; keine Coins. Bauvoraussetzungen und nicht eindeutige Angebote werden berücksichtigt bzw. übersprungen.
+- Bei unklarem Kaufzustand wird die Ausführung angehalten; keine automatischen Wiederholungskäufe.
+- Die Statistik-Edition bleibt ohne schreibende Spiel-API-Module.
+
+## [3.3.1] – 2026-12-01
+
+Behoben
+- Fehler bei der Fahrzeugbeschaffung bestimmter Fahrzeugkategorien behoben.
+- Dynamische Unterstützung unterschiedlicher Fahrzeugmarkt-Tabs bei Credit-Käufen.
+- Bestehende Sicherheits- und Kaufprüfungen bleiben unverändert.
+
 ## [3.3.0] – 2026-12-01
 
 ### Neu (Verwaltungs-Dashboard)
