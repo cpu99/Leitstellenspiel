@@ -15,6 +15,7 @@ export function createPurchaseViews({state,dataStore,actionManager,pageRows,rend
     let carts=Array.isArray(saved.carts)?saved.carts.filter(c=>c&&typeof c.id==='string'&&typeof c.name==='string'&&typeof c.category==='string'&&c.items&&typeof c.items==='object'):[];
     let active=Object.assign(Object.create(null),saved.active||{});
     let mode='buy',center='all',type='all',status='all',editCategory='',editId='',draft={},name='',reserve=0,balance=null,expand=false,busy=false,message='',snapshot=null;
+    let purchaseSummary='';
     const selected=new Set();
     const disabled=()=>busy||actionManager.isBlocked();
     const lock=()=>disabled()?'disabled':'';
@@ -55,7 +56,7 @@ export function createPurchaseViews({state,dataStore,actionManager,pageRows,rend
         const {items,pageCtl}=pageRows(all);
         return nav+notice+'<div class="toolbar">'+centerFilter('cart-center',center,d.centers,disabled())+select('cart-type','Wachenkategorie',type,[['all','Alle Kategorien'],...cats])+select('cart-status','Anzeigen',status,[['all','Alle anzeigen'],['fulfilled','Soll erfüllt'],['missing','Soll abweichend'],['ignored','Ignorieren']])+'</div>'+
             '<div class="toolbar">'+button('cart-balance','Creditbestand abrufen')+' Credits: <b>'+esc(balance===null?'Unbekannt':fmt(balance))+'</b> <label>Creditreserve: <input id="cart-reserve" type="number" min="0" step="1" value="'+reserve+'" '+lock()+'></label><label><input id="cart-expand" type="checkbox" '+(expand?'checked':'')+' '+lock()+'> Fehlende reguläre Ausbaustufen nachkaufen</label></div>'+
-            '<div class="toolbar">'+button('cart-all','Alle gefilterten bearbeitbaren Wachen auswählen')+button('cart-none','Auswahl aufheben')+'</div>'+
+            '<div class="toolbar">'+button('cart-all','Alle gefilterten bearbeitbaren Wachen auswählen')+button('cart-none','Auswahl aufheben')+(purchaseSummary?'<span class="lssstat-purchase-summary" role="status">'+esc(purchaseSummary)+'</span>':'')+'</div>'+
             '<div class="notice">'+fmt(chosen.length)+' Wachen · '+fmt(chosen.reduce((n,r)=>n+r.missingCount,0))+' fehlende Fahrzeuge · bis zu '+fmt(total)+' Credits (davon '+fmt(chosen.reduce((n,r)=>n+(r.extra||0),0))+' Ausbau). Sonderstellplätze: Live-Prüfung; unbekannte oder nicht freigegebene Angebote werden nicht gekauft. '+button('cart-check','Kaufangebot prüfen (1 Wache, ohne Kauf)',chosen.length!==1)+button('cart-buy','Kaufplan bestätigen',!chosen.length||!Number.isSafeInteger(total))+'</div>'+
             table([[''],['Wache'],['Leitstellenbereich'],['Wachenkategorie'],['Warenkorb'],['Fehlend',true],['Freie Plätze',true],['Credits',true],['Status']],items.map(r=>'<tr><td><input data-cart-select="'+esc(r.id)+'" type="checkbox" '+(selected.has(r.id)&&purchaseReady(r)?'checked':'')+' '+(disabled()||!purchaseReady(r)?'disabled':'')+'></td><td>'+hrefB(r)+'</td><td>'+esc(r.centerName)+'</td><td>'+esc(r.categoryName)+'</td><td>'+esc(r.cart?.name??'—')+'</td><td class="num">'+r.missingCount+(r.items.length?'<details><summary>Details</summary>'+r.items.map(x=>'<div>'+esc(x.name)+': '+x.have+' / '+x.target+'</div>').join('')+'</details>':'')+'</td><td class="num">'+esc(r.free??'Live-Prüfung')+'</td><td class="num">'+(r.total===null?'—':fmt(r.total))+'</td><td>'+esc(r.status)+'</td></tr>').join(''),[],'',sorting)+pageCtl;
     }
@@ -84,6 +85,9 @@ export function createPurchaseViews({state,dataStore,actionManager,pageRows,rend
             if(!window.confirm(list.length+' Wachen, maximal '+fmt(total)+' Credits. Enthält ggf. '+fmt(list.reduce((n,r)=>n+(r.extra||0),0))+' Credits für reguläre Ausbauten. Ausbauten können auch dann bestehen bleiben, wenn ein Fahrzeug später nicht kaufbar ist. Fortfahren?'))return;
             const budget={remaining:balance};
             let bought=0,expanded=0,spent=0;
+            message='';
+            const updateSummary=()=>{purchaseSummary=fmt(bought)+' Fahrzeuge · '+fmt(expanded)+' Ausbauten · '+fmt(spent)+' Credits';};
+            updateSummary();
             const result=await actionManager.runBatch({items:list,label:'Fahrzeugbeschaffung',execute:async(r,stopped)=>{
                 let changed=false;
                 const d=data();
@@ -101,7 +105,7 @@ export function createPurchaseViews({state,dataStore,actionManager,pageRows,rend
                     const out=await executeCreditPurchase({cost,reserve:fixedReserve,budget,readCredits:readPurchaseCredits,stopped,purchase:()=>requestLevelPurchase(quote,r.id,r.target),verify:async()=>{const raw=await readPurchaseBuilding(r.id);assertPurchaseStation(raw,r);if(raw.level!==r.target)return false;dataStore.updateBuildingLevel(r.id,raw.level);return true;}});
                     if(out.status==='aborted')return null;
                     if(out.status==='insufficient'){state.stopWrite=true;return {changed:false,message:'STOPP: Nicht genügend Credits'};}
-                    changed=true;expanded++;spent+=cost;balance=out.remaining;state.writeLog.push(r.name+': Ausbau bestätigt');render();await sleep(ACTION_DELAY_MS);
+                    changed=true;expanded++;spent+=cost;balance=out.remaining;state.writeLog.push(r.name+': Ausbau bestätigt · '+fmt(cost)+' Credits');updateSummary();render();await sleep(ACTION_DELAY_MS);
                 }
                 for(const planned of r.items){
                     for(let n=0;n<planned.missing;n++){
@@ -119,14 +123,16 @@ export function createPurchaseViews({state,dataStore,actionManager,pageRows,rend
                         if(out.status==='aborted')break;
                         if(out.status==='insufficient'){state.stopWrite=true;state.writeLog.push('STOPP: Nicht genügend Credits');break;}
                         changed=true;bought++;spent+=quote.cost;balance=out.remaining;
-                        state.writeLog.push(r.name+': '+item.name+' gekauft · '+fmt(quote.cost)+' Credits');message=fmt(bought)+' Fahrzeuge · '+fmt(expanded)+' Ausbauten · '+fmt(spent)+' Credits';render();await sleep(ACTION_DELAY_MS);
+                        state.writeLog.push(r.name+': '+item.name+' gekauft · '+fmt(quote.cost)+' Credits');updateSummary();render();await sleep(ACTION_DELAY_MS);
                     }
                     if(stopped())break;
                 }
                 selected.delete(r.id);
                 return {changed,message:r.name+': Bearbeitung '+(stopped()?'gestoppt':'beendet')};
             }});
-            message=(result?.failed?'Fehler – Daten neu laden. ':result?.aborted?'Gestoppt. ':'Beendet. ')+fmt(bought)+' Fahrzeuge · '+fmt(expanded)+' Ausbauten · '+fmt(spent)+' Credits';
+            updateSummary();
+            purchaseSummary=(result?.failed?'Fehler – ':result?.aborted?'Gestoppt – ':'Beendet – ')+purchaseSummary;
+            message=result?.failed?'Kauf gestoppt. Zustand prüfen und Daten neu laden.':'';
             if(!result||result.failed)balance=null;
         }catch(e){balance=null;message='FEHLER: '+e.message;}finally{busy=false;render();}
     }

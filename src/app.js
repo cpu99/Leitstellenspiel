@@ -5,6 +5,7 @@ import { createStatisticsCache } from './modules/statistics.js';
 import { buildCSV, downloadCSV } from './services/export.js';
 import { renderOverview, renderStatisticsList } from './ui/views/statistics.js';
 import { createShell } from './ui/shell.js';
+import { createLogState, renderActionLog } from './ui/action-log.js';
 import { createPagination } from './ui/tables.js';
 import { createSearchFilter } from './ui/filters.js';
 import { createCharts } from './ui/charts.js';
@@ -252,10 +253,17 @@ export function startApp(options) {
     // ==========================================
 
     let lastNavigationHTML;
+    const actionLogs = createLogState();
+    let lastWriteLog = null, writeLogGeneration = 0;
 
     function render() {
         renderBatchProgress();
         const content = $('#lssstat-content');
+        actionLogs.capture(content);
+        if (lastWriteLog !== state.writeLog) {
+            lastWriteLog = state.writeLog;
+            writeLogGeneration++;
+        }
 
         const navigation = $('.tabs');
         const navigationHTML = tabs.map(
@@ -312,17 +320,9 @@ export function startApp(options) {
         }
 
         if (management && state.writeLog.length) {
-            html += `
-       <details>
-         <summary>
-           Änderungsprotokoll
-           (${state.writeLog.length})
-         </summary>
-         <pre>${esc(
-                state.writeLog.slice(-100).join('\n')
-            )}</pre>
-       </details>
-     `;
+            const purchaseLog = ['Wachenausbau','Fahrzeugbeschaffung','Kleinwachen-Upgrade'].includes(state.batchProgress?.label);
+            html += renderActionLog({ id:'lssstat-write-log', generation:writeLogGeneration,
+                entries:state.writeLog, label:purchaseLog?'Kaufprotokoll':'Änderungsprotokoll' });
         }
 
         if (management && state.pending) {
@@ -376,6 +376,7 @@ export function startApp(options) {
         }
 
         content.innerHTML = html;
+        actionLogs.restore(content);
         bind();
         decorateStatusViews();
     }

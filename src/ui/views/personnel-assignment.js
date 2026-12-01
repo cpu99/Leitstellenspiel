@@ -1,5 +1,6 @@
 import { centerFilter } from '../filters.js';
 import { tableSorting } from '../sort-definitions.js';
+import { renderActionLog } from '../action-log.js';
 import { fmt, esc } from '../../core/utils.js';
 import { table, hrefB, personnelSelect } from '../tables.js';
 import { assignmentTypes, assignmentFilterTypes, assignmentRows, assignmentTarget, verificationCandidate } from '../../modules/personnel-assignment.js';
@@ -20,9 +21,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
     let preview = null, previewPage = 0, advancedOpen = false;
     const canExecute = r => executable(r, saved.allowPartial);
     const skipBlocked = () => saved.skipBlocked !== false;
-    let executing = false, activeVehicle = '', executionMessage = '', executionLog = [], executionProgress = null, executionLogOpen = false;
-    // null: dem neuesten Eintrag folgen; sonst die manuelle Scrollposition erhalten.
-    let executionLogScrollTop = null, executionLogScrollLeft = 0;
+    let executing = false, activeVehicle = '', executionMessage = '', executionLog = [], executionProgress = null, executionLogGeneration = 0;
     let settingsOpen = false, center = 'all', type = 'all', status = 'needs', message = '';
     const busy = () => state.loading || state.writing;
     const readPref = id => draft.types[id] ?? {};
@@ -132,7 +131,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
             ${checkMessage ? `<div class="notice">${esc(checkMessage)}</div>` : ''}
             ${checkErrors.length ? `<details><summary>Prüfprotokoll (${checkErrors.length} letzte Fehler)</summary><pre>${esc(checkErrors.join('\n'))}</pre></details>` : ''}
             ${executionMessage ? `<div class="notice" role="status">${esc(executionMessage)}${executionProgress?`<div><progress aria-label="${executionProgress.unit === 'buildings' ? 'Bearbeitete Wachen' : 'Bestätigte Personalzuweisungen'}" value="${executionProgress.done}" max="${executionProgress.total}" style="width:100%"></progress></div>`:""}</div>` : ''}
-            ${executionLog.length ? `<details id="lssstat-assignment-execution-log" ${executionLogOpen ? 'open' : ''}><summary>Zuweisungsprotokoll (letzte ${executionLog.length} Einträge)</summary><pre id="lssstat-assignment-execution-log-scroll" tabindex="0" aria-label="Zuweisungsprotokoll – scrollbare Einträge" style="box-sizing:content-box;max-height:15em;line-height:1.5;overflow:auto;white-space:pre;">${esc(executionLog.join('\n'))}</pre></details>` : ''}
+            ${renderActionLog({id:'lssstat-assignment-execution-log',generation:executionLogGeneration,entries:executionLog,label:'Zuweisungsprotokoll',defaultOpen:true})}
             ${previewView()}
             <div class="notice">Fahrzeuge: <b>${fmt(rows.length)}</b> · ${Object.entries(labels).map(([k,label])=>`${label}: <b>${fmt(counts[k])}</b>`).join(' · ')}</div>
             ${table([['Fahrzeug'],['Fahrzeugtyp'],['Wache'],['Ist',true],['Soll',true],['Status']], items.map(r => `<tr>
@@ -254,7 +253,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
             : `${fmt(total)} Personaländerungen an ${fmt(targets.length)} Fahrzeugen in ${fmt(activeGroups.length)} Wachen ausführen? ${fmt(partialCount)} davon werden teilweise besetzt. ${fmt(notExecuted)} Fahrzeuge mit Mangel/Blockierung bleiben unverändert. Es werden ausschließlich die geplanten Änderungen ausgeführt. ${saved.removeExcess?'Der Plan kann auch das Lösen überschüssiger Bindungen enthalten.':'Keine Bindungen werden gelöst.'} Bei Änderungen oder Fehlern werden betroffene Fahrzeuge bzw. Wachen sicher übersprungen oder die Aktion gestoppt. Änderungen werden sofort im Spiel gespeichert; bei manuellem Abbruch wird das laufende Fahrzeug soweit sicher möglich fertiggestellt.`;
         if (!window.confirm(confirmation)) { if(approved) approved.hidden=false; render(); return; }
         if (direct) { preview=null; previewPage=0; checkMessage=''; checkErrors=[]; }
-        executing=true; checking=true; cancelCheck=false; state.writing=true; state.stopWrite=false; executionLog=[]; executionLogOpen=true; executionLogScrollTop=null; executionLogScrollLeft=0;
+        executing=true; checking=true; cancelCheck=false; state.writing=true; state.stopWrite=false; executionLog=[]; executionLogGeneration++;
         let confirmed=0, removed=0, finished=0, partialFinished=0, skipped=0, fatal='', lastRender=0;
         let processedBuildings=0, currentBuilding='', stage='';
         const reservedPeople=new Set();
@@ -263,7 +262,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
         // Full render includes filtering, sorting and pagination of the entire fleet.
         // Keep confirmation and cache writes immediate; batch only visual updates.
         const renderProgress=()=>{const now=Date.now(); if(now-lastRender>=750){lastRender=now;render();}};
-        const log=text=>{executionLog.push(text); if(executionLog.length>200) executionLog.shift();};
+        const log=text=>{executionLog.push(text);};
         const progress=()=>{
             executionProgress=direct?{done:processedBuildings,total:activeGroups.length,unit:'buildings'}:{done:confirmed,total};
             const prefix=direct?`${processedBuildings}/${activeGroups.length} Wachen bearbeitet · ${confirmed} Änderungen bestätigt (${removed} Bindungen gelöst)`:`${confirmed}/${total} Änderungen bestätigt (${removed} Bindungen gelöst)`;
@@ -381,25 +380,6 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
         $('#lssstat-assignment-verify-all')?.addEventListener('click', () => void runVerification(true));
         $('#lssstat-assignment-verify-stop')?.addEventListener('click', e => { cancelCheck = true; e.currentTarget.disabled = true; render(); });
         if (checking) for (const id of ['center','type','status']) { const el = $('#lssstat-assignment-' + id); if (el) el.disabled = true; }
-        const logDetails = $('#lssstat-assignment-execution-log');
-        const logScroll = $('#lssstat-assignment-execution-log-scroll');
-        const restoreLogScroll = () => {
-            if (!logDetails?.open || !logScroll?.clientHeight) return;
-            logScroll.scrollTop = executionLogScrollTop ?? logScroll.scrollHeight;
-            logScroll.scrollLeft = executionLogScrollLeft;
-        };
-        logDetails?.addEventListener('toggle', e => {
-            if (!e.currentTarget.isConnected) return;
-            executionLogOpen = e.currentTarget.open;
-            if (executionLogOpen) restoreLogScroll();
-        });
-        logScroll?.addEventListener('scroll', () => {
-            if (!logScroll.isConnected || !logDetails?.open || !logScroll.clientHeight) return;
-            const atBottom = logScroll.scrollHeight - logScroll.clientHeight - logScroll.scrollTop <= 2;
-            executionLogScrollTop = atBottom ? null : logScroll.scrollTop;
-            executionLogScrollLeft = logScroll.scrollLeft;
-        });
-        restoreLogScroll();
         $('#lssstat-assignment-settings')?.addEventListener('toggle', e => {
             if (e.currentTarget.isConnected) settingsOpen = e.currentTarget.open;
         });

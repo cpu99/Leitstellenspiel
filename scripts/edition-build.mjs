@@ -82,6 +82,7 @@ const STATISTICS_INPUTS = new Set([
   "src/ui/shell.js",
   "src/ui/tables.js",
   "src/ui/filters.js",
+  "src/ui/action-log.js",
   "src/ui/charts.js",
   "src/ui/views/statistics.js",
   "src/ui/views/status.js",
