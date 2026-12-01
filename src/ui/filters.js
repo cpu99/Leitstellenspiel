@@ -26,6 +26,8 @@ export function createSearchFilter(state) {
 
 // Gemeinsame Beschriftung und alphabetische Optionen; Auswahlzustand bleibt im jeweiligen Modul.
 export const CENTER_FILTER_LABEL = 'Leitstellenbereich';
+export const BUILDING_TYPE_FILTER_LABEL = 'Gebäudetyp';
+export const STATUS_FILTER_LABEL = 'Status';
 export function centerFilterOptions(centers = []) {
     return [['all','Alle Leitstellenbereiche'], ...centers.map(c=>[String(c.id),String(c.name)])
         .sort((a,b)=>a[1].localeCompare(b[1],'de',{numeric:true}) || a[0].localeCompare(b[0],'de'))];
