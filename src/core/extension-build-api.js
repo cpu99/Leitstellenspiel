@@ -83,7 +83,14 @@ export function inspectExtensionOffers(doc,buildingId,name,origin){
         // In-game extension purchase links use Rails data-method="post".
         // This is a read-only inspection; never follow the link during preflight.
         if(!context.match||disabled||method!=='post'||!Number.isSafeInteger(cost)||cost<=0)continue;
-        offers.push({path,typeId,cost,method:'POST'});
+        const counters=[...context.context.matchAll(/\bGebaut\s+(\d+)\s*\/\s*(\d+)\b/gi)];
+        const offer={path,typeId,cost,method:'POST'};
+        if(counters.length===1){
+            const built=Number(counters[0][1]),limit=Number(counters[0][2]);
+            if(Number.isSafeInteger(built)&&Number.isSafeInteger(limit)&&built>=0&&limit>0&&built<=limit)
+                offer.counter={built,limit};
+        }
+        offers.push(offer);
     }
     if(new Set(offers.map(x=>x.typeId)).size!==offers.length)
         return {offers:[],diagnostics,reason:'Mehrdeutige Kaufangebote'};
@@ -119,6 +126,21 @@ export function checkExtensionLine(line,station,meta,raw,doc,origin){
     const ids=new Set(raw.extensions.map(x=>String(x.type_id??x.typeKey)));
     const offers=found.offers.filter(o=>!ids.has(o.typeId));
     if(!offers.length)return {status:'blocked',reason:found.reason||'Kein freier Erweiterungsplatz',diagnostics:found.diagnostics};
+    // Grouped repeatable expansions expose only their next purchase button.
+    // The local counter is corroboration, not permission to repeat a POST.
+    const counter=offers.length===1?offers[0].counter:null;
+    const occupied=n.built+n.pending;
+    if(counter&&(counter.built!==occupied||counter.limit<line.target||counter.built>=counter.limit))
+        return {status:'blocked',reason:'Live-Bauzähler widerspricht API-Bestand oder Zielbestand',diagnostics:found.diagnostics};
+    if(offers.length===1&&missing>1&&counter){
+        const maxUnit=plan.items[0].cost/missing;
+        const cost=offers[0].cost+(missing-1)*maxUnit;
+        if(!Number.isSafeInteger(maxUnit)||maxUnit<=0||offers[0].cost>maxUnit||
+            !Number.isSafeInteger(cost)||cost>line.cost)
+            return {status:'blocked',reason:'Live-Preis höher als geplant – neu prüfen',diagnostics:found.diagnostics};
+        return {status:'partial',offers,cost,deferred:missing-1,
+            reason:'Nächster Kauf möglich; weitere '+(missing-1)+' Bauaufträge erst nach Bestandsprüfung',diagnostics:found.diagnostics};
+    }
     if(offers.length!==missing)return {status:'blocked',reason:'Anzahl der eindeutigen Kaufangebote passt nicht zum Zielbestand',diagnostics:found.diagnostics};
     const cost=offers.reduce((sum,o)=>sum+o.cost,0);
     if(!Number.isSafeInteger(cost)||cost>line.cost)return {status:'blocked',reason:'Live-Preis höher als geplant – neu prüfen',diagnostics:found.diagnostics};
