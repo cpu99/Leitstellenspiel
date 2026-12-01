@@ -733,3 +733,29 @@
     padding: 8px 10px;
     background: var(--surface, transparent);
 }
+
+/* Primary batch actions: independent of theme and the action's direction. */
+#lssstat-root button.lssstat-bulk-action {
+  background: var(--red) !important;
+  color: #fff !important;
+  border-color: #e45760 !important;
+  min-height: 34px !important;
+  font-weight: 600 !important;
+}
+#lssstat-root button.lssstat-bulk-action:hover:not(:disabled) {
+  background: #991c25 !important;
+  border-color: #e45760 !important;
+  color: #fff !important;
+}
+#lssstat-root button.lssstat-bulk-action:disabled {
+  opacity: .60 !important;
+  cursor: default !important;
+}
+#lssstat-root button.lssstat-bulk-action:focus-visible {
+  outline: 2px solid var(--link) !important;
+  outline-offset: 2px !important;
+}
+#lssstat-root .lssstat-extension-purchase-bar .lssstat-purchase-summary {
+  margin-left: auto;
+  overflow-wrap: anywhere;
+}
