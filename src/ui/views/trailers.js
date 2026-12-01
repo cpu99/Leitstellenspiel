@@ -1,3 +1,4 @@
+import { centerFilter } from '../filters.js';
 import { tableSorting } from '../sort-definitions.js';
 import { fmt, esc } from '../../core/utils.js';
 import { saveTrailerPreferences } from '../../core/storage.js';
@@ -58,7 +59,7 @@ export function createTrailerViews({ state, trailerUI, trailerManager, pageRows,
                 <div class="personnel-defaults-footer"><button id="lssstat-trailer-save" class="primary" ${lock}>Standardwerte speichern</button></div></div>
             </details>
             <div class="toolbar" style="margin:12px 0">
-                <label>Leitstelle: ${personnelSelect('lssstat-trailer-center',trailerUI.center,[['all','Alle Leitstellen'],...state.data.centers.map(c=>[c.id,c.name]).sort((a,b)=>a[1].localeCompare(b[1],'de'))])}</label>
+                ${centerFilter('lssstat-trailer-center',trailerUI.center,state.data.centers)}
                 <label>Anhängertyp: ${personnelSelect('lssstat-trailer-type',trailerUI.type,[['all','Alle Anhänger'],...analysis.groups.map(g=>[g.key,`${g.org} – ${g.type}`])])}</label>
                 <label>Status: ${personnelSelect('lssstat-trailer-status',trailerUI.status,[['all','Alle'],...Object.entries(trailerStatus)])}</label>
             </div>

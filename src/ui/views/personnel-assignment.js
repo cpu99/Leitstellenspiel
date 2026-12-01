@@ -1,3 +1,4 @@
+import { centerFilter } from '../filters.js';
 import { tableSorting } from '../sort-definitions.js';
 import { fmt, esc } from '../../core/utils.js';
 import { table, hrefB, personnelSelect } from '../tables.js';
@@ -109,10 +110,9 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
         const shown = rows.filter(visible);
         const sorting = tableSorting(state, 'personnel-assignment');
         const { items, pageCtl } = pageRows(sorting.rows(shown));
-        const centers = d.centers.slice().sort((a,b)=>a.name.localeCompare(b.name,'de')).map(c=>[c.id,c.name]);
-        return `<h3>Personalzuweisung</h3><div class="notice">Leitstelle und Fahrzeugtyp auswählen, dann „Personal zuweisen“. Nach Bestätigung prüft und bearbeitet das Dashboard jede Wache direkt. Für eine vollständige Vorschau „Zuweisungsplan erstellen“ wählen.</div>
+        return `<h3>Personalzuweisung</h3><div class="notice">Leitstellenbereich und Fahrzeugtyp auswählen, dann „Personal zuweisen“. Nach Bestätigung prüft und bearbeitet das Dashboard jede Wache direkt. Für eine vollständige Vorschau „Zuweisungsplan erstellen“ wählen.</div>
             ${settings(types)}${message ? `<div class="notice">${esc(message)}</div>` : ''}
-            <div class="toolbar" style="margin:12px 0"><label>Leitstellenbereich: ${personnelSelect('lssstat-assignment-center',center,[['all','Alle Leitstellen'],...centers])}</label>
+            <div class="toolbar" style="margin:12px 0">${centerFilter('lssstat-assignment-center',center,d.centers)}
             <label>Fahrzeugtyp: ${personnelSelect('lssstat-assignment-type',type,[['all','Alle Fahrzeugtypen'],...filterTypes.map(t=>[t.id,t.name])])}</label>
             <label>Anzeigen: ${personnelSelect('lssstat-assignment-status',status,[['needs','Handlungsbedarf'],['all','Alle Fahrzeuge'],...Object.entries(labels)])}</label></div>
             <div class="toolbar" style="margin:12px 0">
@@ -121,7 +121,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
                 ${checking ? `<button id="lssstat-assignment-verify-stop" ${cancelCheck || state.stopWrite ? 'disabled' : ''}>${cancelCheck || state.stopWrite ? 'Abbruch angefordert' : 'Abbrechen'}</button>` : ''}
             </div>
             ${checking && (cancelCheck || state.stopWrite) ? `<div class="notice" role="status">${executing && activeVehicle ? `Abbruch angefordert – aktuelles Fahrzeug wird noch fertiggestellt: ${esc(activeVehicle)}` : 'Abbruch angefordert – keine weiteren Fahrzeuge werden gestartet.'}</div>` : ''}
-            <div class="muted">Aktionen gelten für Leitstelle, Fahrzeugtyp und Suche, unabhängig von Tabellenstatus und Seite. ${saved.skipFull!==false?'Schnellmodus: laut API/Cache volle Fahrzeuge können übersprungen werden.':'Alle berücksichtigten Fahrzeuge werden einzeln geprüft.'}</div>
+            <div class="muted">Aktionen gelten für Leitstellenbereich, Fahrzeugtyp und Suche, unabhängig von Tabellenstatus und Seite. ${saved.skipFull!==false?'Schnellmodus: laut API/Cache volle Fahrzeuge können übersprungen werden.':'Alle berücksichtigten Fahrzeuge werden einzeln geprüft.'}</div>
             <details id="lssstat-assignment-advanced" ${advancedOpen?'open':''}><summary>Erweiterte Funktionen <span style="font-size:.9em;font-weight:400;margin-left:10px"><span aria-hidden="true" style="color:#d97706">⚠</span> <strong>Hinweis:</strong> API-bedingt sind fehlerhafte Besetzungsanzeigen möglich. Vor jeder Personalzuweisung werden die Daten automatisch überprüft.</span></summary>
                 <div class="toolbar"><button id="lssstat-assignment-verify" ${busy()?'disabled':''}>Noch nicht einzeln geprüfte Fahrzeuge prüfen</button>
                 <button id="lssstat-assignment-verify-all" ${busy()?'disabled':''}>Alle im Filter einzeln prüfen</button>

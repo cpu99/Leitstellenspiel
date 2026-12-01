@@ -23,9 +23,10 @@ export function categoryOf(station, meta) {
             Array.from({length:max}, (_,i)=>prices[i]).every(n=>validAmount(n)&&n>0) ? prices.slice(0,max) : null };
 }
 export function expansionCost(category, from, to) {
-    if (!category || !category.prices || normalizeTarget(from,category.max)===null ||
+    if (!category || normalizeTarget(from,category.max)===null ||
         normalizeTarget(to,category.max)===null) return null;
     if (from >= to) return 0;
+    if (!category.prices) return null;
     const sum = category.prices.slice(from,to).reduce((a,b)=>a+b,0);
     return validAmount(sum) ? sum : null;
 }
@@ -38,6 +39,13 @@ export function expansionRow(station, meta, target) {
         target:normalized, cost,
         missing:normalized===null || !validAmount(station.level) ? null : Math.max(0,normalized-station.level),
         status: normalized===null ? 'Ignoriert' : cost===null ? 'Daten unklar' : cost===0 ? 'Soll erfüllt' : 'Ausbau möglich' };
+}
+// Das Soll ist eine Mindeststufe; über Soll ist daher ebenfalls erfüllt.
+export function matchesExpansionStatus(row,status) {
+    if (status==='all') return true;
+    if (normalizeTarget(row.target,row.maxLevel)===null || normalizeTarget(row.level,row.maxLevel)===null) return false;
+    return status==='fulfilled' ? row.level>=row.target :
+        status==='abweichend' ? row.level<row.target : false;
 }
 export function createExpansionPlan(rows) {
     const items = [], ids = new Set();

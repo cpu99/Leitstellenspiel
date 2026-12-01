@@ -1,3 +1,4 @@
+import { centerFilter, centerFilterOptions, CENTER_FILTER_LABEL } from '../filters.js';
 import { tableSorting } from '../sort-definitions.js';
 import { fmt, low, esc } from '../../core/utils.js';
 import { hrefB, table } from '../tables.js';
@@ -60,15 +61,6 @@ ${options}
               actionManager.singleBusy || statusState.needsReload ||
               state.buildingBulkPending;
 
-        const centerOptions = state.data.centers
-        .slice()
-        .sort((a, b) => a.name.localeCompare(b.name, 'de'))
-        .map(c => `
-                <option value="${esc(c.id)}"
-                    ${state.buildingCenter === c.id ? 'selected' : ''}>
-                    ${esc(c.name)}
-                </option>
-            `).join('');
 
         const option = (value, label, current) => `
             <option value="${value}"
@@ -87,14 +79,7 @@ ${options}
             <h3>${esc(state.detail.name)} – Einzelne Wachen</h3>
 
             <div class="toolbar" style="margin:12px 0">
-                <label>
-                    Leitstellenbereich:
-                    <select id="lssstat-building-center">
-                        ${option('all', 'Alle Leitstellenbereiche',
-                                 state.buildingCenter)}
-                        ${centerOptions}
-                    </select>
-                </label>
+                ${centerFilter('lssstat-building-center',state.buildingCenter,state.data.centers)}
 
                 <label>
                     Aktivstatus:
@@ -434,15 +419,7 @@ ${pageCtl}
             ['inactive', 'Inaktiv']
         ];
 
-        const centerOptions = [
-            ['all', 'Alle Leitstellenbereiche'],
-            ...state.data.centers
-            .slice()
-            .sort((a, b) =>
-                  a.name.localeCompare(b.name, 'de')
-                 )
-            .map(c => [c.id, c.name])
-        ];
+        const centerOptions = centerFilterOptions(state.data.centers);
         const buildingTypeOptions = [
             ['all', 'Alle Gebäudetypen'],
 
@@ -469,7 +446,7 @@ ${pageCtl}
         ? [
             [
                 'stationCenter',
-                'Leitstellenbereich',
+                CENTER_FILTER_LABEL,
                 centerOptions
             ],
             [

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {categoryOf,normalizeTarget,expansionRow,createExpansionPlan,canAfford,liveLevel,executeCreditPurchase,creditAmount} from '../src/modules/expansion.js';
+import {categoryOf,normalizeTarget,expansionRow,matchesExpansionStatus,createExpansionPlan,canAfford,liveLevel,executeCreditPurchase,creditAmount} from '../src/modules/expansion.js';
+import {centerFilterOptions,centerFilter} from '../src/ui/filters.js';
 import {levelPurchasePath,parseLevelQuote,parsePurchaseCredits} from '../src/core/purchase-api.js';
 
 const prices=n=>Array.from({length:n},(_,i)=>i===0?10000:50000);
@@ -57,6 +58,10 @@ test('Live-Angebot akzeptiert nur passende Credit-URL und eindeutigen Preis',()=
     const link=(href,label='150.000 Credits')=>({getAttribute:k=>k==='href'?href:null,matches:()=>false,textContent:label});
     const doc=(...links)=>({querySelectorAll:()=>links});
     assert.deepEqual(parseLevelQuote(doc(link(path)),'123',5,origin),{path,cost:150000});
+    for(const label of ['Ausbauen (150.000 Credits)','Ausbauen für 150.000 Credits','Kaufen: 150 000 Credits','Erweitern 150000 Credits'])
+        assert.deepEqual(parseLevelQuote(doc(link(path,label)),'123',5,origin),{path,cost:150000});
+    for(const label of ['Ausbauen (150.000 Coins)','Ausbauen für 150.000 Credits oder 10 Coins','150.000 Credits 300.000 Credits','Ausbauen'])
+        assert.throws(()=>parseLevelQuote(doc(link(path,label)),'123',5,origin),/Linktext/);
     assert.throws(()=>parseLevelQuote(doc(link(path.replace('credits','coins'))),'123',5,origin));
     assert.throws(()=>parseLevelQuote(doc(link('https://example.com'+path)),'123',5,origin));
     assert.throws(()=>parseLevelQuote(doc(link(path,'Stufe 5: 150.000 Credits')),'123',5,origin));
@@ -70,4 +75,22 @@ test('Nur aktueller persönlicher Creditbestand ist als Kaufbudget zulässig',()
     for (const data of [{credits:999999},{credits_user_total:999999},{credits_alliance_current:999999},{coins:999999},{credits_user_current:null},{credits_user_current:-1},{credits_user_current:1.5},{credits_user_current:''},null]) {
         assert.throws(()=>parsePurchaseCredits(data));
     }
+});
+
+test('Sollfilter betrachtet Mindestziel unabhängig von Preisverfügbarkeit',()=>{
+    for(const [level,target,expected] of [[2,5,'abweichend'],[5,5,'fulfilled'],[5,3,'fulfilled'],[2,null,null],[null,5,null]]){
+        const row=expansionRow({...small,level},meta,target);
+        assert.equal(matchesExpansionStatus(row,'all'),true);
+        assert.equal(matchesExpansionStatus(row,'fulfilled'),expected==='fulfilled');
+        assert.equal(matchesExpansionStatus(row,'abweichend'),expected==='abweichend');
+    }
+    assert.equal(matchesExpansionStatus(expansionRow(small,{18:{maxLevel:5}},5),'abweichend'),true);
+});
+test('Gemeinsamer Leitstellenbereichsfilter sortiert Optionen und schützt HTML',()=>{
+    const centers=[{id:'2',name:'Zentrale'},{id:'3',name:'A 10'},{id:'1',name:'A 2'},{id:'4',name:'<Test>'}];
+    assert.deepEqual(centerFilterOptions(centers).filter(x=>x[0]!=='4'),[['all','Alle Leitstellenbereiche'],['1','A 2'],['3','A 10'],['2','Zentrale']]);
+    assert.match(centerFilter('center','1',centers),/Leitstellenbereich:/);
+    assert.match(centerFilter('center','1',centers),/value="1" selected/);
+    assert.match(centerFilter('center','1',centers),/&lt;Test&gt;/);
+    assert.equal(centers[0].id,'2');
 });

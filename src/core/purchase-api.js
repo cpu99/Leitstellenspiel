@@ -39,10 +39,13 @@ export function parseLevelQuote(doc,id,target,origin) {
     });
     if (links.length!==1) throw Error('Credit-Ausbauangebot nicht eindeutig gefunden');
     const label=links[0].textContent.trim().replace(/\s+/g,' ');
-    // Zulässig: 10000, 10.000, 10 000, optional Credit-Beschriftung.
-    const match=label.match(/^(?:Credits?\s*:?\s*)?(\d+|\d{1,3}(?:[. ]\d{3})+)(?:\s+Credits?)?$/i);
-    if (!match) throw Error('Creditpreis im Ausbauangebot nicht eindeutig');
-    return {path,cost:creditAmount(match[1].replace(/[. ]/g,''))};
+    // Explizite, ganzzahlige Creditpreise in üblichen Button-Beschriftungen.
+    // Mehrdeutige Beträge und Coins bleiben unzulässig.
+    const amount='(\\d{1,3}(?:\\.\\d{3})+|\\d{1,3}(?: \\d{3})+|\\d+)';
+    const match=label.match(new RegExp('^(?:Credits?\\s*:?\\s*)?'+amount+'(?:\\s+Credits?)?$','i')) ||
+        label.match(new RegExp('^(?:Ausbauen|Ausbau|Kaufen|Erweitern)(?:\\s+für)?\\s*[:–-]?\\s*(?:\\(\\s*'+amount+'\\s+Credits?\\s*\\)|'+amount+'\\s+Credits?)$','i'));
+    if (!match) throw Error('Creditpreis im Ausbauangebot nicht eindeutig. Linktext: '+JSON.stringify(label.slice(0,200)));
+    return {path,cost:creditAmount((match[1]??match[2]).replace(/[. ]/g,''))};
 }
 export async function readLevelQuote(id,target) {
     levelPurchasePath(id,target);

@@ -1,3 +1,4 @@
+import { centerFilter } from '../filters.js';
 import { tableSorting } from '../sort-definitions.js';
 import { fmt, esc } from '../../core/utils.js';
 import { savePersonnelDefaults } from '../../core/storage.js';
@@ -173,12 +174,6 @@ export function createPersonnelViews({ state, actionManager, personnelManager, p
 
         const types = personnelAvailableTypes();
 
-        const centers = state.data.centers
-        .slice()
-        .sort((a, b) =>
-              a.name.localeCompare(b.name, 'de')
-             )
-        .map(c => [c.id, c.name]);
 
         const sorting = tableSorting(state, 'personnel');
         const { items, pageCtl } = pageRows(sorting.rows(rows));
@@ -197,14 +192,7 @@ export function createPersonnelViews({ state, actionManager, personnelManager, p
             ${personnelDefaultsView()}
 
             <div class="toolbar" style="margin:12px 0">
-                <label>
-                    Leitstellenbereich:
-                    ${personnelSelect(
-            'lssstat-personnel-center',
-            state.personnelCenter,
-            [['all', 'Alle Leitstellen'], ...centers]
-        )}
-                </label>
+                ${centerFilter('lssstat-personnel-center',state.personnelCenter,state.data.centers)}
 
                 <label>
                     Gebäudetyp:
