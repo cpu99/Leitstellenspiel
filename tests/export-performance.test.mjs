@@ -63,7 +63,10 @@ test('Performance: Statistik-Cache liefert aktuelle Zähler nach Status- und Erw
     assert.equal(c.vehicleRows(d).find(r => r.id === '4').status6, 1);
     store.updateExtension(d.extensions[0].sites[0], { available: true, enabled: false });
     assert.equal(c.familyRows(d).find(r => r.key === 'fire').active, 0);
+    // Mutating the local extension index must not mutate the source API snapshot.
+    assert.equal(d.rawExtensionsByBuilding.get('2')[0].enabled, false);
     load(); d = store.data;
+    assert.equal(d.rawExtensionsByBuilding.get('2')[0].enabled, true);
     assert.equal(c.vehicleRows(d).find(r => r.id === '4').status2, 1);
     assert.equal(c.familyRows(d).find(r => r.key === 'fire').active, 1);
 });
