@@ -39,3 +39,10 @@ export function filterSelect(id, label, value, options, disabled=false) {
 export function centerFilter(id, value, centers, disabled=false) {
     return filterSelect(id,CENTER_FILTER_LABEL,value,centerFilterOptions(centers),disabled);
 }
+
+// Read-only filter changes do not require a freshly verified server state.
+// Keep selections frozen during active requests, writes or pending confirmations.
+export function filterInteractionLocked(state, actionManager, localBusy=false) {
+    return Boolean(localBusy || state.loading || state.writing || actionManager?.singleBusy ||
+        state.pending || state.buildingBulkPending || state.personnelPending);
+}
