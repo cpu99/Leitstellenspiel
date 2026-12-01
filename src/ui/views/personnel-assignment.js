@@ -1,6 +1,5 @@
 import { centerFilter } from '../filters.js';
 import { tableSorting } from '../sort-definitions.js';
-import { renderActionLog } from '../action-log.js';
 import { fmt, esc } from '../../core/utils.js';
 import { table, hrefB, personnelSelect } from '../tables.js';
 import { assignmentTypes, assignmentFilterTypes, assignmentRows, assignmentTarget, verificationCandidate } from '../../modules/personnel-assignment.js';
@@ -17,11 +16,11 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
     let saved = loadAssignmentPreferences();
     let draft = structuredClone(saved);
     let cache = loadVerificationCache(), checking = false, cancelCheck = false;
-    let checkMessage = '', checkErrors = [];
+    let checkMessage = '';
     let preview = null, previewPage = 0, advancedOpen = false;
     const canExecute = r => executable(r, saved.allowPartial);
     const skipBlocked = () => saved.skipBlocked !== false;
-    let executing = false, activeVehicle = '', executionMessage = '', executionLog = [], executionProgress = null, executionLogGeneration = 0;
+    let executing = false, activeVehicle = '', executionMessage = '', executionProgress = null;
     let settingsOpen = false, center = 'all', type = 'all', status = 'needs', message = '';
     const busy = () => state.loading || state.writing;
     const readPref = id => draft.types[id] ?? {};
@@ -129,9 +128,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
                 ${diagnosticRows.length ? `<details><summary>API-Diagnose: ${fmt(counts.unknown)} Fahrzeuge mit unklaren Daten</summary>${table([['Fahrzeugtyp / Ursache'],['Anzahl',true]], diagnosticRows.map(([reason,n]) => `<tr><td>${esc(reason)}</td><td class="num">${fmt(n)}</td></tr>`).join(''))}</details>` : ''}
             </details>
             ${checkMessage ? `<div class="notice">${esc(checkMessage)}</div>` : ''}
-            ${checkErrors.length ? `<details><summary>Prüfprotokoll (${checkErrors.length} letzte Fehler)</summary><pre>${esc(checkErrors.join('\n'))}</pre></details>` : ''}
             ${executionMessage ? `<div class="notice" role="status">${esc(executionMessage)}${executionProgress?`<div><progress aria-label="${executionProgress.unit === 'buildings' ? 'Bearbeitete Wachen' : 'Bestätigte Personalzuweisungen'}" value="${executionProgress.done}" max="${executionProgress.total}" style="width:100%"></progress></div>`:""}</div>` : ''}
-            ${renderActionLog({id:'lssstat-assignment-execution-log',generation:executionLogGeneration,entries:executionLog,label:'Zuweisungsprotokoll',defaultOpen:true})}
             ${previewView()}
             <div class="notice">Fahrzeuge: <b>${fmt(rows.length)}</b> · ${Object.entries(labels).map(([k,label])=>`${label}: <b>${fmt(counts[k])}</b>`).join(' · ')}</div>
             ${table([['Fahrzeug'],['Fahrzeugtyp'],['Wache'],['Ist',true],['Soll',true],['Status']], items.map(r => `<tr>
@@ -158,7 +155,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
         if (planning) executionMessage='';
         if (planning) preview = {data:d,saved,center,type,search:state.search,rows:[],running:true,partial:false,hidden:false,at:Date.now()};
         const selectedSearch=state.search;
-        checking = true; cancelCheck = false; checkErrors = []; state.writing = true; state.stopWrite = false;
+        checking = true; cancelCheck = false; state.writeLog = []; state.writing = true; state.stopWrite = false;
         const batch=state.batchProgress={label:planning?'Personal – Zuweisungsplan':'Personal – Prüfung',total:groups.size,changed:0,skipped:0,errors:0,phase:'running',startedAt:Date.now(),unit:'Wachen'};
         let done = 0, resolved = 0, ambiguous = 0, failures = 0, lastError = '', lastRender = 0;
         const report = () => {
@@ -191,8 +188,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
                         cache[r.v.id] = {...entry, at: Date.now(), signature: verificationSignature(original, r.station)};
                         if (result.error || result.warning) {
                             lastError = `Fahrzeug ${r.v.id}: ${result.error || result.warning}`;
-                            checkErrors.push(lastError);
-                            if (checkErrors.length > 100) checkErrors.shift();
+                            state.writeLog.push({text: `Prüfung Fahrzeug #${r.v.id}: ${result.error || result.warning}`, vehicleId:String(r.v.id)});
                         }
                         if (stopVerification) cancelCheck = true;
                         if (result.ambiguous) ambiguous++; else resolved++;
@@ -200,8 +196,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
                 } catch (e) {
                     if (planning && preview) for (const r of rows) preview.rows.push({id:r.v.id,name:r.v.name,station:r.station?.name,current:null,target:r.target,assignments:[],status:'blocked',reason:e.message});
                     failures++; lastError = `Wache ${buildingId}: ${e.message}`;
-                    checkErrors.push(lastError);
-                    if (checkErrors.length > 100) checkErrors.shift();
+                    state.writeLog.push('Prüfung: '+lastError);
                     if (e.stopVerification) cancelCheck = true;
                 }
                 done++; report();
@@ -255,8 +250,8 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
             ? `${fmt(candidates.length)} Fahrzeuge in ${fmt(activeGroups.length)} Wachen prüfen und fehlendes Personal direkt zuweisen? Jede Wache wird einzeln geprüft, geplant und bearbeitet. Die Anzahl der tatsächlichen Änderungen steht erst während der Aktion fest. ${saved.allowPartial?'Teilbesetzungen sind zugelassen.':'Nur vollständig planbare Fahrzeuge werden bearbeitet.'} ${skipBlocked()?'Blockierte Fahrzeuge werden, soweit sicher möglich, übersprungen.':'Bei einer Blockierung wird die Aktion gestoppt; vorherige Änderungen bleiben bestehen.'} ${saved.removeExcess?'Überschüssige Bindungen werden unter Beachtung der Ausbildungsregeln gelöst.':'Bestehende Bindungen werden nicht gelöst.'} Änderungen werden sofort im Spiel gespeichert; bei manuellem Abbruch wird das laufende Fahrzeug soweit sicher möglich fertiggestellt.`
             : `${fmt(total)} Personaländerungen an ${fmt(targets.length)} Fahrzeugen in ${fmt(activeGroups.length)} Wachen ausführen? ${fmt(partialCount)} davon werden teilweise besetzt. ${fmt(notExecuted)} Fahrzeuge mit Mangel/Blockierung bleiben unverändert. Es werden ausschließlich die geplanten Änderungen ausgeführt. ${saved.removeExcess?'Der Plan kann auch das Lösen überschüssiger Bindungen enthalten.':'Keine Bindungen werden gelöst.'} Bei Änderungen oder Fehlern werden betroffene Fahrzeuge bzw. Wachen sicher übersprungen oder die Aktion gestoppt. Änderungen werden sofort im Spiel gespeichert; bei manuellem Abbruch wird das laufende Fahrzeug soweit sicher möglich fertiggestellt.`;
         if (!window.confirm(confirmation)) { if(approved) approved.hidden=false; render(); return; }
-        if (direct) { preview=null; previewPage=0; checkMessage=''; checkErrors=[]; }
-        executing=true; checking=true; cancelCheck=false; state.writing=true; state.stopWrite=false; executionLog=[]; executionLogGeneration++;
+        if (direct) { preview=null; previewPage=0; checkMessage=''; }
+        executing=true; checking=true; cancelCheck=false; state.writing=true; state.stopWrite=false; state.writeLog=[];
         const batch=state.batchProgress={label:'Personalzuweisung',total:activeGroups.length,changed:0,skipped:0,errors:0,phase:'running',startedAt:Date.now(),unit:'Wachen'};
         let confirmed=0, removed=0, finished=0, partialFinished=0, skipped=0, fatal='', lastRender=0;
         let processedBuildings=0, currentBuilding='', stage='';
@@ -266,7 +261,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
         // Full render includes filtering, sorting and pagination of the entire fleet.
         // Keep confirmation and cache writes immediate; batch only visual updates.
         const renderProgress=()=>{const now=Date.now(); if(now-lastRender>=750){lastRender=now;render();}};
-        const log=(text,vehicleId=null)=>{executionLog.push(vehicleId===null?text:{text,vehicleId:String(vehicleId)});};
+        const log=(text,vehicleId=null)=>{state.writeLog.push(vehicleId===null?text:{text,vehicleId:String(vehicleId)});};
         const progress=()=>{
             batch.changed=processedBuildings;batch.detail=fmt(confirmed)+' Personaländerungen bestätigt · '+fmt(skipped)+' Fahrzeuge übersprungen';
             executionProgress=direct?{done:processedBuildings,total:activeGroups.length,unit:'buildings'}:{done:confirmed,total};
