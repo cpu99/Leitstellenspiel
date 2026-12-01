@@ -107,7 +107,7 @@ export function assertStatisticsBundle(metafile, code) {
   }
   // Zusätzliche Kontrolle auf bekannte Schreibschnittstellen und Speicherberechtigungen.
   if (
-    /\b(?:GM_setValue|GM_getValue|requestExtensionToggle|requestBuildingToggle|requestVehicleStatus|personnelWriteTarget|personnelWritePhase|requestPersonnelAuto|submitBuildingField|trailerWrite|requestVehiclePurchase|requestLevelPurchase|readPurchaseCredits|executeCreditPurchase)\b/.test(
+    /\b(?:GM_setValue|GM_getValue|requestExtensionToggle|requestBuildingToggle|requestVehicleStatus|personnelWriteTarget|personnelWritePhase|requestPersonnelAuto|submitBuildingField|trailerWrite|requestSmallUpgrade|requestVehiclePurchase|requestLevelPurchase|readPurchaseCredits|executeCreditPurchase)\b/.test(
       code,
     )
   ) {

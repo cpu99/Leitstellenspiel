@@ -118,3 +118,54 @@ export async function requestVehiclePurchase(quote,id,type) {
     if(!validVehiclePurchasePath(quote?.path,id,type)||!Number.isSafeInteger(quote.cost)||quote.cost<=0)throw Error('Nicht zugelassenes Fahrzeugangebot');
     await request(quote.path,'text/html');
 }
+
+// Kleinwachen: ausschließlich normaler Credit-Umbau via POST; keine Coins,
+// kein Abbruch und kein sofortiges Fertigstellen eines laufenden Umbaus.
+export function smallUpgradePath(id) {
+    if(!/^[1-9]\d*$/.test(String(id)))throw Error('Ungültige Wachen-ID');
+    return '/buildings/'+id+'/small_expand';
+}
+export function parseSmallUpgrade(doc,id,origin) {
+    const path=smallUpgradePath(id);
+    const alerts=[...doc.querySelectorAll('.alert')].filter(a=>{
+        const text=(a.textContent??'').replace(/\s+/g,' ');
+        return /Es handelt sich um eine kleine /i.test(text)&&/Umbau dauert 24 Stunden/i.test(text);
+    });
+    if(alerts.length!==1)return {status:'unknown',reason:'Kleinwachen-Umbauhinweis nicht eindeutig'};
+    const alert=alerts[0],text=(alert.textContent??'').replace(/\s+/g,' ');
+    const remaining=text.match(/Restzeit:\s*(\d{1,3}:[0-5]\d:[0-5]\d)\b/i);
+    const links=[...alert.querySelectorAll('a[href]')].filter(a=>{
+        try{
+            const u=new URL(a.getAttribute('href'),origin);
+            return u.origin===origin&&!u.username&&!u.password&&u.pathname===path&&!u.search&&!u.hash&&
+                a.getAttribute('data-method')?.toLowerCase()==='post'&&
+                !a.matches('.disabled,[disabled],[aria-disabled="true"]')&&!a.closest?.('.disabled,[aria-disabled="true"]')&&
+                /^Gebäude umbauen\s*\(\s*(?:\d{1,3}(?:\.\d{3})+|\d{1,3}(?: \d{3})+|\d+)\s+Credits\s*\)$/i.test(a.textContent.trim().replace(/\s+/g,' '));
+        }catch{return false;}
+    });
+    if(remaining&&/Jetzt fertigstellen/i.test(text)&&/Abbrechen/i.test(text)&&!links.length)
+        return {status:'pending',remaining:remaining[1]};
+    if(/Restzeit:|Jetzt fertigstellen/i.test(text))return {status:'unknown',reason:'Umbauzustand widersprüchlich'};
+    if(links.length!==1)return {status:'unknown',reason:'Credit-Umbauangebot nicht eindeutig'};
+    const cost=creditAmount(links[0].textContent.match(/\(\s*([\d. \u00a0\u202f]+)\s+Credits\s*\)/i)[1].replace(/[.\s]/g,''));
+    const csrf=doc.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
+    if(!cost||!csrf)return {status:'unknown',reason:'Creditpreis oder CSRF-Token fehlt'};
+    return {status:'ready',path,cost,csrf};
+}
+export async function readSmallUpgrade(id) {
+    smallUpgradePath(id);
+    const path='/buildings/'+id;
+    const response=await request(path,'text/html');
+    if(new URL(response.url,location.origin).pathname!==path)throw Error('Gebäudeseite nicht eindeutig erreichbar');
+    return parseSmallUpgrade(new DOMParser().parseFromString(await response.text(),'text/html'),id,location.origin);
+}
+export async function requestSmallUpgrade(quote,id) {
+    if(quote?.status!=='ready'||quote.path!==smallUpgradePath(id)||!Number.isSafeInteger(quote.cost)||quote.cost<=0||
+        typeof quote.csrf!=='string'||!quote.csrf)throw Error('Nicht zugelassenes Credit-Umbauangebot');
+    const response=await fetch(quote.path,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'follow',
+        signal:AbortSignal.timeout(30000),headers:{Accept:'text/html','Content-Type':'application/x-www-form-urlencoded','X-CSRF-Token':quote.csrf},
+        body:new URLSearchParams({_method:'post',authenticity_token:quote.csrf}).toString()});
+    const url=new URL(response.url,location.origin);
+    if(!response.ok||url.origin!==location.origin||/\/(?:users\/)?sign_in(?:\/|$)/.test(url.pathname))
+        throw Error('Umbau-Anfrage fehlgeschlagen: HTTP '+response.status);
+}
