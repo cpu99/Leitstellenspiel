@@ -1,3 +1,27 @@
+## [3.3.0] – 2026-12-01
+
+### Neu (Verwaltungs-Dashboard)
+- Wachenausbau: gespeicherte Soll-Ausbaustufen je Wachenkategorie, individuelle Abweichungen sowie Einzel- und Massenkäufe mit Credits.
+- Fahrzeugbeschaffung: mehrere speicherbare Warenkörbe je Kategorie, ein aktiver Warenkorb pro Kategorie und Kauf ausschließlich fehlender Fahrzeuge.
+- Optionaler Nachkauf regulärer Ausbaustufen bei unterstützten Wachen mit eindeutig ermittelbarer Kapazität.
+- Einzelupgrade von Kleinwachen mit dynamischem Live-Preis, Kaufbestätigung, Statusprüfung und Restzeitanzeige für laufende Umbauten.
+- Voraussichtliche Restzeit in der zentralen Fortschrittsanzeige, zusätzlich auch bei Personalprüfung und Personalzuweisung.
+- Einheitliche scrollbare Änderungs-, Kauf- und Zuweisungsprotokolle mit zehn gleichzeitig sichtbaren Einträgen.
+- Anklickbare Fahrzeug-IDs im Zuweisungsprotokoll, die die Personalzuweisung in einem neuen Tab öffnen.
+
+### Verbessert
+- Einheitliche alphabetisch sortierte Leitstellenbereichsfilter und konsistente Bezeichnungen.
+- Live-Aktualisierung bestätigter Ausbauten und Fahrzeugkäufe; Erhalt von Protokollzustand und Scrollposition.
+- Unterstützung der spezialisierten Fahrzeugmarkt-Kaufpfade (z. B. THW-Fachgruppen).
+- Kaufprüfung vor jeder Aktion anhand aktueller Credits, optionaler Reserve, freigegebenem Angebot und Preis; keine automatischen Wiederholungen bei unklarem Ergebnis.
+
+### Grenzen
+- Ausschließlich Credit-Käufe; keine Coins, keine automatischen Käufe funktionaler Erweiterungen und kein Massenupgrade von Kleinwachen.
+- Automatischer regulärer Stellplatznachkauf ist auf einfache Feuerwehr-, Rettungs- und Polizeiwachen (normal/klein) ohne gekaufte Erweiterungen und erkennbare Sonderstellplätze beschränkt. Sonstige Stellplätze werden über den Live-Fahrzeugmarkt geprüft; nicht freigegebene Angebote bleiben unberührt.
+- Upgrade-Status und Preise sind Momentaufnahmen. Nach Abschluss eines Kleinwachen-Umbaus Daten vollständig aktualisieren.
+- Restzeiten bei Massenaktionen sind Schätzungen auf Basis der bisherigen Bearbeitungszeit.
+- Die Statistik-Edition bleibt ohne schreibende Spiel-API-Module.
+
 ## [3.2.0] – 2026-12-01
 
 ### Neu

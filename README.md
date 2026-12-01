@@ -36,6 +36,10 @@ Voraussetzung ist eine Userscript-Erweiterung wie [Tampermonkey](https://www.tam
 | Erweiterungen aktivieren und deaktivieren | — | ✅ |
 | Personal-Sollstärken und Personalwerbung | — | ✅ |
 | Anhängerprüfung und Zugfahrzeugzuweisung | — | ✅ |
+| Automatische Personalzuweisung | — | ✅ |
+| Wachenausbau und Kleinwachen-Einzelupgrade | — | ✅ |
+| Fahrzeugbeschaffung mit gespeicherten Warenkörben | — | ✅ |
+| Restzeitschätzung und scrollbare Aktionsprotokolle | — | ✅ |
 
 ### Statistik und Auswertung
 
@@ -63,6 +67,13 @@ Das Verwaltungs-Dashboard ermöglicht Einzel- und unterstützte Massenaktionen. 
 - Erweiterungen einzeln oder gesammelt schalten.
 - Personal-Sollstärken je Gebäudetyp speichern, manuelle bzw. automatische Werbung starten (abhängig von den Spielvoraussetzungen).
 - Anhängerzuweisungen prüfen und anhand kompatibler freier Zugfahrzeuge korrigieren; Abrollbehälter sind ausgeschlossen.
+- Fahrzeugpersonal anhand individuell konfigurierter Soll-Besatzungen und Ausbildungsanforderungen zuweisen; Vorschau und Direktmodus stehen zur Verfügung.
+- Reguläre Wachenausbaustufen anhand gespeicherter Mindestwerte oder individueller Ziele mit Credits kaufen.
+- Kleinwachen einzeln mit Live-Preisprüfung zur Normalwache umbauen; Status und Restzeit prüfen. Nach abgeschlossenem Umbau Daten aktualisieren.
+- Warenkörbe pro Wachenkategorie speichern und zuweisen, fehlende Fahrzeuge kaufen und bei eindeutig unterstützten Stellplatzsystemen optional reguläre Ausbaustufen nachkaufen.
+- Massenaktionen anhand der globalen Fortschrittsanzeige mit geschätzter Restzeit verfolgen; Protokolle zeigen zehn Einträge gleichzeitig und bleiben scrollbar.
+
+Käufe verwenden ausschließlich Credits und berücksichtigen eine optionale Creditreserve. Funktionale Erweiterungen werden nicht automatisch gekauft; gesperrte Fahrzeugangebote werden übersprungen. Einzelupgrades erfordern eine Bestätigung des aktuellen Preises.
 
 ## Daten, Grenzen und Sicherheit
 
