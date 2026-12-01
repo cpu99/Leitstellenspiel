@@ -1,6 +1,6 @@
 import { effectiveBuildingType } from '../../core/building-data.js';
 import { fmt, esc } from '../../core/utils.js';
-import { centerFilter, filterSelect, createSearchFilter } from '../filters.js';
+import { centerFilter, filterSelect, createSearchFilter, BUILDING_TYPE_FILTER_LABEL } from '../filters.js';
 import { hrefB, table } from '../tables.js';
 import { extensionCatalog, extensionInventory, extensionStatus, matchesExtensionStatus, mergeExtensionCart } from '../../modules/extension-build.js';
 import { readPurchaseCredits } from '../../core/purchase-api.js';
@@ -21,7 +21,7 @@ export function createExtensionBuildViews({state,dataStore,actionManager,pageRow
     const locked=()=>state.loading||state.writing||state.writeNeedsRefresh||state.pending||actionManager.singleBusy||reading||actionManager.isBlocked?.();
     const search=createSearchFilter(state);
     const disabled=()=>locked()?' disabled':'';
-    const button=(id,label,off=false)=>'<button id="'+id+'" '+(locked()||off?'disabled':'')+'>'+esc(label)+'</button>';
+    const button=(id,label,off=false)=>'<button id="'+id+'" '+(id==='extbuild-buy'?'class="lssstat-bulk-action" ':'')+(locked()||off?'disabled':'')+'>'+esc(label)+'</button>';
     function sync(){
         if(currentData===state.data)return;
         if(currentData&&cart.length)message='Daten aktualisiert – der bisherige Warenkorb wurde aus Sicherheitsgründen geleert.';
@@ -63,22 +63,22 @@ export function createExtensionBuildViews({state,dataStore,actionManager,pageRow
         const opts=category?c.map(e=>[e.name,e.name]):[];
         return '<div class="notice">Entwicklungsstand: Credit-Bauaufträge mit automatischer Live-Prüfung. Nur bestätigte Käufe werden übernommen. Nicht verfügbare Angebote werden übersprungen; bei unklarem Kaufzustand wird gestoppt.</div>'+
             '<div class="toolbar">'+centerFilter('extbuild-center',center,d.centers,!!locked())+
-            filterSelect('extbuild-category','Wachenkategorie',category,[['','Bitte auswählen'],...categories],!!locked())+
+            filterSelect('extbuild-category',BUILDING_TYPE_FILTER_LABEL,category,[['','Bitte auswählen'],...categories],!!locked())+
             filterSelect('extbuild-kind','Erweiterungstyp',kind,[['all','Alle'],...opts],!!locked())+
             filterSelect('extbuild-status','Erweiterungsstatus',status,[['all','Alle'],['missing','Nicht gebaut'],['pending','Im Bau'],['built','Fertiggestellt']],!!locked())+'</div>'+
             (message?'<div class="notice">'+esc(message)+'</div>':'')+
-            '<div class="toolbar">'+button('extbuild-balance','Creditbestand abrufen')+' Credits: <b>'+esc(balance===null?'Unbekannt':fmt(balance))+'</b> <label>Creditreserve: <input id="extbuild-reserve" type="number" min="0" step="1" value="'+reserve+'" '+disabled()+'></label></div>'+
+            '<div class="toolbar lssstat-extension-purchase-bar">'+button('extbuild-balance','Creditbestand abrufen')+' Credits: <b>'+esc(balance===null?'Unbekannt':fmt(balance))+'</b> <label>Creditreserve: <input id="extbuild-reserve" type="number" min="0" step="1" value="'+reserve+'" '+disabled()+'></label>'+button('extbuild-buy','Bauaufträge starten',!cart.length)+button('extbuild-check','Bauaufträge live prüfen',!cart.length)+(purchaseSummary?' <span class="lssstat-purchase-summary" role="status">'+esc(purchaseSummary)+'</span>':'')+'</div>'+
             (balance!==null?'<div class="notice">'+(canAfford(balance,total,reserve)?'Creditbestand reicht für den geschätzten Warenkorb.':'Nicht genügend Credits einschließlich Reserve.')+'</div>':'')+
-            '<div class="toolbar">'+button('extbuild-buy','Bauaufträge starten',!cart.length)+button('extbuild-check','Bauaufträge live prüfen',!cart.length)+(purchaseSummary?' <span class="lssstat-purchase-summary" role="status">'+esc(purchaseSummary)+'</span>':'')+'</div>'+previewView()+
+            previewView()+
             section('cart','Warenkorb ('+fmt(count)+' Bauaufträge)')+
             '<div class="toolbar">'+button('extbuild-clear','Warenkorb leeren',!cart.length)+'</div>'+
-            table([['Wachenkategorie'],['Erweiterung'],['Wachen',true],['Aufträge',true],['Bis zu Credits',true],['Aktion']],groups.map(g=>'<tr><td>'+esc(d.buildingMeta[g.category]?.caption??g.category)+'</td><td>'+esc(g.name)+'</td><td class="num">'+fmt(g.stations)+'</td><td class="num">'+fmt(g.count)+'</td><td class="num">'+fmt(g.cost)+'</td><td><button data-extbuild-remove-group="'+esc(g.key)+'" '+disabled()+'>Entfernen</button></td></tr>').join(''))+
+            table([['Gebäudetyp'],['Erweiterung'],['Wachen',true],['Aufträge',true],['Bis zu Credits',true],['Aktion']],groups.map(g=>'<tr><td>'+esc(d.buildingMeta[g.category]?.caption??g.category)+'</td><td>'+esc(g.name)+'</td><td class="num">'+fmt(g.stations)+'</td><td class="num">'+fmt(g.count)+'</td><td class="num">'+fmt(g.cost)+'</td><td><button data-extbuild-remove-group="'+esc(g.key)+'" '+disabled()+'>Entfernen</button></td></tr>').join(''))+
             (cart.length?'<details><summary>Einzelaufträge ('+fmt(cart.length)+')</summary>'+
             table([['Wache'],['Erweiterung'],['Soll',true],['Fehlend',true],['Aktion']],cart.slice(cartPage*100,(cartPage+1)*100).map((x,i)=>'<tr><td>'+hrefB({id:x.buildingId,name:x.buildingName})+'</td><td>'+esc(x.name)+'</td><td class="num">'+fmt(x.target)+'</td><td class="num">'+fmt(x.missing)+'</td><td><button data-extbuild-remove="'+(cartPage*100+i)+'" '+disabled()+'>Entfernen</button></td></tr>').join(''))+
             '<div class="toolbar">'+button('extbuild-prev','Zurück',cartPage===0)+' Seite '+(cartPage+1)+' / '+pages+' '+button('extbuild-next','Weiter',cartPage+1>=pages)+'</div></details>':'')+
             '<div class="notice">Geschätzte Gesamtkosten: <b>bis zu '+fmt(total)+' Credits</b></div></details>'+
             section('extensions','Erweiterungen auswählen')+
-            (!category?'<p>Bitte zuerst eine Wachenkategorie auswählen.</p>':
+            (!category?'<p>Bitte zuerst einen Gebäudetyp auswählen.</p>':
             table([['Erweiterung'],['Credits je Auftrag',true],['Zielbestand']],c.map(e=>{
                 const price=e.costMax===null?'Unbekannt':e.costMin===e.costMax?fmt(e.costMax):fmt(e.costMin)+' – '+fmt(e.costMax);
                 const value=targets.get(e.name)??0,off=locked()||e.costMax===null?'disabled':'';
