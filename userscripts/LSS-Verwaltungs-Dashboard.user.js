@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Verwaltungs-Dashboard
 // @license      MIT
-// @version      3.3.1
+// @version      3.4.0
 // @author       cpu99 x ChatGPT
 // @description  Statistik-Dashboard und Fahrzeug- & Gebäudemanager mit Statusverwaltung und Personalverwalter, Anhängerzuweisung, Filtern und Diagrammen
 // @namespace    local.lss.statistics
@@ -1101,6 +1101,8 @@
     return filter;
   }
   var CENTER_FILTER_LABEL = "Leitstellenbereich";
+  var BUILDING_TYPE_FILTER_LABEL = "Gebäudetyp";
+  var STATUS_FILTER_LABEL = "Status";
   function centerFilterOptions(centers = []) {
     return [["all", "Alle Leitstellenbereiche"], ...centers.map((c) => [String(c.id), String(c.name)]).sort((a, b) => a[1].localeCompare(b[1], "de", { numeric: true }) || a[0].localeCompare(b[0], "de"))];
   }
@@ -1109,6 +1111,9 @@
   }
   function centerFilter(id, value, centers, disabled = false) {
     return filterSelect(id, CENTER_FILTER_LABEL, value, centerFilterOptions(centers), disabled);
+  }
+  function filterInteractionLocked(state, actionManager, localBusy = false) {
+    return Boolean(localBusy || state.loading || state.writing || actionManager?.singleBusy || state.pending || state.buildingBulkPending || state.personnelPending);
   }
 
   // src/modules/statistics.js
@@ -1428,11 +1433,11 @@
           "Status": (r) => extStatus(r)
         }, "Wache", "asc", (r) => r.st?.name ?? r.buildingId);
       case "purchase":
-        return named({ "Wache": name, "Wachenkategorie": (r) => r.categoryName, "Leitstellenbereich": (r) => r.centerName, "Warenkorb": (r) => r.cart?.name, "Fehlend": (r) => r.missingCount, "Freie Plätze": (r) => r.free, "Credits": (r) => r.total, "Status": (r) => r.status }, "Wache");
+        return named({ "Wache": name, "Gebäudetyp": (r) => r.categoryName, "Leitstellenbereich": (r) => r.centerName, "Warenkorb": (r) => r.cart?.name, "Fehlend": (r) => r.missingCount, "Freie Plätze": (r) => r.free, "Credits": (r) => r.total, "Status": (r) => r.status }, "Wache");
       case "expansion":
         return named({
           "Wache": name,
-          "Wachenkategorie": (r) => r.categoryName,
+          "Gebäudetyp": (r) => r.categoryName,
           "Leitstellenbereich": (r) => r.centerName,
           "Ist": (r) => r.level,
           "Maximum": (r) => r.maxLevel,
@@ -1736,6 +1741,12 @@
       personnelPrepare,
       personnelConfirm
     } = personnelManager;
+    let renderedMode = "3";
+    const advertisingAction = () => renderedMode === "auto" ? "auto" : "phase";
+    function prepareAdvertising(ids) {
+      if (renderedMode !== "auto") state.personnelPhase = Number(renderedMode);
+      personnelPrepare(advertisingAction(), ids);
+    }
     function personnelDefaultsView() {
       const types = personnelAvailableTypes();
       const disabled = state.writing || state.loading || Boolean(state.personnelPending);
@@ -1859,6 +1870,11 @@
         (s) => s.hiringAutomatic === false && Number(s.personalTarget) > 0
       );
       const premium = personnelPremium();
+      const options = [...premium === true ? [["auto", "Automatisch"]] : [], ["1", "1 Tag"], ["2", "2 Tage"], ["3", "3 Tage"]];
+      renderedMode = options.some(([value]) => value === String(state.personnelPhase)) ? String(state.personnelPhase) : premium === true && state.personnelPhase == null ? "auto" : "3";
+      const automatic = renderedMode === "auto";
+      const canAdvertise = (s) => automatic ? premium === true && s.hiringAutomatic === false && Number(s.personalTarget) > 0 : s.hiringAutomatic === false && s.hiringPhase === 0;
+      const needAdvertising = automatic ? needAuto.length : rows.filter(canAdvertise).length;
       const disabled = state.writing || state.loading || state.pending || state.personnelPending || state.writeNeedsRefresh || actionManager.singleBusy;
       const types = personnelAvailableTypes();
       const sorting = tableSorting(state, "personnel");
@@ -1879,7 +1895,7 @@
                 ${centerFilter("lssstat-personnel-center", state.personnelCenter, state.data.centers)}
 
                 <label>
-                    Gebäudetyp:
+                    ${BUILDING_TYPE_FILTER_LABEL}:
                     ${personnelSelect(
         "lssstat-personnel-type",
         state.personnelType,
@@ -1927,43 +1943,25 @@
 
                 <button
                     id="lssstat-personnel-bulk-target"
+                    class="lssstat-bulk-action"
                     ${disabled || !validTarget || !needTarget.length ? "disabled" : ""}
                 >
                     ${fmt(needTarget.length)}
                     Personalziele anpassen
                 </button>
 
+                <label>
+                    Werbedauer:
+                    ${personnelSelect("lssstat-personnel-phase", renderedMode, options)}
+                </label>
+
                 <button
-                    id="lssstat-personnel-bulk-auto"
-                    ${disabled || premium !== true || !needAuto.length ? "disabled" : ""}
+                    id="lssstat-personnel-bulk-phase"
+                    class="lssstat-bulk-action"
+                    ${disabled || !needAdvertising ? "disabled" : ""}
                 >
-                    ${fmt(needAuto.length)}
-                    automatische Werbungen starten
+                    Werbung bei ${fmt(needAdvertising)} Wachen starten
                 </button>
-
-<label>
-    Werbedauer:
-    ${personnelSelect(
-        "lssstat-personnel-phase",
-        state.personnelPhase,
-        [
-          ["1", "1 Tag"],
-          ["2", "2 Tage"],
-          ["3", "3 Tage"]
-        ]
-      )}
-</label>
-
-<button
-    id="lssstat-personnel-bulk-phase"
-    ${disabled || !rows.some(
-        (s) => s.hiringAutomatic === false && s.hiringPhase === 0
-      ) ? "disabled" : ""}
->
-    Werbephase bei ${fmt(rows.filter(
-        (s) => s.hiringAutomatic === false && s.hiringPhase === 0
-      ).length)} Wachen starten
-</button>
 
             </div>
 
@@ -2018,7 +2016,7 @@
                         </button>
 
                         <button
-                            class="primary"
+                            class="lssstat-bulk-action"
                             id="lssstat-personnel-confirm"
                         >
                             Änderungen durchführen
@@ -2072,18 +2070,11 @@
 </button>
 
                                     <button
-                                        data-person-auto="${esc(s.id)}"
-                                        ${disabled || premium !== true || s.hiringAutomatic !== false || !(Number(s.personalTarget) > 0) ? "disabled" : ""}
+                                        data-person-phase="${esc(s.id)}"
+                                        ${disabled || !canAdvertise(s) ? "disabled" : ""}
                                     >
-                                        Automatik starten
+                                        ${automatic ? "Automatik starten" : renderedMode === "1" ? "1 Tag werben" : renderedMode + " Tage werben"}
                                     </button>
-
-<button
-    data-person-phase="${esc(s.id)}"
-    ${disabled || s.hiringAutomatic !== false || s.hiringPhase !== 0 ? "disabled" : ""}
->
-    ${state.personnelPhase} Tage werben
-</button>
 
                                 </div>
                             </td>
@@ -2180,33 +2171,25 @@
         render();
       });
       c.querySelector("#lssstat-personnel-phase")?.addEventListener("change", (event) => {
-        state.personnelPhase = Number(event.target.value);
+        if (state.writing || state.loading || state.personnelPending || actionManager.singleBusy) return;
+        const value = event.target.value;
+        if (value === "auto" && personnelPremium() === true) state.personnelPhase = "auto";
+        else if (["1", "2", "3"].includes(value)) state.personnelPhase = Number(value);
+        else return;
         state.personnelPending = null;
         render();
       });
       c.querySelector("#lssstat-personnel-bulk-phase")?.addEventListener("click", () => {
-        personnelPrepare(
-          "phase",
-          personnelRows().map((s) => s.id)
-        );
+        prepareAdvertising(personnelRows().map((s) => s.id));
       });
       c.querySelectorAll("[data-person-phase]").forEach((button) => {
         button.onclick = () => {
-          personnelPrepare(
-            "phase",
-            [button.dataset.personPhase]
-          );
+          prepareAdvertising([button.dataset.personPhase]);
         };
       });
       c.querySelector("#lssstat-personnel-bulk-target")?.addEventListener("click", () => {
         personnelPrepare(
           "target",
-          personnelRows().map((s) => s.id)
-        );
-      });
-      c.querySelector("#lssstat-personnel-bulk-auto")?.addEventListener("click", () => {
-        personnelPrepare(
-          "auto",
           personnelRows().map((s) => s.id)
         );
       });
@@ -2218,14 +2201,6 @@
           );
         };
       });
-      c.querySelectorAll("[data-person-auto]").forEach((button) => {
-        button.onclick = () => {
-          personnelPrepare(
-            "auto",
-            [button.dataset.personAuto]
-          );
-        };
-      });
       c.querySelector("#lssstat-personnel-confirm")?.addEventListener("click", personnelConfirm);
       c.querySelector("#lssstat-personnel-cancel")?.addEventListener("click", () => {
         state.personnelPending = null;
@@ -2233,63 +2208,6 @@
       });
     }
     return { personnelView, bindPersonnel };
-  }
-
-  // src/ui/action-log.js
-  function renderLogEntry(entry) {
-    const text = String(typeof entry === "object" && entry !== null ? entry.text ?? "" : entry).replace(/\r?\n/g, " ");
-    const vehicleId = typeof entry === "object" && entry !== null ? String(entry.vehicleId ?? "") : "";
-    if (!/^[1-9]\d*$/.test(vehicleId)) return esc(text);
-    const token = "#" + vehicleId + ":", index = text.indexOf(token);
-    if (index < 0) return esc(text);
-    return esc(text.slice(0, index)) + '<a class="lssstat-log-vehicle" href="/vehicles/' + vehicleId + '/zuweisung" target="_blank" rel="noopener noreferrer" title="Personalzuweisung öffnen">#' + vehicleId + "</a>" + esc(text.slice(index + token.length - 1));
-  }
-  function renderActionLog({ id, generation = 0, entries, label = "Änderungsprotokoll", defaultOpen = false }) {
-    if (!entries?.length) return "";
-    return '<details id="' + esc(id) + '" class="lssstat-action-log" data-log-generation="' + esc(generation) + '" ' + (defaultOpen ? "open" : "") + "><summary>" + esc(label) + " (" + fmt(entries.length) + ')</summary><div id="' + esc(id) + '-scroll" class="lssstat-action-log-scroll" tabindex="0" aria-label="' + esc(label) + ' – scrollbare Einträge">' + entries.map((entry) => '<div class="lssstat-action-log-entry">' + renderLogEntry(entry) + "</div>").join("") + "</div></details>";
-  }
-  function createLogState() {
-    const saved = /* @__PURE__ */ new Map();
-    function capture(root) {
-      for (const details of root.querySelectorAll(".lssstat-action-log")) {
-        const scroll = details.querySelector(".lssstat-action-log-scroll");
-        const generation = details.dataset.logGeneration;
-        const prev = saved.get(details.id);
-        const same = prev?.generation === generation;
-        let top = same ? prev.top : null, left = same ? prev.left : 0;
-        if (details.open && scroll?.clientHeight) {
-          const atBottom = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 2;
-          top = atBottom ? null : scroll.scrollTop;
-          left = scroll.scrollLeft;
-        }
-        saved.set(details.id, { generation, open: details.open, top, left });
-      }
-    }
-    function restore(root) {
-      for (const details of root.querySelectorAll(".lssstat-action-log")) {
-        const scroll = details.querySelector(".lssstat-action-log-scroll");
-        const prev = saved.get(details.id);
-        const same = prev?.generation === details.dataset.logGeneration;
-        if (same) details.open = prev.open;
-        let top = same ? prev.top : null, left = same ? prev.left : 0;
-        const apply = () => {
-          if (details.open && scroll?.clientHeight) {
-            scroll.scrollTop = top ?? scroll.scrollHeight;
-            scroll.scrollLeft = left;
-          }
-        };
-        details.addEventListener("toggle", () => {
-          if (details.isConnected && details.open) apply();
-        });
-        scroll?.addEventListener("scroll", () => {
-          if (!details.open || !scroll.clientHeight) return;
-          top = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 2 ? null : scroll.scrollTop;
-          left = scroll.scrollLeft;
-        });
-        apply();
-      }
-    }
-    return { capture, restore };
   }
 
   // src/modules/personnel-verification.js
@@ -2975,11 +2893,11 @@
     let saved = loadAssignmentPreferences();
     let draft = structuredClone(saved);
     let cache = loadVerificationCache(), checking = false, cancelCheck = false;
-    let checkMessage = "", checkErrors = [];
+    let checkMessage = "";
     let preview = null, previewPage = 0, advancedOpen = false;
     const canExecute = (r) => executable(r, saved.allowPartial);
     const skipBlocked = () => saved.skipBlocked !== false;
-    let executing = false, activeVehicle = "", executionMessage = "", executionLog = [], executionProgress = null, executionLogGeneration = 0;
+    let executing = false, activeVehicle = "", executionMessage = "", executionProgress = null;
     let settingsOpen = false, center = "all", type2 = "all", status = "needs", message = "";
     const busy = () => state.loading || state.writing;
     const readPref = (id) => draft.types[id] ?? {};
@@ -3048,7 +2966,7 @@
                 <td class="num">${display(r.current)}</td><td class="num">${display(r.target)}</td><td class="num">${r.removals?.length ? "-" + fmt(r.removals.length) : "+" + fmt(r.assignments.length)}</td>
                 <td>${esc({ complete: "Vollständig", shortage: "Personalmangel", blocked: "Blockiert", ignored: "Ignoriert" }[r.status])}<div class="muted">${esc(r.reason)}</div>
                 ${planActionCount(r) ? `<details><summary>${r.removals?.length ? "Zu lösende Bindungen" : "Geplantes Personal"} (${planActionCount(r)})</summary>${(r.removals?.length ? r.removals : r.assignments).map((p) => `<div>${esc(p.id)}: ${esc(p.trainings.join(", ") || "Ohne Ausbildung")}</div>`).join("")}</details>` : ""}</td></tr>`).join("") || '<tr><td colspan="6">Noch keine Ergebnisse.</td></tr>')}
-            <div class="toolbar"><button class="primary" id="lssstat-assignment-execute-plan" ${busy() || preview.running || preview.partial || !executableCount || !skipBlocked() && blocked ? "disabled" : ""}>Plan ausführen (${fmt(executableCount)} Änderungen)</button><span class="muted">${saved.allowPartial ? "Teilbesetzungen sind zugelassen." : "Nur vollständig planbare Fahrzeuge."}</span></div>
+            <div class="toolbar"><button class="lssstat-bulk-action" id="lssstat-assignment-execute-plan" ${busy() || preview.running || preview.partial || !executableCount || !skipBlocked() && blocked ? "disabled" : ""}>Plan ausführen (${fmt(executableCount)} Änderungen)</button><span class="muted">${saved.allowPartial ? "Teilbesetzungen sind zugelassen." : "Nur vollständig planbare Fahrzeuge."}</span></div>
             <div class="toolbar"><button id="lssstat-assignment-plan-prev" ${previewPage === 0 ? "disabled" : ""}>Zurück</button><span>Seite ${previewPage + 1} / ${pages}</span><button id="lssstat-assignment-plan-next" ${previewPage + 1 >= pages ? "disabled" : ""}>Weiter</button></div></div>`;
     }
     function personnelAssignmentView() {
@@ -3080,7 +2998,7 @@
             <label>Fahrzeugtyp: ${personnelSelect("lssstat-assignment-type", type2, [["all", "Alle Fahrzeugtypen"], ...filterTypes.map((t) => [t.id, t.name])])}</label>
             <label>Anzeigen: ${personnelSelect("lssstat-assignment-status", status, [["needs", "Handlungsbedarf"], ["all", "Alle Fahrzeuge"], ...Object.entries(labels)])}</label></div>
             <div class="toolbar" style="margin:12px 0">
-                <button class="primary" id="lssstat-assignment-direct" ${busy() ? "disabled" : ""}>Personal zuweisen</button>
+                <button class="lssstat-bulk-action" id="lssstat-assignment-direct" ${busy() ? "disabled" : ""}>Personal zuweisen</button>
                 <button id="lssstat-assignment-plan" ${busy() ? "disabled" : ""}>Zuweisungsplan erstellen</button>
                 ${checking ? `<button id="lssstat-assignment-verify-stop" ${cancelCheck || state.stopWrite ? "disabled" : ""}>${cancelCheck || state.stopWrite ? "Abbruch angefordert" : "Abbrechen"}</button>` : ""}
             </div>
@@ -3094,9 +3012,7 @@
                 ${diagnosticRows.length ? `<details><summary>API-Diagnose: ${fmt(counts.unknown)} Fahrzeuge mit unklaren Daten</summary>${table([["Fahrzeugtyp / Ursache"], ["Anzahl", true]], diagnosticRows.map(([reason, n]) => `<tr><td>${esc(reason)}</td><td class="num">${fmt(n)}</td></tr>`).join(""))}</details>` : ""}
             </details>
             ${checkMessage ? `<div class="notice">${esc(checkMessage)}</div>` : ""}
-            ${checkErrors.length ? `<details><summary>Prüfprotokoll (${checkErrors.length} letzte Fehler)</summary><pre>${esc(checkErrors.join("\n"))}</pre></details>` : ""}
             ${executionMessage ? `<div class="notice" role="status">${esc(executionMessage)}${executionProgress ? `<div><progress aria-label="${executionProgress.unit === "buildings" ? "Bearbeitete Wachen" : "Bestätigte Personalzuweisungen"}" value="${executionProgress.done}" max="${executionProgress.total}" style="width:100%"></progress></div>` : ""}</div>` : ""}
-            ${renderActionLog({ id: "lssstat-assignment-execution-log", generation: executionLogGeneration, entries: executionLog, label: "Zuweisungsprotokoll", defaultOpen: true })}
             ${previewView()}
             <div class="notice">Fahrzeuge: <b>${fmt(rows.length)}</b> · ${Object.entries(labels).map(([k, label]) => `${label}: <b>${fmt(counts[k])}</b>`).join(" · ")}</div>
             ${table([["Fahrzeug"], ["Fahrzeugtyp"], ["Wache"], ["Ist", true], ["Soll", true], ["Status"]], items.map((r) => `<tr>
@@ -3132,7 +3048,7 @@
       const selectedSearch = state.search;
       checking = true;
       cancelCheck = false;
-      checkErrors = [];
+      state.writeLog = [];
       state.writing = true;
       state.stopWrite = false;
       const batch = state.batchProgress = { label: planning ? "Personal – Zuweisungsplan" : "Personal – Prüfung", total: groups.size, changed: 0, skipped: 0, errors: 0, phase: "running", startedAt: Date.now(), unit: "Wachen" };
@@ -3173,8 +3089,7 @@
               cache[r.v.id] = { ...entry, at: Date.now(), signature: verificationSignature(original, r.station) };
               if (result.error || result.warning) {
                 lastError = `Fahrzeug ${r.v.id}: ${result.error || result.warning}`;
-                checkErrors.push(lastError);
-                if (checkErrors.length > 100) checkErrors.shift();
+                state.writeLog.push({ text: `Prüfung Fahrzeug #${r.v.id}: ${result.error || result.warning}`, vehicleId: String(r.v.id) });
               }
               if (stopVerification) cancelCheck = true;
               if (result.ambiguous) ambiguous++;
@@ -3184,8 +3099,7 @@
             if (planning && preview) for (const r of rows) preview.rows.push({ id: r.v.id, name: r.v.name, station: r.station?.name, current: null, target: r.target, assignments: [], status: "blocked", reason: e.message });
             failures++;
             lastError = `Wache ${buildingId}: ${e.message}`;
-            checkErrors.push(lastError);
-            if (checkErrors.length > 100) checkErrors.shift();
+            state.writeLog.push("Prüfung: " + lastError);
             if (e.stopVerification) cancelCheck = true;
           }
           done++;
@@ -3293,15 +3207,13 @@
         preview = null;
         previewPage = 0;
         checkMessage = "";
-        checkErrors = [];
       }
       executing = true;
       checking = true;
       cancelCheck = false;
       state.writing = true;
       state.stopWrite = false;
-      executionLog = [];
-      executionLogGeneration++;
+      state.writeLog = [];
       const batch = state.batchProgress = { label: "Personalzuweisung", total: activeGroups.length, changed: 0, skipped: 0, errors: 0, phase: "running", startedAt: Date.now(), unit: "Wachen" };
       let confirmed = 0, removed = 0, finished = 0, partialFinished = 0, skipped = 0, fatal = "", lastRender = 0;
       let processedBuildings = 0, currentBuilding = "", stage = "";
@@ -3316,7 +3228,7 @@
         }
       };
       const log = (text, vehicleId = null) => {
-        executionLog.push(vehicleId === null ? text : { text, vehicleId: String(vehicleId) });
+        state.writeLog.push(vehicleId === null ? text : { text, vehicleId: String(vehicleId) });
       };
       const progress = () => {
         batch.changed = processedBuildings;
@@ -3902,11 +3814,11 @@
                 <label>Status: ${personnelSelect("lssstat-trailer-status", trailerUI.status, [["all", "Alle"], ...Object.entries(trailerStatus)])}</label>
             </div>
             <div class="notice">${fmt(rows.length)} Treffer · ${fmt(actionable)} korrigierbar (alle gefilterten Seiten)
-                <button id="lssstat-trailer-bulk" ${disabled || !actionable ? "disabled" : ""}>Alle ${fmt(actionable)} korrigieren</button></div>
+                <button id="lssstat-trailer-bulk" class="lssstat-bulk-action" ${disabled || !actionable ? "disabled" : ""}>Alle ${fmt(actionable)} korrigieren</button></div>
             ${pending ? `<div class="confirmbox"><h3>Zuweisungen bestätigen</h3><p>${fmt(pending.length)} Anhänger werden geändert. Bei Abweichungen vom geladenen Bestand wird die Aktion angehalten.</p>
                 ${table([["Anhänger"], ["Wache"], ["Neues Zugfahrzeug"]], pending.slice(0, 20).map((p) => `<tr><td>${esc(p.name)}</td><td>${esc(p.stationName)}</td><td>${esc(p.targetName)}</td></tr>`).join(""), ["33%", "34%", "33%"])}
                 ${pending.length > 20 ? `<p>… und ${fmt(pending.length - 20)} weitere.</p>` : ""}
-                <button id="lssstat-trailer-confirm" class="primary" ${trailerBlocked() ? "disabled" : ""}>${fmt(pending.length)} Änderungen bestätigen</button>
+                <button id="lssstat-trailer-confirm" class="lssstat-bulk-action" ${trailerBlocked() ? "disabled" : ""}>${fmt(pending.length)} Änderungen bestätigen</button>
                 <button id="lssstat-trailer-cancel">Abbrechen</button></div>` : ""}
             ${table([["Anhänger"], ["Wache"], ["Ist-Zuweisung"], ["Status"], ["Vorschlag"], ["Aktion"]], items.map((r) => `<tr>
                 <td>${trailerLink(r.v)}<div class="muted">${esc(r.group.type)}</div></td><td>${r.station ? hrefB(r.station) : "Unbekannt"}</td>
@@ -4499,7 +4411,8 @@
     const old = new Map(before.map((v) => [String(v.id), String(v.vehicle_type)]));
     if (before.length !== old.size || after.length !== before.length + 1 || new Set(after.map((v) => String(v.id))).size !== after.length) return null;
     if (after.some((v) => String(v.building_id) !== stationId || old.has(String(v.id)) && old.get(String(v.id)) !== String(v.vehicle_type))) return null;
-    if (before.some((v) => !after.some((x) => String(x.id) === String(v.id)))) return null;
+    const afterIds = new Set(after.map((v) => String(v.id)));
+    if ([...old.keys()].some((id) => !afterIds.has(id))) return null;
     const fresh = after.filter((v) => !old.has(String(v.id)));
     return fresh.length === 1 && String(fresh[0].vehicle_type) === type2 ? fresh[0] : null;
   }
@@ -4692,9 +4605,10 @@
     let carts = Array.isArray(saved.carts) ? saved.carts.filter((c) => c && typeof c.id === "string" && typeof c.name === "string" && typeof c.category === "string" && c.items && typeof c.items === "object") : [];
     let active = Object.assign(/* @__PURE__ */ Object.create(null), saved.active || {});
     let mode = "buy", center = "all", type2 = "all", status = "all", editCategory = "", editId = "", draft = {}, name2 = "", reserve = 0, balance = null, expand = false, busy = false, message = "", snapshot = null;
-    let purchaseSummary = "";
+    let purchaseSummary = "", categorySnapshot = null, categoryCache = [];
     const selected = /* @__PURE__ */ new Set();
     const disabled = () => busy || actionManager.isBlocked();
+    const filterLocked = () => filterInteractionLocked(state, actionManager, busy);
     const lock = () => disabled() ? "disabled" : "";
     const save = () => GM_setValue(KEY2, { carts, active: { ...active } });
     const clear = () => {
@@ -4713,21 +4627,29 @@
       return snapshot;
     }
     function categories(d) {
+      if (categorySnapshot === d) return categoryCache;
       const ids = [...new Set(d.stations.map(effectiveBuildingType))];
-      return ids.filter((id) => vehicleCatalog(d.vehicleMeta, id).length).map((id) => [id, d.buildingMeta?.[id]?.caption ?? "Gebäudetyp " + id]).sort((a, b) => a[1].localeCompare(b[1], "de"));
+      categoryCache = ids.filter((id) => vehicleCatalog(d.vehicleMeta, id).length).map((id) => [id, d.buildingMeta?.[id]?.caption ?? "Gebäudetyp " + id]).sort((a, b) => a[1].localeCompare(b[1], "de"));
+      categorySnapshot = d;
+      return categoryCache;
     }
     function cartFor(id, d) {
       return carts.find((c) => c.id === active[id] && c.category === id && validateCart(c, d.vehicleMeta)) ?? null;
     }
     function rows(d) {
-      const cat = new Set(categories(d).map((x) => x[0]));
-      return d.stations.filter((s) => cat.has(effectiveBuildingType(s)) && (center === "all" || s.center === center) && (type2 === "all" || effectiveBuildingType(s) === type2) && (!state.search || low(s.name).includes(low(state.search)))).map((s) => purchaseRow(s, cartFor(effectiveBuildingType(s), d), d, expand)).filter((r) => status === "all" || (status === "ignored" ? r.status === "Ignoriert" : status === "fulfilled" ? r.status === "Soll erfüllt" : status === "missing" ? r.missingCount > 0 : false));
+      const cat = new Set(categories(d).map((x) => x[0])), cartCache = /* @__PURE__ */ new Map();
+      const lookup = (id) => {
+        if (!cartCache.has(id)) cartCache.set(id, cartFor(id, d));
+        return cartCache.get(id);
+      };
+      const query = low(state.search);
+      return d.stations.filter((s) => cat.has(effectiveBuildingType(s)) && (center === "all" || s.center === center) && (type2 === "all" || effectiveBuildingType(s) === type2) && (!query || low(s.name).includes(query))).map((s) => purchaseRow(s, lookup(effectiveBuildingType(s)), d, expand)).filter((r) => status === "all" || (status === "ignored" ? r.status === "Ignoriert" : status === "fulfilled" ? r.status === "Soll erfüllt" : status === "missing" ? r.missingCount > 0 : false));
     }
     function select(id, label, value, options) {
       return filterSelect(id, label, value, options, disabled());
     }
     function button(id, label, extra = false) {
-      return '<button id="' + id + '" ' + (disabled() || extra ? "disabled" : "") + ">" + label + "</button>";
+      return '<button id="' + id + '" ' + (id === "cart-buy" ? 'class="lssstat-bulk-action" ' : "") + (disabled() || extra ? "disabled" : "") + ">" + label + "</button>";
     }
     function purchaseView() {
       const d = data(), cats = categories(d);
@@ -4735,12 +4657,12 @@
       const notice = message ? '<div class="notice">' + esc(message) + "</div>" : "";
       if (mode === "edit") {
         const catalog = vehicleCatalog(d.vehicleMeta, editCategory);
-        return nav + notice + '<div class="toolbar">' + select("cart-edit", "Warenkorb", editId, [["", "Neuer Warenkorb"], ...carts.map((c) => [c.id, c.name + " · " + (d.buildingMeta[c.category]?.caption ?? c.category)])]) + select("cart-category", "Wachenkategorie", editCategory, [["", "Bitte auswählen"], ...cats]) + '<label>Name: <input id="cart-name" value="' + esc(name2) + '" ' + lock() + "></label></div><p>Soll-Anzahl je Fahrzeugtyp (0 = nicht im Warenkorb). Nur zur Kategorie passende Credit-Fahrzeuge werden angezeigt.</p>" + table([["Fahrzeugtyp"], ["Credits", true], ["Soll", true]], catalog.map((v) => "<tr><td>" + esc(v.name) + '</td><td class="num">' + fmt(v.cost) + '</td><td><input data-cart-count="' + v.id + '" type="number" min="0" max="100" step="1" value="' + (draft[v.id] ?? 0) + '" ' + lock() + "></td></tr>").join("")) + '<div class="toolbar">' + button("cart-save", "Warenkorb speichern", !editCategory) + button("cart-delete", "Warenkorb löschen", !editId) + "</div>";
+        return nav + notice + '<div class="toolbar">' + select("cart-edit", "Warenkorb", editId, [["", "Neuer Warenkorb"], ...carts.map((c) => [c.id, c.name + " · " + (d.buildingMeta[c.category]?.caption ?? c.category)])]) + select("cart-category", BUILDING_TYPE_FILTER_LABEL, editCategory, [["", "Bitte auswählen"], ...cats]) + '<label>Name: <input id="cart-name" value="' + esc(name2) + '" ' + lock() + "></label></div><p>Soll-Anzahl je Fahrzeugtyp (0 = nicht im Warenkorb). Nur zur Kategorie passende Credit-Fahrzeuge werden angezeigt.</p>" + table([["Fahrzeugtyp"], ["Credits", true], ["Soll", true]], catalog.map((v) => "<tr><td>" + esc(v.name) + '</td><td class="num">' + fmt(v.cost) + '</td><td><input data-cart-count="' + v.id + '" type="number" min="0" max="100" step="1" value="' + (draft[v.id] ?? 0) + '" ' + lock() + "></td></tr>").join("")) + '<div class="toolbar">' + button("cart-save", "Warenkorb speichern", !editCategory) + button("cart-delete", "Warenkorb löschen", !editId) + "</div>";
       }
-      if (mode === "assign") return nav + notice + "<p>Maximal ein aktiver Warenkorb je Wachenkategorie. Ohne Zuordnung wird nichts gekauft.</p>" + table([["Wachenkategorie"], ["Warenkorb"]], cats.map(([id, label]) => "<tr><td>" + esc(label) + "</td><td>" + select("cart-assign-" + id, "Warenkorb", cartFor(id, d)?.id ?? "", [["", "Kein Warenkorb"], ...carts.filter((c) => c.category === id && validateCart(c, d.vehicleMeta)).map((c) => [c.id, c.name])]) + "</td></tr>").join(""));
+      if (mode === "assign") return nav + notice + "<p>Maximal ein aktiver Warenkorb je Gebäudetyp. Ohne Zuordnung wird nichts gekauft.</p>" + table([["Gebäudetyp"], ["Warenkorb"]], cats.map(([id, label]) => "<tr><td>" + esc(label) + "</td><td>" + select("cart-assign-" + id, "Warenkorb", cartFor(id, d)?.id ?? "", [["", "Kein Warenkorb"], ...carts.filter((c) => c.category === id && validateCart(c, d.vehicleMeta)).map((c) => [c.id, c.name])]) + "</td></tr>").join(""));
       const sorting = tableSorting(state, "purchase"), all = sorting.rows(rows(d)), chosen2 = all.filter((r) => selected.has(r.id) && purchaseReady(r)), total = chosen2.reduce((n, r) => n + r.total, 0);
       const { items, pageCtl } = pageRows(all);
-      return nav + notice + '<div class="toolbar">' + centerFilter("cart-center", center, d.centers, disabled()) + select("cart-type", "Wachenkategorie", type2, [["all", "Alle Kategorien"], ...cats]) + select("cart-status", "Anzeigen", status, [["all", "Alle anzeigen"], ["fulfilled", "Soll erfüllt"], ["missing", "Soll abweichend"], ["ignored", "Ignorieren"]]) + '</div><div class="toolbar">' + button("cart-balance", "Creditbestand abrufen") + " Credits: <b>" + esc(balance === null ? "Unbekannt" : fmt(balance)) + '</b> <label>Creditreserve: <input id="cart-reserve" type="number" min="0" step="1" value="' + reserve + '" ' + lock() + '></label><label><input id="cart-expand" type="checkbox" ' + (expand ? "checked" : "") + " " + lock() + '> Fehlende reguläre Ausbaustufen nachkaufen</label></div><div class="toolbar">' + button("cart-all", "Alle gefilterten bearbeitbaren Wachen auswählen") + button("cart-none", "Auswahl aufheben") + (purchaseSummary ? '<span class="lssstat-purchase-summary" role="status">' + esc(purchaseSummary) + "</span>" : "") + '</div><div class="notice">' + fmt(chosen2.length) + " Wachen · " + fmt(chosen2.reduce((n, r) => n + r.missingCount, 0)) + " fehlende Fahrzeuge · bis zu " + fmt(total) + " Credits (davon " + fmt(chosen2.reduce((n, r) => n + (r.extra || 0), 0)) + " Ausbau). Sonderstellplätze: Live-Prüfung; unbekannte oder nicht freigegebene Angebote werden nicht gekauft. " + button("cart-buy", "Kaufplan bestätigen", !chosen2.length || !Number.isSafeInteger(total)) + "</div>" + table([[""], ["Wache"], ["Leitstellenbereich"], ["Wachenkategorie"], ["Warenkorb"], ["Fehlend", true], ["Freie Plätze", true], ["Credits", true], ["Status"]], items.map((r) => '<tr><td><input data-cart-select="' + esc(r.id) + '" type="checkbox" ' + (selected.has(r.id) && purchaseReady(r) ? "checked" : "") + " " + (disabled() || !purchaseReady(r) ? "disabled" : "") + "></td><td>" + hrefB(r) + "</td><td>" + esc(r.centerName) + "</td><td>" + esc(r.categoryName) + "</td><td>" + esc(r.cart?.name ?? "—") + '</td><td class="num">' + r.missingCount + (r.items.length ? "<details><summary>Details</summary>" + r.items.map((x) => "<div>" + esc(x.name) + ": " + x.have + " / " + x.target + "</div>").join("") + "</details>" : "") + '</td><td class="num">' + esc(r.free ?? "Live-Prüfung") + '</td><td class="num">' + (r.total === null ? "—" : fmt(r.total)) + "</td><td>" + esc(r.status) + "</td></tr>").join(""), [], "", sorting) + pageCtl;
+      return nav + notice + '<div class="toolbar">' + centerFilter("cart-center", center, d.centers, filterLocked()) + filterSelect("cart-type", BUILDING_TYPE_FILTER_LABEL, type2, [["all", "Alle Gebäudetypen"], ...cats], filterLocked()) + filterSelect("cart-status", STATUS_FILTER_LABEL, status, [["all", "Alle anzeigen"], ["fulfilled", "Soll erfüllt"], ["missing", "Soll abweichend"], ["ignored", "Ignorieren"]], filterLocked()) + '<label class="lssstat-inline-check" for="cart-expand"><input id="cart-expand" type="checkbox" ' + (expand ? "checked" : "") + " " + lock() + '> Fehlende reguläre Ausbaustufen nachkaufen</label></div><div class="toolbar">' + button("cart-balance", "Creditbestand abrufen") + " Credits: <b>" + esc(balance === null ? "Unbekannt" : fmt(balance)) + '</b> <label>Creditreserve: <input id="cart-reserve" type="number" min="0" step="1" value="' + reserve + '" ' + lock() + "></label>" + button("cart-buy", "Kaufplan bestätigen", !chosen2.length || !Number.isSafeInteger(total)) + (purchaseSummary ? '<span class="lssstat-purchase-summary" role="status">' + esc(purchaseSummary) + "</span>" : "") + '</div><div class="toolbar">' + button("cart-all", "Alle gefilterten bearbeitbaren Wachen auswählen") + button("cart-none", "Auswahl aufheben") + '<span class="lssstat-plan-summary">' + fmt(chosen2.length) + " Wachen · " + fmt(chosen2.reduce((n, r) => n + r.missingCount, 0)) + " fehlende Fahrzeuge · bis zu " + fmt(total) + " Credits (davon " + fmt(chosen2.reduce((n, r) => n + (r.extra || 0), 0)) + " Ausbau)</span></div>" + table([[""], ["Wache"], ["Leitstellenbereich"], ["Gebäudetyp"], ["Warenkorb"], ["Fehlend", true], ["Freie Plätze", true], ["Credits", true], ["Status"]], items.map((r) => '<tr><td><input data-cart-select="' + esc(r.id) + '" type="checkbox" ' + (selected.has(r.id) && purchaseReady(r) ? "checked" : "") + " " + (disabled() || !purchaseReady(r) ? "disabled" : "") + "></td><td>" + hrefB(r) + "</td><td>" + esc(r.centerName) + "</td><td>" + esc(r.categoryName) + "</td><td>" + esc(r.cart?.name ?? "—") + '</td><td class="num">' + r.missingCount + (r.items.length ? "<details><summary>Details</summary>" + r.items.map((x) => "<div>" + esc(x.name) + ": " + x.have + " / " + x.target + "</div>").join("") + "</details>" : "") + '</td><td class="num">' + esc(r.free ?? "Live-Prüfung") + '</td><td class="num">' + (r.total === null ? "—" : fmt(r.total)) + "</td><td>" + esc(r.status) + "</td></tr>").join(""), [], "", sorting) + pageCtl;
     }
     function chosen() {
       return tableSorting(state, "purchase").rows(rows(data())).filter((r) => selected.has(r.id) && purchaseReady(r));
@@ -4881,6 +4803,9 @@
       const on = (id, fn) => root.querySelector("#" + id)?.addEventListener("change", (e) => {
         if (!disabled()) fn(e.target);
       });
+      const onFilter = (id, fn) => root.querySelector("#" + id)?.addEventListener("change", (e) => {
+        if (!filterLocked()) fn(e.target);
+      });
       const click = (id, fn) => root.querySelector("#" + id)?.addEventListener("click", () => {
         if (!disabled()) fn();
       });
@@ -4946,17 +4871,17 @@
         clear();
         render();
       });
-      on("cart-center", (el) => {
+      onFilter("cart-center", (el) => {
         center = el.value;
         clear();
         render();
       });
-      on("cart-type", (el) => {
+      onFilter("cart-type", (el) => {
         type2 = el.value;
         clear();
         render();
       });
-      on("cart-status", (el) => {
+      onFilter("cart-status", (el) => {
         status = el.value;
         clear();
         render();
@@ -5003,9 +4928,10 @@
       if (/^\d+$/.test(id) && Number.isSafeInteger(value) && value >= 0) defaults[id] = value;
     let reserve = 0, balance = null, mode = "plan", center = "all", type2 = "all", status = "all", message = "", busy = false;
     const selected = /* @__PURE__ */ new Set(), manual = /* @__PURE__ */ new Map(), upgradeCache = /* @__PURE__ */ new Map();
-    let upgradePage = [];
+    let upgradePage = [], purchaseSummary = "", categorySnapshot = null, categoryCache = [];
     let snapshot = null;
     const disabled = () => busy || state.loading || state.writing || actionManager.isBlocked();
+    const filterLocked = () => filterInteractionLocked(state, actionManager, busy);
     const reset = () => {
       selected.clear();
       manual.clear();
@@ -5017,6 +4943,7 @@
         snapshot = state.data;
         reset();
         balance = null;
+        purchaseSummary = "";
         upgradeCache.clear();
         if (center !== "all" && !snapshot.centers.some((c) => c.id === center)) center = "all";
         type2 = "all";
@@ -5024,15 +4951,21 @@
       return snapshot;
     }
     function categories(d) {
+      if (categorySnapshot === d) return categoryCache;
       const map = /* @__PURE__ */ new Map();
       for (const s of d.stations) {
+        const id = effectiveBuildingType(s);
+        if (map.has(id)) continue;
         const cat = categoryOf(s, d.buildingMeta);
-        if (cat) map.set(cat.id, cat);
+        if (cat) map.set(id, cat);
       }
-      return [...map.values()].sort((a, b) => a.name.localeCompare(b.name, "de"));
+      categoryCache = [...map.values()].sort((a, b) => a.name.localeCompare(b.name, "de"));
+      categorySnapshot = d;
+      return categoryCache;
     }
     function filtered(d) {
-      return d.stations.filter((s) => (center === "all" || s.center === center) && (type2 === "all" || effectiveBuildingType(s) === type2) && (!state.search || low(s.name).includes(low(state.search))));
+      const query = low(state.search);
+      return d.stations.filter((s) => (center === "all" || s.center === center) && (type2 === "all" || effectiveBuildingType(s) === type2) && (!query || low(s.name).includes(query)));
     }
     function rows(d) {
       return filtered(d).map((s) => expansionRow(s, d.buildingMeta, manual.has(s.id) ? manual.get(s.id) : defaults[effectiveBuildingType(s)])).filter(Boolean).filter((r) => matchesExpansionStatus(r, status)).map((r) => ({ ...r, centerName: d.centerById.get(r.center)?.name ?? r.center }));
@@ -5045,13 +4978,13 @@
     }
     function filterView(d) {
       const cats = mode === "upgrade" ? [...new Map(d.stations.filter((s) => ["18", "19", "20"].includes(effectiveBuildingType(s))).map((s) => [effectiveBuildingType(s), { id: effectiveBuildingType(s), name: effectiveBuildingName(s) }])).values()] : categories(d);
-      return '<div class="toolbar">' + centerFilter("exp-center", center, d.centers, disabled()) + filterSelect("exp-type", "Wachenkategorie", type2, [["all", "Alle Kategorien"], ...cats.slice().sort((a, b) => a.name.localeCompare(b.name, "de")).map((c) => [c.id, c.name])], disabled()) + (mode === "plan" ? filterSelect("exp-status", "Anzeigen", status, [["all", "Alle anzeigen"], ["fulfilled", "Soll erfüllt"], ["abweichend", "Soll abweichend"], ["ignored", "Ignorieren"]], disabled()) : mode === "upgrade" ? filterSelect("exp-status", "Anzeigen", status, [["all", "Alle anzeigen"], ["ready", "Kleinwache – Upgrade möglich"], ["pending", "Im Umbau"], ["unknown", "Nicht geprüft / unklar"], ["normal", "Normalwache – Daten veraltet"]], disabled()) : "") + "</div>";
+      return '<div class="toolbar">' + centerFilter("exp-center", center, d.centers, filterLocked()) + filterSelect("exp-type", BUILDING_TYPE_FILTER_LABEL, type2, [["all", "Alle Gebäudetypen"], ...cats.slice().sort((a, b) => a.name.localeCompare(b.name, "de")).map((c) => [c.id, c.name])], filterLocked()) + (mode === "plan" ? filterSelect("exp-status", STATUS_FILTER_LABEL, status, [["all", "Alle anzeigen"], ["fulfilled", "Soll erfüllt"], ["abweichend", "Soll abweichend"], ["ignored", "Ignorieren"]], filterLocked()) : mode === "upgrade" ? filterSelect("exp-status", STATUS_FILTER_LABEL, status, [["all", "Alle anzeigen"], ["ready", "Kleinwache – Upgrade möglich"], ["pending", "Im Umbau"], ["unknown", "Nicht geprüft / unklar"], ["normal", "Normalwache – Daten veraltet"]], filterLocked()) : "") + "</div>";
     }
     function expansionView() {
       const d = data(), cats = categories(d);
       const toolbar = '<div class="toolbar">' + [["defaults", "Standardwerte"], ["plan", "Wachenausbau"], ["upgrade", "Kleinwachen-Upgrade"]].map(([key2, label]) => '<button data-exp-mode="' + key2 + '" class="' + (mode === key2 ? "primary" : "") + '" ' + (disabled() ? "disabled" : "") + ">" + label + "</button>").join("") + "</div>";
       const notice = message ? '<div class="notice">' + esc(message) + "</div>" : "";
-      if (mode === "defaults") return toolbar + notice + "<p>Standardwerte gelten als Mindeststufe. Es erfolgt kein automatischer Kauf.</p>" + table([["Wachenkategorie"], ["Maximum", true], ["Soll-Stufe"]], cats.map((c) => "<tr><td>" + esc(c.name) + '</td><td class="num">' + c.max + "</td><td>" + levelSelect("data-exp-default", c.id, normalizeTarget(defaults[c.id], c.max), c.max) + "</td></tr>").join(""));
+      if (mode === "defaults") return toolbar + notice + "<p>Standardwerte gelten als Mindeststufe. Es erfolgt kein automatischer Kauf.</p>" + table([["Gebäudetyp"], ["Maximum", true], ["Soll-Stufe"]], cats.map((c) => "<tr><td>" + esc(c.name) + '</td><td class="num">' + c.max + "</td><td>" + levelSelect("data-exp-default", c.id, normalizeTarget(defaults[c.id], c.max), c.max) + "</td></tr>").join(""));
       if (mode === "upgrade") {
         const labels2 = { ready: "Kleinwache – Upgrade möglich", pending: "Im Umbau", unknown: "Nicht geprüft / unklar", normal: "Normalwache – Daten neu laden" };
         const list = filtered(d).filter((s) => ["18", "19", "20"].includes(effectiveBuildingType(s))).map((s) => {
@@ -5061,12 +4994,12 @@
         const sort2 = tableSorting(state, "expansion");
         const { items: items2, pageCtl: pageCtl2 } = pageRows(sort2.rows(list));
         upgradePage = items2.map((s) => s.id);
-        return toolbar + notice + filterView(d) + '<div class="toolbar"><button id="exp-balance" ' + (disabled() ? "disabled" : "") + ">Creditbestand abrufen</button> Credits: <b>" + esc(balance === null ? "Unbekannt" : fmt(balance)) + '</b> <label>Creditreserve: <input id="exp-reserve" type="number" min="0" step="1" value="' + reserve + '" ' + (disabled() ? "disabled" : "") + '></label> <button id="exp-upgrade-check-page" ' + (disabled() || !items2.length ? "disabled" : "") + ">Angezeigte Wachen prüfen</button></div><p>Nur Einzelupgrades. Preise und Umbauzustände werden beim Klick live geprüft; keine Coins. Angezeigte Restzeiten und Preise entsprechen dem letzten Prüfzeitpunkt. Nach Abschluss des Umbaus Daten neu laden.</p>" + table([["Wache"], ["Leitstellenbereich"], ["Wachenkategorie"], ["Ist", true], ["Status"], ["Credits", true], ["Aktion"]], items2.map((s) => "<tr><td>" + hrefB(s) + "</td><td>" + esc(s.centerName) + "</td><td>" + esc(s.categoryName) + '</td><td class="num">' + esc(s.level ?? "—") + "</td><td>" + esc(s.status) + (s.check.remaining ? " · " + esc(s.check.remaining) : "") + '</td><td class="num">' + (s.cost === null ? "—" : fmt(s.cost)) + '</td><td><button data-exp-upgrade-check="' + esc(s.id) + '" ' + (disabled() ? "disabled" : "") + '>Status prüfen</button> <button data-exp-upgrade="' + esc(s.id) + '" ' + (disabled() || ["pending", "normal"].includes(s.check.status) ? "disabled" : "") + ">Upgrade</button></td></tr>").join(""), [], "", sort2) + pageCtl2;
+        return toolbar + notice + filterView(d) + '<div class="toolbar"><button id="exp-balance" ' + (disabled() ? "disabled" : "") + ">Creditbestand abrufen</button> Credits: <b>" + esc(balance === null ? "Unbekannt" : fmt(balance)) + '</b> <label>Creditreserve: <input id="exp-reserve" type="number" min="0" step="1" value="' + reserve + '" ' + (disabled() ? "disabled" : "") + '></label> <button id="exp-upgrade-check-page" ' + (disabled() || !items2.length ? "disabled" : "") + ">Angezeigte Wachen prüfen</button></div><p>Nur Einzelupgrades. Preise und Umbauzustände werden beim Klick live geprüft; keine Coins. Angezeigte Restzeiten und Preise entsprechen dem letzten Prüfzeitpunkt. Nach Abschluss des Umbaus Daten neu laden.</p>" + table([["Wache"], ["Leitstellenbereich"], ["Gebäudetyp"], ["Ist", true], ["Status"], ["Credits", true], ["Aktion"]], items2.map((s) => "<tr><td>" + hrefB(s) + "</td><td>" + esc(s.centerName) + "</td><td>" + esc(s.categoryName) + '</td><td class="num">' + esc(s.level ?? "—") + "</td><td>" + esc(s.status) + (s.check.remaining ? " · " + esc(s.check.remaining) : "") + '</td><td class="num">' + (s.cost === null ? "—" : fmt(s.cost)) + '</td><td><button data-exp-upgrade-check="' + esc(s.id) + '" ' + (disabled() ? "disabled" : "") + '>Status prüfen</button> <button data-exp-upgrade="' + esc(s.id) + '" ' + (disabled() || ["pending", "normal"].includes(s.check.status) ? "disabled" : "") + ">Upgrade</button></td></tr>").join(""), [], "", sort2) + pageCtl2;
       }
       const sort = tableSorting(state, "expansion"), all = sort.rows(rows(d)), ready = all.filter((r) => r.status === "Ausbau möglich");
       const plan = createExpansionPlan(ready.filter((r) => selected.has(r.id)));
       const { items, pageCtl } = pageRows(all);
-      return toolbar + notice + filterView(d) + '<div class="toolbar"><button id="exp-balance" ' + (disabled() ? "disabled" : "") + ">Creditbestand abrufen</button> Credits: <b>" + esc(balance === null ? "Unbekannt" : fmt(balance)) + '</b> Creditreserve: <input id="exp-reserve" type="number" min="0" step="1" value="' + reserve + '" ' + (disabled() ? "disabled" : "") + '></div><div class="toolbar"><button id="exp-all" ' + (disabled() ? "disabled" : "") + '>Alle gefilterten kaufbaren Wachen auswählen</button><button id="exp-none" ' + (disabled() ? "disabled" : "") + '>Auswahl aufheben</button><button id="exp-reset" ' + (disabled() ? "disabled" : "") + '>Standardwerte übernehmen</button></div><div class="notice">' + fmt(plan.items.length) + " Wachen ausgewählt · " + fmt(plan.items.reduce((n, r) => n + r.target - r.from, 0)) + " Ausbaustufen · " + fmt(plan.total) + ' Credits (Metadaten; Live-Angebot wird geprüft). <button id="exp-execute" class="primary" ' + (disabled() || !plan.items.length ? "disabled" : "") + ">Kaufplan prüfen und bestätigen</button></div>" + table([[""], ["Wache"], ["Leitstellenbereich"], ["Wachenkategorie"], ["Ist", true], ["Maximum", true], ["Soll", true], ["Fehlend", true], ["Credits", true], ["Status"]], items.map((r) => '<tr><td><input type="checkbox" data-exp-check="' + esc(r.id) + '" ' + (selected.has(r.id) && r.status === "Ausbau möglich" ? "checked" : "") + " " + (disabled() || r.status !== "Ausbau möglich" ? "disabled" : "") + "></td><td>" + hrefB(r) + "</td><td>" + esc(r.centerName) + "</td><td>" + esc(r.categoryName) + '</td><td class="num">' + esc(r.level ?? "—") + '</td><td class="num">' + r.maxLevel + "</td><td>" + levelSelect("data-exp-target", r.id, r.target, r.maxLevel) + '</td><td class="num">' + esc(r.missing ?? "—") + '</td><td class="num">' + (r.cost === null ? "—" : fmt(r.cost)) + "</td><td>" + esc(r.status) + "</td></tr>").join(""), [], "", sort) + pageCtl;
+      return toolbar + notice + filterView(d) + '<div class="toolbar"><button id="exp-balance" ' + (disabled() ? "disabled" : "") + ">Creditbestand abrufen</button> Credits: <b>" + esc(balance === null ? "Unbekannt" : fmt(balance)) + '</b> Creditreserve: <input id="exp-reserve" type="number" min="0" step="1" value="' + reserve + '" ' + (disabled() ? "disabled" : "") + '><button id="exp-execute" class="lssstat-bulk-action" ' + (disabled() || !plan.items.length ? "disabled" : "") + ">Kaufplan prüfen und bestätigen</button>" + (purchaseSummary ? '<span class="lssstat-purchase-summary" role="status">' + esc(purchaseSummary) + "</span>" : "") + '</div><div class="toolbar"><button id="exp-all" ' + (disabled() ? "disabled" : "") + '>Alle gefilterten kaufbaren Wachen auswählen</button><button id="exp-none" ' + (disabled() ? "disabled" : "") + '>Auswahl aufheben</button><button id="exp-reset" ' + (disabled() ? "disabled" : "") + '>Standardwerte übernehmen</button><span class="lssstat-plan-summary">' + fmt(plan.items.length) + " Wachen ausgewählt · " + fmt(plan.items.reduce((n, r) => n + r.target - r.from, 0)) + " Ausbaustufen · bis zu " + fmt(plan.total) + " Credits</span></div>" + table([[""], ["Wache"], ["Leitstellenbereich"], ["Gebäudetyp"], ["Ist", true], ["Maximum", true], ["Soll", true], ["Fehlend", true], ["Credits", true], ["Status"]], items.map((r) => '<tr><td><input type="checkbox" data-exp-check="' + esc(r.id) + '" ' + (selected.has(r.id) && r.status === "Ausbau möglich" ? "checked" : "") + " " + (disabled() || r.status !== "Ausbau möglich" ? "disabled" : "") + "></td><td>" + hrefB(r) + "</td><td>" + esc(r.centerName) + "</td><td>" + esc(r.categoryName) + '</td><td class="num">' + esc(r.level ?? "—") + '</td><td class="num">' + r.maxLevel + "</td><td>" + levelSelect("data-exp-target", r.id, r.target, r.maxLevel) + '</td><td class="num">' + esc(r.missing ?? "—") + '</td><td class="num">' + (r.cost === null ? "—" : fmt(r.cost)) + "</td><td>" + esc(r.status) + "</td></tr>").join(""), [], "", sort) + pageCtl;
     }
     async function inspectUpgrade(station) {
       const raw = await readPurchaseBuilding(station.id);
@@ -5211,11 +5144,18 @@
         }
         if (!window.confirm(plan.items.length + " Wachen ausbauen? Maximal " + fmt(plan.total) + " Credits. Reserve: " + fmt(fixedReserve) + " Credits.")) return;
         const budget = { remaining: balance };
+        let expanded = 0, spent = 0;
+        const updateSummary = () => {
+          purchaseSummary = fmt(expanded) + " Ausbauten · " + fmt(spent) + " Credits";
+          if (state.batchProgress?.label === "Wachenausbau") state.batchProgress.detail = purchaseSummary;
+        };
+        updateSummary();
         const result = await actionManager.runBatch({
           items: plan.items,
           label: "Wachenausbau",
           onStart: () => {
             state.batchProgress.unit = "Wachen";
+            updateSummary();
           },
           execute: async (item, stopped) => {
             const before = liveLevel(await readPurchaseBuilding(item.id), item);
@@ -5252,10 +5192,15 @@
             }
             balance = outcome.remaining;
             selected.delete(item.id);
+            expanded += item.target - before;
+            spent += cost;
+            updateSummary();
             return { changed: true, message: item.name + ": Stufe " + item.target + " bestätigt · " + fmt(cost) + " Credits" };
           }
         });
-        message = result?.failed ? "Kauf gestoppt. Zustand prüfen und Daten neu laden." : result?.aborted ? "Kauf gestoppt." : "Kaufvorgang beendet.";
+        updateSummary();
+        purchaseSummary = (result?.failed ? "Fehler – " : result?.aborted ? "Gestoppt – " : "Fertig – ") + purchaseSummary;
+        message = result?.failed ? "Kauf gestoppt. Zustand prüfen und Daten neu laden." : result?.aborted ? "Kauf gestoppt." : "";
         if (!result || result.failed) balance = null;
       } catch (e) {
         balance = null;
@@ -5277,7 +5222,7 @@
         render();
       });
       on("exp-center", (e) => {
-        if (disabled()) return;
+        if (filterLocked()) return;
         center = e.target.value;
         selected.clear();
         state.page = 0;
@@ -5285,7 +5230,7 @@
         render();
       });
       on("exp-type", (e) => {
-        if (disabled()) return;
+        if (filterLocked()) return;
         type2 = e.target.value;
         selected.clear();
         state.page = 0;
@@ -5293,7 +5238,7 @@
         render();
       });
       on("exp-status", (e) => {
-        if (disabled()) return;
+        if (filterLocked()) return;
         status = e.target.value;
         selected.clear();
         state.page = 0;
@@ -5356,6 +5301,722 @@
       click("exp-execute", execute);
     }
     return { expansionView, bindExpansion };
+  }
+
+  // src/modules/extension-build.js
+  var isSmall = (id) => ["18", "19", "20"].includes(id);
+  var isCell = (name2) => name2 === "Zelle";
+  var keyFor = (id, name2) => JSON.stringify([String(id), name2]);
+  var validId3 = (id) => /^[1-9]\d*$/.test(String(id));
+  function extensionCatalog(meta, category) {
+    const definitions = meta?.[category]?.extensions;
+    if (!Array.isArray(definitions)) return [];
+    const groups = /* @__PURE__ */ new Map();
+    definitions.forEach((definition, index) => {
+      if (!definition || typeof definition.caption !== "string" || !definition.caption.trim()) return;
+      const name2 = definition.caption.trim();
+      if (!groups.has(name2)) groups.set(name2, []);
+      groups.get(name2).push({ index, definition });
+    });
+    return [...groups].map(([name2, slots]) => {
+      const cells = String(category) === "19" && isCell(name2);
+      const limit = isSmall(String(category)) ? Math.min(slots.length, cells ? 2 : 1) : slots.length;
+      const prices = slots.map((s) => s.definition.credits);
+      const priceKnown = prices.every((p) => validAmount(p) && p > 0);
+      return {
+        name: name2,
+        category: String(category),
+        limit,
+        costMin: priceKnown ? Math.min(...prices) : null,
+        costMax: priceKnown ? Math.max(...prices) : null,
+        requiresLiveCheck: slots.some((s) => s.definition.requiredExtensions != null && (!Array.isArray(s.definition.requiredExtensions) || s.definition.requiredExtensions.length > 0)),
+        catalogIndices: slots.map((s) => s.index)
+      };
+    }).sort((a, b) => a.name.localeCompare(b.name, "de"));
+  }
+  function extensionInventory(extensions) {
+    if (!Array.isArray(extensions)) return null;
+    const groups = /* @__PURE__ */ new Map(), ids = /* @__PURE__ */ new Set();
+    for (const e of extensions) {
+      const id = String(e?.type_id ?? e?.typeKey ?? "");
+      const name2 = typeof e?.caption === "string" ? e.caption.trim() : "";
+      if (!/^\d+$/.test(id) || ids.has(id) || !name2 || typeof e.available !== "boolean") return null;
+      ids.add(id);
+      const group = groups.get(name2) ?? { built: 0, pending: 0 };
+      if (e.available) group.built++;
+      else group.pending++;
+      groups.set(name2, group);
+    }
+    return groups;
+  }
+  function extensionStatus(entry, inventory) {
+    if (!inventory) return null;
+    const { built, pending } = inventory.get(entry.name) ?? { built: 0, pending: 0 };
+    return { built, pending, missing: Math.max(0, entry.limit - built - pending) };
+  }
+  function matchesExtensionStatus(entry, inventory, status) {
+    if (status === "all") return true;
+    const s = extensionStatus(entry, inventory);
+    if (!s) return false;
+    return status === "missing" ? s.missing > 0 : status === "pending" ? s.pending > 0 : status === "built" ? s.built > 0 : false;
+  }
+  function mergeExtensionCart(cart, stations, selections, meta, extensionsByBuilding) {
+    const result = new Map(cart.map((x) => [keyFor(x.buildingId, x.name), x]));
+    const rejected = [], cartByBuilding = /* @__PURE__ */ new Map(), catalogs = /* @__PURE__ */ new Map();
+    for (const line of result.values()) {
+      if (!cartByBuilding.has(line.buildingId)) cartByBuilding.set(line.buildingId, []);
+      cartByBuilding.get(line.buildingId).push(line);
+    }
+    for (const station of stations) {
+      const buildingId = String(station.id), category = effectiveBuildingType(station);
+      const inventory = extensionInventory(extensionsByBuilding.get(buildingId));
+      if (!catalogs.has(category)) catalogs.set(category, new Map(extensionCatalog(meta, category).map((e) => [e.name, e])));
+      const catalog = catalogs.get(category);
+      const current = cartByBuilding.get(buildingId) ?? [];
+      const proposed = new Map(current.map((x) => [x.name, x]));
+      const reject = (reason) => rejected.push({ buildingId, reason });
+      if (!validId3(buildingId) || !inventory || station.small && !isSmall(category)) {
+        reject("Wachenbestand nicht eindeutig");
+        continue;
+      }
+      let invalid = false;
+      for (const selection of selections) {
+        const entry = catalog.get(selection.name);
+        if (!entry || !validAmount(selection.target) || selection.target < 1 || selection.target > entry.limit || entry.costMax === null) {
+          reject("Ungültiges Erweiterungsziel: " + selection.name);
+          invalid = true;
+          break;
+        }
+        const target = Math.max(proposed.get(entry.name)?.target ?? 0, selection.target);
+        const { built, pending } = extensionStatus(entry, inventory);
+        const missing2 = Math.max(0, target - built - pending);
+        if (missing2 === 0) continue;
+        const cost = missing2 * entry.costMax;
+        if (!validAmount(cost)) {
+          reject("Kosten unklar");
+          invalid = true;
+          break;
+        }
+        proposed.set(entry.name, {
+          buildingId,
+          category,
+          center: String(station.center),
+          buildingName: station.name,
+          name: entry.name,
+          target,
+          missing: missing2,
+          cost,
+          requiresLiveCheck: entry.requiresLiveCheck || entry.costMin !== entry.costMax
+        });
+      }
+      if (invalid) continue;
+      if (isSmall(category)) {
+        let normal = 0, cells = 0;
+        const add = (name2, n) => {
+          if (category === "19" && isCell(name2)) cells += n;
+          else normal += n;
+        };
+        for (const [name2, n] of inventory) add(name2, n.built + n.pending);
+        for (const line of proposed.values()) {
+          const n = inventory.get(line.name) ?? { built: 0, pending: 0 };
+          add(line.name, Math.max(0, line.target - n.built - n.pending));
+        }
+        if (normal > 1 || cells > (category === "19" ? 2 : 0)) {
+          reject("Kleinwachenlimit erreicht oder widersprüchliche Auswahl");
+          continue;
+        }
+      }
+      for (const line of proposed.values()) result.set(keyFor(line.buildingId, line.name), line);
+      cartByBuilding.set(buildingId, [...proposed.values()]);
+    }
+    const items = [...result.values()];
+    const total = items.reduce((sum, line) => sum + line.cost, 0);
+    if (!validAmount(total)) throw Error("Ungültiges Gesamtbudget");
+    return { items, rejected, total, count: items.reduce((sum, line) => sum + line.missing, 0) };
+  }
+
+  // src/core/extension-build-api.js
+  var norm = (text) => String(text ?? "").trim().replace(/\s+/g, " ");
+  function extensionOfferId(path, buildingId) {
+    const id = String(buildingId);
+    if (!/^[1-9]\d*$/.test(id) || typeof path !== "string") return null;
+    const prefix = "/buildings/" + id + "/extension/credits/", suffix = "?redirect_building_id=" + id;
+    if (!path.startsWith(prefix) || !path.endsWith(suffix)) return null;
+    const type2 = path.slice(prefix.length, -suffix.length);
+    return /^\d+$/.test(type2) && !/[\r\n]/.test(type2) ? type2 : null;
+  }
+  var labelKey = (text) => norm(text).normalize("NFC").replace(/:\s*$/, "").toLocaleLowerCase("de");
+  var LABELS = "td,th,h1,h2,h3,h4,h5,h6,strong,b,span,label,dt,legend,.panel-title,.card-title";
+  function hasLabel(scope, name2) {
+    if (!scope) return false;
+    const target = labelKey(name2);
+    const labels2 = [scope, ...scope.querySelectorAll?.(LABELS) ?? []];
+    return labels2.some((el) => labelKey(el.textContent) === target || [...el.childNodes ?? []].some((node) => node.nodeType === 3 && labelKey(node.textContent) === target));
+  }
+  function creditIds(scope, buildingId, origin) {
+    const ids = /* @__PURE__ */ new Set();
+    for (const a of scope.querySelectorAll?.("a[href]") ?? []) {
+      try {
+        const u = new URL(a.getAttribute("href"), origin);
+        const id = extensionOfferId(u.pathname + u.search, buildingId);
+        if (u.origin === origin && !u.hash && !u.username && !u.password && id !== null) ids.add(id);
+      } catch {
+      }
+    }
+    return ids;
+  }
+  function offerContext(a, buildingId, name2, origin, typeId) {
+    const row = a.closest?.("tr");
+    if (row) {
+      const ids = creditIds(row, buildingId, origin);
+      return { match: hasLabel(row, name2) && (ids.size === 0 || ids.size === 1 && ids.has(typeId)), context: norm(row.textContent), source: "Tabellenzeile" };
+    }
+    let el = a.parentElement, context = "";
+    for (let depth = 0; el && depth < 6; depth++, el = el.parentElement) {
+      if (/^(BODY|HTML|MAIN|TABLE|TBODY|FORM)$/i.test(el.tagName ?? "")) break;
+      const text = norm(el.textContent);
+      if (text.length > 2e3) break;
+      if (text.length > context.length) context = text;
+      const ids = creditIds(el, buildingId, origin);
+      if (ids.size > 1) break;
+      if (ids.size === 1 && ids.has(typeId) && hasLabel(el, name2))
+        return { match: true, context: text, source: "Lokaler Erweiterungsblock" };
+    }
+    return { match: false, context, source: "Kein eindeutiger Erweiterungsblock" };
+  }
+  function inspectExtensionOffers(doc, buildingId, name2, origin) {
+    const offers = [], diagnostics = [];
+    let candidateCount = 0, routeCount = 0;
+    for (const a of doc.querySelectorAll("a[href]")) {
+      const href = a.getAttribute("href");
+      if (!String(href ?? "").includes("/extension/")) continue;
+      candidateCount++;
+      let u;
+      try {
+        u = new URL(href, origin);
+      } catch {
+        continue;
+      }
+      const path = u.pathname + u.search, typeId = extensionOfferId(path, buildingId);
+      if (u.origin !== origin || u.username || u.password || u.hash || typeId === null) {
+        if (diagnostics.length < 40 && String(href).includes("/extension/credits/"))
+          diagnostics.push({ typeId: "?", href: String(href).slice(0, 250), label: norm(a.textContent).slice(0, 100), row: "Kaufpfad abweichend", disabled: false, method: "?", captionMatch: false, source: "Pfadprüfung" });
+        continue;
+      }
+      routeCount++;
+      const context = offerContext(a, buildingId, name2, origin, typeId);
+      const disabled = a.matches('.disabled,[disabled],[aria-disabled="true"]') || !!a.closest?.('.disabled,[disabled],[aria-disabled="true"]');
+      const method = (a.getAttribute("data-method") || "get").toLowerCase();
+      let cost = null, priceError = "";
+      try {
+        cost = parseCreditLinkText(a.textContent);
+      } catch (e) {
+        priceError = e.message;
+      }
+      const diagnostic = {
+        typeId,
+        href: path,
+        label: norm(a.textContent).slice(0, 100),
+        row: context.context.slice(0, 300),
+        disabled,
+        method,
+        captionMatch: context.match,
+        source: context.source,
+        priceError
+      };
+      if (diagnostics.length < 40) diagnostics.push(diagnostic);
+      if (!context.match || disabled || method !== "post" || !Number.isSafeInteger(cost) || cost <= 0) continue;
+      const counters = [...context.context.matchAll(/\bGebaut\s+(\d+)\s*\/\s*(\d+)\b/gi)];
+      const offer = { path, typeId, cost, method: "POST" };
+      if (counters.length === 1) {
+        const built = Number(counters[0][1]), limit = Number(counters[0][2]);
+        if (Number.isSafeInteger(built) && Number.isSafeInteger(limit) && built >= 0 && limit > 0 && built <= limit)
+          offer.counter = { built, limit };
+      }
+      offers.push(offer);
+    }
+    if (new Set(offers.map((x) => x.typeId)).size !== offers.length)
+      return { offers: [], diagnostics, reason: "Mehrdeutige Kaufangebote" };
+    const reason = offers.length ? "" : routeCount ? "Kein eindeutig zugeordnetes aktives Credit-Angebot (" + routeCount + " passende Credit-Links gefunden)" : "Keine passenden Credit-Links im HTML (" + candidateCount + " Erweiterungslinks gefunden)";
+    return { offers, diagnostics, reason };
+  }
+  async function readExtensionPage(id) {
+    if (!/^[1-9]\d*$/.test(String(id))) throw Error("Ungültige Wachen-ID");
+    const path = "/buildings/" + id;
+    const response = await fetch(path, { credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(3e4), headers: { Accept: "text/html" } });
+    const url = new URL(response.url, location.origin);
+    if (!response.ok || url.origin !== location.origin || url.pathname !== path) throw Error("Gebäudeseite nicht eindeutig erreichbar");
+    return new DOMParser().parseFromString(await response.text(), "text/html");
+  }
+  async function readExtensionStation(line, station, meta) {
+    const raw = await readPurchaseBuilding(line.buildingId);
+    assertPurchaseStation(raw, { id: line.buildingId, center: line.center, categoryId: line.category });
+    const inventory = extensionInventory(raw.extensions);
+    if (!inventory) throw Error("Live-Erweiterungsbestand nicht eindeutig");
+    return { raw, inventory };
+  }
+  function checkExtensionLine(line, station, meta, raw, doc, origin) {
+    const inventory = extensionInventory(raw.extensions);
+    if (!inventory) return { status: "blocked", reason: "Live-Bestand unklar" };
+    const n = inventory.get(line.name) ?? { built: 0, pending: 0 };
+    const missing2 = Math.max(0, line.target - n.built - n.pending);
+    if (!missing2) return { status: "fulfilled", reason: "Zielbestand bereits erreicht", offers: [] };
+    if (missing2 > line.missing) return { status: "blocked", reason: "Bestand seit Planung gesunken – neu planen" };
+    const plan = mergeExtensionCart([], [station], [{ name: line.name, target: line.target }], meta, /* @__PURE__ */ new Map([[line.buildingId, raw.extensions]]));
+    if (plan.rejected.length || !plan.items.length) return { status: "blocked", reason: plan.rejected[0]?.reason ?? "Nicht planbar" };
+    const found = inspectExtensionOffers(doc, line.buildingId, line.name, origin);
+    const existing = new Map(raw.extensions.map((x) => [String(x.type_id ?? x.typeKey), x.caption.trim()]));
+    const entry = extensionCatalog(meta, line.category).find((e) => e.name === line.name);
+    const repeatable = entry?.limit > 1;
+    const occupied = n.built + n.pending;
+    const diagnostic = found.offers.map((o) => "ID " + o.typeId + (o.counter ? " (" + o.counter.built + "/" + o.counter.limit + ")" : "")).join(", ") || "keine";
+    const blocked = (reason) => ({ status: "blocked", reason: reason + " · Bestand " + occupied + " (davon " + n.pending + " im Bau), Ziel " + line.target + ", Angebote: " + diagnostic, diagnostics: found.diagnostics });
+    if (!found.offers.length) return blocked(found.reason || "Kein freier Erweiterungsplatz");
+    for (const o of found.offers) {
+      const c = o.counter;
+      if (c && (c.built !== occupied && c.built !== n.built || c.limit < line.target || occupied >= c.limit))
+        return blocked("Live-Bauzähler widerspricht API-Bestand oder Zielbestand");
+    }
+    let offers = found.offers.filter((o) => !existing.has(o.typeId));
+    if (!offers.length && repeatable && found.offers.length === 1) {
+      const o = found.offers[0], c = o.counter;
+      if (existing.get(o.typeId) === line.name && c && c.built === occupied && occupied < c.limit && line.target <= c.limit)
+        offers = [{ ...o, reusedGroupRoute: true }];
+    }
+    if (!offers.length) return blocked("Kein freier, eindeutig zugeordneter Erweiterungsplatz");
+    if (!repeatable && offers.length !== missing2) return blocked("Anzahl der eindeutigen Kaufangebote passt nicht zum Zielbestand");
+    const maxUnit = plan.items[0].cost / missing2;
+    if (!Number.isSafeInteger(maxUnit) || maxUnit <= 0) return blocked("Katalogpreis nicht eindeutig");
+    offers = offers.sort((a, b) => Number(a.typeId) - Number(b.typeId)).slice(0, missing2);
+    if (offers.some((o) => o.cost > maxUnit)) return blocked("Live-Preis höher als geplant – neu prüfen");
+    const deferred = missing2 - offers.length;
+    const cost = offers.reduce((sum, o) => sum + o.cost, 0) + deferred * maxUnit;
+    if (!Number.isSafeInteger(cost) || cost > line.cost) return blocked("Live-Preis höher als geplant – neu prüfen");
+    if (deferred) return {
+      status: "partial",
+      offers,
+      cost,
+      deferred,
+      reason: "Nächster Kauf möglich; weitere " + deferred + " Bauaufträge erst nach Bestandsprüfung",
+      diagnostics: found.diagnostics
+    };
+    return { status: "ready", offers, cost, diagnostics: found.diagnostics };
+  }
+  async function requestExtensionPurchase(offer, buildingId, csrf, fetcher = fetch, origin = location.origin) {
+    if (offer?.method !== "POST" || extensionOfferId(offer.path, buildingId) !== offer.typeId || typeof offer.typeId !== "string" || !Number.isSafeInteger(offer.cost) || offer.cost <= 0 || typeof csrf !== "string" || !csrf.trim()) throw Error("Nicht zugelassenes Erweiterungsangebot oder CSRF-Token fehlt");
+    const response = await fetcher(offer.path, {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      redirect: "follow",
+      signal: AbortSignal.timeout(3e4),
+      headers: {
+        Accept: "text/html",
+        "Content-Type": "application/x-www-form-urlencoded",
+        "X-CSRF-Token": csrf
+      },
+      body: new URLSearchParams({ _method: "post", authenticity_token: csrf }).toString()
+    });
+    const url = new URL(response.url, origin);
+    if (!response.ok || url.origin !== origin || /\/(?:users\/)?sign_in(?:\/|$)/.test(url.pathname))
+      throw Error("Erweiterungskauf: HTTP " + response.status + " – Zustand prüfen");
+  }
+
+  // src/modules/extension-purchase.js
+  function identities(raw) {
+    if (!extensionInventory(raw)) return null;
+    return new Map(raw.map((e) => [String(e.type_id ?? e.typeKey), e.caption.trim()]));
+  }
+  function sameExtensionStock(a, b) {
+    const x = identities(a), y = identities(b);
+    return !!x && !!y && x.size === y.size && [...x].every(([id, name2]) => y.get(id) === name2);
+  }
+  function confirmedExtension(before, after, offer, name2) {
+    const old = identities(before), next = identities(after);
+    if (!old || !next || next.size !== old.size + 1 || [...old].some(([id, caption]) => next.get(id) !== caption)) return null;
+    const added = [...next].filter(([id]) => !old.has(id));
+    if (added.length !== 1 || added[0][1] !== name2) return null;
+    if (offer.reusedGroupRoute === true) {
+      const c = offer.counter;
+      const occupied = [...old.values()].filter((caption) => caption === name2).length;
+      if (!c || old.get(offer.typeId) !== name2 || c.built !== occupied || occupied >= c.limit) return null;
+    } else if (old.has(offer.typeId) || added[0][0] !== offer.typeId) return null;
+    return after.find((e) => String(e.type_id ?? e.typeKey) === added[0][0]) ?? null;
+  }
+  async function executeExtensionLine({
+    line,
+    station,
+    meta,
+    budget,
+    reserve,
+    stopped,
+    readStation,
+    readPage,
+    checkLine,
+    readCredits,
+    purchase,
+    localStock,
+    onConfirmed,
+    wait,
+    origin
+  }) {
+    const unitCap = line.cost / line.missing;
+    if (!validAmount(unitCap) || unitCap <= 0 || !validAmount(line.missing) || line.missing < 1)
+      throw Error("Ungültiger Erweiterungskaufplan");
+    let confirmed = 0, spent = 0;
+    const finish = (reason, fulfilled = false) => ({ confirmed, spent, reason, fulfilled });
+    for (let i = 0; i < line.missing; i++) {
+      if (stopped()) return finish("Abgebrochen");
+      const { raw } = await readStation(line, station, meta);
+      const before = raw.extensions;
+      if (!sameExtensionStock(localStock(), before)) throw Error("Erweiterungsbestand seit Datenladung geändert – neu laden");
+      if (stopped()) return finish("Abgebrochen");
+      const doc = await readPage(line.buildingId);
+      if (stopped()) return finish("Abgebrochen");
+      const result = checkLine({ ...line, missing: line.missing - confirmed, cost: unitCap * (line.missing - confirmed) }, station, meta, raw, doc, origin);
+      if (result.status === "fulfilled") return finish("Zielbestand erreicht", true);
+      if (!["ready", "partial"].includes(result.status)) return finish(result.reason || "Kein Kaufangebot");
+      const offer = [...result.offers].sort((a, b) => Number(a.typeId) - Number(b.typeId))[0];
+      if (!offer || offer.cost > unitCap || spent + offer.cost > line.cost) return finish("Live-Preis höher als freigegeben");
+      const csrf = doc.querySelector?.('meta[name="csrf-token"]')?.getAttribute("content");
+      if (!csrf) return finish("CSRF-Token fehlt – kein Kauf");
+      let verified;
+      const out = await executeCreditPurchase({
+        cost: offer.cost,
+        reserve,
+        budget,
+        readCredits,
+        stopped,
+        purchase: () => purchase(offer, line.buildingId, csrf),
+        verify: async () => {
+          for (let attempt = 0; attempt < 3; attempt++) {
+            await wait(500);
+            const { raw: after } = await readStation(line, station, meta);
+            const fresh = confirmedExtension(before, after.extensions, offer, line.name);
+            if (fresh) {
+              verified = { fresh, after: after.extensions };
+              return true;
+            }
+            if (!sameExtensionStock(before, after.extensions)) return false;
+          }
+          return false;
+        }
+      });
+      if (out.status === "aborted") return finish("Abgebrochen");
+      if (out.status === "insufficient") return { ...finish("Nicht genügend Credits"), insufficient: true, available: out.available };
+      confirmed++;
+      spent += offer.cost;
+      await onConfirmed({ offer, after: verified.after, fresh: verified.fresh, remaining: out.remaining });
+      const inv = extensionInventory(verified.after), n = inv.get(line.name) ?? { built: 0, pending: 0 };
+      await wait(200);
+      if (n.built + n.pending >= line.target) return finish("Zielbestand erreicht", true);
+    }
+    return finish("Freigegebene Anzahl bearbeitet");
+  }
+
+  // src/ui/views/extension-build.js
+  function createExtensionBuildViews({ state, dataStore, actionManager, pageRows, render }) {
+    let category = "", center = "all", kind = "all", status = "all", cart = [], cartPage = 0;
+    let selected = /* @__PURE__ */ new Set(), targets = /* @__PURE__ */ new Map(), currentData = null, message = "", rejected = [];
+    let balance = null, reserve = 0, reading = false, purchaseSummary = "";
+    const sections = { cart: true, extensions: true };
+    const section = (key2, title) => '<details class="extbuild-section" data-extbuild-section="' + key2 + '" ' + (sections[key2] ? "open" : "") + "><summary>" + esc(title) + "</summary>";
+    const locked = () => state.loading || state.writing || state.writeNeedsRefresh || state.pending || actionManager.singleBusy || reading || actionManager.isBlocked?.();
+    const search = createSearchFilter(state);
+    const disabled = () => locked() ? " disabled" : "";
+    const filterLocked = () => filterInteractionLocked(state, actionManager, reading);
+    const button = (id, label, off = false) => '<button id="' + id + '" ' + (id === "extbuild-buy" ? 'class="lssstat-bulk-action" ' : "") + (locked() || off ? "disabled" : "") + ">" + esc(label) + "</button>";
+    function sync() {
+      if (currentData === state.data) return;
+      if (currentData && cart.length) message = "Daten aktualisiert – der bisherige Warenkorb wurde aus Sicherheitsgründen geleert.";
+      currentData = state.data;
+      selected.clear();
+      targets.clear();
+      cart = [];
+      cartPage = 0;
+      rejected = [];
+      balance = null;
+      purchaseSummary = "";
+    }
+    let catalogSnapshot = null, categoryCache = [];
+    const catalogCache = /* @__PURE__ */ new Map();
+    function availableCategories(d) {
+      if (catalogSnapshot === d) return categoryCache;
+      catalogCache.clear();
+      catalogSnapshot = d;
+      for (const id of new Set(d.stations.map(effectiveBuildingType))) catalogCache.set(id, extensionCatalog(d.buildingMeta, id));
+      categoryCache = [...catalogCache].filter(([, entries]) => entries.length).map(([id]) => [id, d.buildingMeta[id].caption ?? id]).sort((a, b) => a[1].localeCompare(b[1], "de"));
+      return categoryCache;
+    }
+    const catalog = () => {
+      availableCategories(state.data);
+      return catalogCache.get(category) ?? [];
+    };
+    function filtered() {
+      const d = state.data, c = catalog(), entries = kind === "all" ? c : c.filter((e) => e.name === kind);
+      if (!category) return [];
+      return search(d.stations.filter((s) => effectiveBuildingType(s) === category && (center === "all" || s.center === center))).map((s) => ({ s, inventory: extensionInventory(d.rawExtensionsByBuilding?.get(s.id)) })).filter((r) => status === "all" || entries.some((e) => matchesExtensionStatus(e, r.inventory, status))).sort((a, b) => a.s.name.localeCompare(b.s.name, "de", { numeric: true }));
+    }
+    function cleanSelection(rows) {
+      const valid = new Set(rows.filter((r) => r.inventory !== null).map((r) => r.s.id));
+      selected = new Set([...selected].filter((id) => valid.has(id)));
+      return valid;
+    }
+    function extensionBuildView() {
+      sync();
+      const d = state.data, categories = availableCategories(d);
+      if (category && !categories.some(([id]) => id === category)) {
+        category = "";
+        kind = "all";
+        selected.clear();
+        targets.clear();
+      }
+      const c = catalog(), rows = filtered(), valid = cleanSelection(rows), { items, pageCtl } = pageRows(rows);
+      const focus = kind === "all" ? c : c.filter((e) => e.name === kind);
+      const total = cart.reduce((n, x) => n + x.cost, 0), count = cart.reduce((n, x) => n + x.missing, 0);
+      const groupMap = /* @__PURE__ */ new Map();
+      for (const x of cart) {
+        const key2 = JSON.stringify([x.category, x.name]), g = groupMap.get(key2) ?? { key: key2, name: x.name, category: x.category, count: 0, cost: 0, stations: 0 };
+        g.count += x.missing;
+        g.cost += x.cost;
+        g.stations++;
+        groupMap.set(key2, g);
+      }
+      const groups = [...groupMap.values()];
+      const pages = Math.max(1, Math.ceil(cart.length / 100));
+      cartPage = Math.max(0, Math.min(cartPage, pages - 1));
+      const opts = category ? c.map((e) => [e.name, e.name]) : [];
+      return '<div class="toolbar">' + centerFilter("extbuild-center", center, d.centers, filterLocked()) + filterSelect("extbuild-category", BUILDING_TYPE_FILTER_LABEL, category, [["", "Bitte auswählen"], ...categories], filterLocked()) + filterSelect("extbuild-kind", "Erweiterungstyp", kind, [["all", "Alle"], ...opts], filterLocked()) + filterSelect("extbuild-status", "Erweiterungsstatus", status, [["all", "Alle"], ["missing", "Nicht gebaut"], ["pending", "Im Bau"], ["built", "Fertiggestellt"]], filterLocked()) + "</div>" + (message ? '<div class="notice">' + esc(message) + "</div>" : "") + '<div class="toolbar lssstat-extension-purchase-bar">' + button("extbuild-balance", "Creditbestand abrufen") + " Credits: <b>" + esc(balance === null ? "Unbekannt" : fmt(balance)) + '</b> <label>Creditreserve: <input id="extbuild-reserve" type="number" min="0" step="1" value="' + reserve + '" ' + disabled() + "></label>" + button("extbuild-buy", "Bauaufträge starten", !cart.length) + (purchaseSummary ? ' <span class="lssstat-purchase-summary" role="status">' + esc(purchaseSummary) + "</span>" : "") + "</div>" + (balance !== null ? '<div class="notice">' + (canAfford(balance, total, reserve) ? "Creditbestand reicht für den geschätzten Warenkorb." : "Nicht genügend Credits einschließlich Reserve.") + "</div>" : "") + section("cart", "Warenkorb (" + fmt(count) + " Bauaufträge)") + '<div class="toolbar">' + button("extbuild-clear", "Warenkorb leeren", !cart.length) + "</div>" + table([["Gebäudetyp"], ["Erweiterung"], ["Wachen", true], ["Aufträge", true], ["Bis zu Credits", true], ["Aktion"]], groups.map((g) => "<tr><td>" + esc(d.buildingMeta[g.category]?.caption ?? g.category) + "</td><td>" + esc(g.name) + '</td><td class="num">' + fmt(g.stations) + '</td><td class="num">' + fmt(g.count) + '</td><td class="num">' + fmt(g.cost) + '</td><td><button data-extbuild-remove-group="' + esc(g.key) + '" ' + disabled() + ">Entfernen</button></td></tr>").join("")) + (cart.length ? "<details><summary>Einzelaufträge (" + fmt(cart.length) + ")</summary>" + table([["Wache"], ["Erweiterung"], ["Soll", true], ["Fehlend", true], ["Aktion"]], cart.slice(cartPage * 100, (cartPage + 1) * 100).map((x, i) => "<tr><td>" + hrefB({ id: x.buildingId, name: x.buildingName }) + "</td><td>" + esc(x.name) + '</td><td class="num">' + fmt(x.target) + '</td><td class="num">' + fmt(x.missing) + '</td><td><button data-extbuild-remove="' + (cartPage * 100 + i) + '" ' + disabled() + ">Entfernen</button></td></tr>").join("")) + '<div class="toolbar">' + button("extbuild-prev", "Zurück", cartPage === 0) + " Seite " + (cartPage + 1) + " / " + pages + " " + button("extbuild-next", "Weiter", cartPage + 1 >= pages) + "</div></details>" : "") + '<div class="notice">Geschätzte Gesamtkosten: <b>bis zu ' + fmt(total) + " Credits</b></div></details>" + section("extensions", "Erweiterungen auswählen") + (!category ? "<p>Bitte zuerst einen Gebäudetyp auswählen.</p>" : table([["Erweiterung"], ["Credits je Auftrag", true], ["Zielbestand"]], c.map((e) => {
+        const price = e.costMax === null ? "Unbekannt" : e.costMin === e.costMax ? fmt(e.costMax) : fmt(e.costMin) + " – " + fmt(e.costMax);
+        const value = targets.get(e.name) ?? 0, off = locked() || e.costMax === null ? "disabled" : "";
+        const control = e.limit === 1 ? '<input data-extbuild-target="' + esc(e.name) + '" type="checkbox" ' + (value ? "checked " : "") + off + ">" : '<select data-extbuild-target="' + esc(e.name) + '" ' + off + ">" + Array.from({ length: e.limit + 1 }, (_, i) => '<option value="' + i + '" ' + (i === value ? "selected" : "") + ">" + i + "</option>").join("") + "</select>";
+        return "<tr><td>" + esc(e.name) + (e.requiresLiveCheck ? ' <span class="muted">(Voraussetzungen)</span>' : "") + '</td><td class="num">' + price + "</td><td>" + control + "</td></tr>";
+      }).join(""))) + (rejected.length ? "<details><summary>" + fmt(rejected.length) + " Wachen nicht hinzugefügt</summary>" + rejected.slice(0, 100).map((x) => "<div>" + esc(d.byBuilding.get(x.buildingId)?.name ?? x.buildingId) + ": " + esc(x.reason) + "</div>").join("") + (rejected.length > 100 ? "<div>Weitere " + fmt(rejected.length - 100) + " Konflikte</div>" : "") + "</details>" : "") + '</details><h3>Wachen auswählen</h3><div class="toolbar">' + button("extbuild-all", "Alle gefilterten bearbeitbaren Wachen auswählen", !valid.size) + button("extbuild-none", "Auswahl aufheben", !selected.size) + button("extbuild-add", "Zum Warenkorb hinzufügen", !selected.size || ![...targets.values()].some((n) => n > 0)) + " <b>" + fmt(selected.size) + " / " + fmt(rows.length) + " Wachen ausgewählt</b></div>" + table([[""], ["Wache"], ["Leitstellenbereich"], ["Erweiterungsbestand"]], items.map(({ s, inventory }) => {
+        const text = inventory === null ? "Daten unklar" : focus.map((e) => {
+          const n = extensionStatus(e, inventory);
+          return esc(e.name) + ": " + fmt(n.built) + " fertig / " + fmt(n.pending) + " im Bau / " + fmt(n.missing) + " fehlend";
+        }).join("<br>");
+        return '<tr><td><input data-extbuild-station="' + esc(s.id) + '" type="checkbox" ' + (selected.has(s.id) ? "checked " : "") + (locked() || inventory === null ? "disabled" : "") + "></td><td>" + hrefB(s) + "</td><td>" + esc(d.centerById.get(s.center)?.name ?? s.center) + "</td><td><details><summary>" + (inventory === null ? "Daten unklar" : fmt(s.extBought) + " vorhanden") + "</summary>" + text + "</details></td></tr>";
+      }).join("")) + pageCtl;
+    }
+    async function buyCart() {
+      if (locked() || !cart.length || !dataStore) return;
+      const d = state.data, lines = cart.map((x) => ({ ...x })), fixedReserve = reserve;
+      const total = lines.reduce((n, x) => n + x.cost, 0), count = lines.reduce((n, x) => n + x.missing, 0);
+      if (!Number.isSafeInteger(total) || total <= 0 || !Number.isSafeInteger(count) || count <= 0) return;
+      const stationCount = new Set(lines.map((x) => x.buildingId)).size;
+      if (!window.confirm(fmt(count) + " Bauaufträge an " + fmt(stationCount) + " Wachen starten? Maximal " + fmt(total) + " Credits, Reserve " + fmt(fixedReserve) + " Credits. Nur fehlende Erweiterungen werden mit Credits gekauft. Nicht verfügbare Angebote bleiben im Warenkorb. Folgeaufträge werden einzeln neu geprüft. Fortfahren?")) return;
+      const budget = { remaining: 0 };
+      let initialized = false, bought = 0, spent = 0;
+      function summary() {
+        purchaseSummary = fmt(bought) + " / " + fmt(count) + " Bauaufträge bestätigt · " + fmt(spent) + " Credits";
+        if (state.batchProgress?.label === "Erweiterungen bauen") state.batchProgress.detail = purchaseSummary;
+      }
+      function removeConfirmed(line) {
+        const unit = line.cost / line.missing;
+        cart = cart.flatMap((x) => {
+          if (x.buildingId !== line.buildingId || x.name !== line.name) return [x];
+          return x.missing <= 1 ? [] : [{ ...x, missing: x.missing - 1, cost: (x.missing - 1) * unit }];
+        });
+      }
+      const result = await actionManager.runBatch({
+        items: lines,
+        label: "Erweiterungen bauen",
+        onStart: () => {
+          message = "";
+          state.batchProgress.unit = "Warenkorbpositionen";
+          summary();
+        },
+        execute: async (line, stopped) => {
+          if (!initialized) {
+            balance = await readPurchaseCredits();
+            budget.remaining = balance;
+            initialized = true;
+            if (stopped()) return null;
+            if (!canAfford(balance, total, fixedReserve)) {
+              state.stopWrite = true;
+              return { changed: false, message: "STOPP: Nicht genügend Credits für den gesamten Warenkorb einschließlich Reserve" };
+            }
+          }
+          if (stopped()) return null;
+          if (state.data !== d) throw Error("Datenstand geändert – neu laden");
+          const station = d.byBuilding.get(line.buildingId);
+          if (!station) throw Error("Wache nicht mehr vorhanden");
+          const out = await executeExtensionLine({
+            line,
+            station,
+            meta: d.buildingMeta,
+            budget,
+            reserve: fixedReserve,
+            stopped,
+            readStation: readExtensionStation,
+            readPage: readExtensionPage,
+            checkLine: checkExtensionLine,
+            readCredits: readPurchaseCredits,
+            purchase: requestExtensionPurchase,
+            localStock: () => d.rawExtensionsByBuilding.get(line.buildingId),
+            onConfirmed: ({ offer, after, fresh, remaining }) => {
+              dataStore.addPurchasedExtension(line.buildingId, fresh, after);
+              bought++;
+              spent += offer.cost;
+              balance = remaining;
+              removeConfirmed(line);
+              summary();
+              state.writeLog.push(line.buildingName + ": " + line.name + " – Bau gestartet und bestätigt · " + fmt(offer.cost) + " Credits");
+              render();
+            },
+            wait: sleep,
+            origin: location.origin
+          });
+          if (out.insufficient) {
+            balance = out.available;
+            state.stopWrite = true;
+          }
+          if (out.fulfilled) cart = cart.filter((x) => x.buildingId !== line.buildingId || x.name !== line.name);
+          if (stopped() && !out.confirmed && !out.insufficient) return null;
+          summary();
+          return { changed: out.confirmed > 0, message: line.buildingName + ": " + line.name + " – " + out.reason };
+        },
+        onError: (e, line) => {
+          balance = null;
+          state.writeLog.push("FEHLER " + (line?.buildingName ?? "Ausführung") + ": " + e.message);
+        },
+        onFinish: ({ failed, aborted }) => {
+          summary();
+          purchaseSummary = (failed ? "Fehler – " : aborted ? "Abgebrochen – " : "Fertig – ") + purchaseSummary;
+          message = failed ? "Kauf gestoppt. Zustand prüfen und Daten neu laden." : aborted ? "Kauf gestoppt. Nicht bestätigte Positionen bleiben im Warenkorb." : "Bearbeitung abgeschlossen. Nicht ausführbare Bauaufträge bleiben im Warenkorb.";
+          state.writeLog.push(purchaseSummary);
+        }
+      });
+      if (!result) {
+        message = "Andere Aktion läuft oder Daten müssen aktualisiert werden.";
+        render();
+      }
+    }
+    function bindExtensionBuild(root) {
+      root.querySelectorAll("[data-extbuild-section]").forEach((el) => {
+        const summary = el.firstElementChild;
+        summary.addEventListener("click", (event) => {
+          event.preventDefault();
+          sections[el.dataset.extbuildSection] = !el.open;
+          el.open = sections[el.dataset.extbuildSection];
+        });
+      });
+      const on = (id, fn, event = "click") => root.querySelector("#" + id)?.addEventListener(event, (e) => {
+        if (!locked()) fn(e.target);
+      });
+      const onFilter = (id, fn) => root.querySelector("#" + id)?.addEventListener("change", (e) => {
+        if (!filterLocked()) fn(e.target);
+      });
+      const reset = () => {
+        selected.clear();
+        state.page = 0;
+        render();
+      };
+      onFilter("extbuild-center", (el) => {
+        center = el.value;
+        reset();
+      });
+      onFilter("extbuild-category", (el) => {
+        category = el.value;
+        kind = "all";
+        targets.clear();
+        reset();
+      });
+      onFilter("extbuild-kind", (el) => {
+        kind = el.value;
+        reset();
+      });
+      onFilter("extbuild-status", (el) => {
+        status = el.value;
+        reset();
+      });
+      on("extbuild-all", () => {
+        selected = new Set(filtered().filter((r) => r.inventory !== null).map((r) => r.s.id));
+        render();
+      });
+      on("extbuild-none", () => {
+        selected.clear();
+        render();
+      });
+      root.querySelectorAll("[data-extbuild-station]").forEach((el) => el.onchange = () => {
+        if (locked()) return;
+        const id = el.dataset.extbuildStation;
+        if (el.checked) selected.add(id);
+        else selected.delete(id);
+        render();
+      });
+      root.querySelectorAll("[data-extbuild-target]").forEach((el) => el.onchange = () => {
+        if (locked()) return;
+        targets.set(el.dataset.extbuildTarget, el.type === "checkbox" ? Number(el.checked) : Number(el.value));
+        render();
+      });
+      on("extbuild-add", () => {
+        const rows = filtered();
+        cleanSelection(rows);
+        const stations = rows.filter((r) => selected.has(r.s.id)).map((r) => r.s);
+        const selections = [...targets].filter(([, n]) => n > 0).map(([name2, target]) => ({ name: name2, target }));
+        try {
+          const r = mergeExtensionCart(cart, stations, selections, state.data.buildingMeta, state.data.rawExtensionsByBuilding);
+          cart = r.items;
+          rejected = r.rejected;
+          message = fmt(r.count) + " Bauaufträge im Warenkorb.";
+          cartPage = 0;
+        } catch (e) {
+          message = e.message;
+        }
+        render();
+      });
+      on("extbuild-clear", () => {
+        cart = [];
+        rejected = [];
+        cartPage = 0;
+        message = "Warenkorb geleert.";
+        render();
+      });
+      root.querySelectorAll("[data-extbuild-remove-group]").forEach((el) => el.onclick = () => {
+        if (locked()) return;
+        cart = cart.filter((x) => JSON.stringify([x.category, x.name]) !== el.dataset.extbuildRemoveGroup);
+        render();
+      });
+      root.querySelectorAll("[data-extbuild-remove]").forEach((el) => el.onclick = () => {
+        if (locked()) return;
+        cart = cart.filter((_, i) => i !== Number(el.dataset.extbuildRemove));
+        render();
+      });
+      on("extbuild-prev", () => {
+        cartPage--;
+        render();
+      });
+      on("extbuild-next", () => {
+        cartPage++;
+        render();
+      });
+      on("extbuild-reserve", (el) => {
+        try {
+          reserve = creditAmount(el.value);
+        } catch {
+          message = "Ungültige Creditreserve.";
+        }
+        render();
+      }, "change");
+      on("extbuild-buy", () => void buyCart());
+      on("extbuild-balance", async () => {
+        reading = true;
+        render();
+        try {
+          balance = await readPurchaseCredits();
+          message = "Creditbestand abgerufen.";
+        } catch (e) {
+          balance = null;
+          message = e.message;
+        } finally {
+          reading = false;
+          render();
+        }
+      });
+    }
+    return { extensionBuildView, bindExtensionBuild };
   }
 
   // src/ui/views/status.js
@@ -5458,12 +6119,12 @@ ${options}
 
                 ${readOnly ? "" : `
                 <div class="actions" style="margin-top:10px">
-                    <button data-building-bulk="on"
+                    <button class="lssstat-bulk-action" data-building-bulk="on"
                         ${blocked || inactive === 0 ? "disabled" : ""}>
                         Alle ${fmt(inactive)} aktivieren
                     </button>
 
-                    <button data-building-bulk="off"
+                    <button class="lssstat-bulk-action" data-building-bulk="off"
                         ${blocked || active === 0 ? "disabled" : ""}>
                         Alle ${fmt(active)} deaktivieren
                     </button>
@@ -5501,8 +6162,8 @@ ${options}
                             Abbrechen
                         </button>
 
-                        <button class="primary"
-                            id="lssstat-building-confirm">
+                        <button class="lssstat-bulk-action"
+                            id="lssstat-building-confirm" data-action-direction="${pending.target ? "activate" : "deactivate"}">
                             ${fmt(pending.ids.length)}
                             Änderungen bestätigen
                         </button>
@@ -5722,14 +6383,14 @@ ${pageCtl}
           centerOptions
         ],
         [
+          "stationType",
+          BUILDING_TYPE_FILTER_LABEL,
+          buildingTypeOptions
+        ],
+        [
           "station",
           "Aktivstatus",
           statusOptions
-        ],
-        [
-          "stationType",
-          "Gebäudetyp",
-          buildingTypeOptions
         ]
       ] : [
         [
@@ -6025,6 +6686,7 @@ ${readOnly ? "" : `
         <div class="actions">
             <button
 data-row-bulk="activate"
+class="lssstat-bulk-action"
 data-row-extension="${esc(x.key)}"
 ${locked || !canActivate ? "disabled" : ""}
 >
@@ -6035,7 +6697,7 @@ ${locked || !canActivate ? "disabled" : ""}
 <button
 data-row-bulk="deactivate"
 data-row-extension="${esc(x.key)}"
-class="danger"
+class="lssstat-bulk-action"
 ${locked || !canDeactivate ? "disabled" : ""}
 >
     Alle deaktivieren
@@ -6117,6 +6779,7 @@ style="margin:10px 0"
 
 <button
 data-bulk="activate"
+class="lssstat-bulk-action"
 ${inactive && !state.writing && !state.writeNeedsRefresh ? "" : "disabled"}
 >
     Alle deaktivierten aktivieren
@@ -6125,7 +6788,7 @@ ${inactive && !state.writing && !state.writeNeedsRefresh ? "" : "disabled"}
 
 <button
 data-bulk="deactivate"
-class="danger"
+class="lssstat-bulk-action"
 ${active && !state.writing && !state.writeNeedsRefresh ? "" : "disabled"}
 >
     Alle aktiven deaktivieren
@@ -6156,6 +6819,7 @@ ${readOnly ? "" : `
              <button
                data-single="${esc(x.buildingId)}"
                data-target="${x.enabled ? "off" : "on"}"
+               class="lssstat-bulk-action"
                ${x.metaIndex === null || state.writing || state.writeNeedsRefresh ? "disabled" : ""}
              >
                ${x.enabled ? "Deaktivieren" : "Aktivieren"}
@@ -6232,7 +6896,8 @@ ${p.blocked ? `
 
 <button
 id="lssstat-write-confirm"
-class="primary"
+class="lssstat-bulk-action"
+data-action-direction="${p.target ? "activate" : "deactivate"}"
 ${p.ready.length ? "" : "disabled"}
 >
     ${fmt(p.ready.length)}
@@ -7031,6 +7696,63 @@ ${p.ready.length ? "" : "disabled"}
     return { root, $, progress, clearSearch, renderBatchProgress };
   }
 
+  // src/ui/action-log.js
+  function renderLogEntry(entry) {
+    const text = String(typeof entry === "object" && entry !== null ? entry.text ?? "" : entry).replace(/\r?\n/g, " ");
+    const vehicleId = typeof entry === "object" && entry !== null ? String(entry.vehicleId ?? "") : "";
+    if (!/^[1-9]\d*$/.test(vehicleId)) return esc(text);
+    const token = "#" + vehicleId + ":", index = text.indexOf(token);
+    if (index < 0) return esc(text);
+    return esc(text.slice(0, index)) + '<a class="lssstat-log-vehicle" href="/vehicles/' + vehicleId + '/zuweisung" target="_blank" rel="noopener noreferrer" title="Personalzuweisung öffnen">#' + vehicleId + "</a>" + esc(text.slice(index + token.length - 1));
+  }
+  function renderActionLog({ id, generation = 0, entries, label = "Änderungsprotokoll", defaultOpen = false }) {
+    if (!entries?.length) return "";
+    return '<details id="' + esc(id) + '" class="lssstat-action-log" data-log-generation="' + esc(generation) + '" ' + (defaultOpen ? "open" : "") + "><summary>" + esc(label) + " (" + fmt(entries.length) + ')</summary><div id="' + esc(id) + '-scroll" class="lssstat-action-log-scroll" tabindex="0" aria-label="' + esc(label) + ' – scrollbare Einträge">' + entries.map((entry) => '<div class="lssstat-action-log-entry">' + renderLogEntry(entry) + "</div>").join("") + "</div></details>";
+  }
+  function createLogState() {
+    const saved = /* @__PURE__ */ new Map();
+    function capture(root) {
+      for (const details of root.querySelectorAll(".lssstat-action-log")) {
+        const scroll = details.querySelector(".lssstat-action-log-scroll");
+        const generation = details.dataset.logGeneration;
+        const prev = saved.get(details.id);
+        const same = prev?.generation === generation;
+        let top = same ? prev.top : null, left = same ? prev.left : 0;
+        if (details.open && scroll?.clientHeight) {
+          const atBottom = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 2;
+          top = atBottom ? null : scroll.scrollTop;
+          left = scroll.scrollLeft;
+        }
+        saved.set(details.id, { generation, open: details.open, top, left });
+      }
+    }
+    function restore(root) {
+      for (const details of root.querySelectorAll(".lssstat-action-log")) {
+        const scroll = details.querySelector(".lssstat-action-log-scroll");
+        const prev = saved.get(details.id);
+        const same = prev?.generation === details.dataset.logGeneration;
+        if (same) details.open = prev.open;
+        let top = same ? prev.top : null, left = same ? prev.left : 0;
+        const apply = () => {
+          if (details.open && scroll?.clientHeight) {
+            scroll.scrollTop = top ?? scroll.scrollHeight;
+            scroll.scrollLeft = left;
+          }
+        };
+        details.addEventListener("toggle", () => {
+          if (details.isConnected && details.open) apply();
+        });
+        scroll?.addEventListener("scroll", () => {
+          if (!details.open || !scroll.clientHeight) return;
+          top = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 2 ? null : scroll.scrollTop;
+          left = scroll.scrollLeft;
+        });
+        apply();
+      }
+    }
+    return { capture, restore };
+  }
+
   // src/ui/charts.js
   function arcPath(a, b) {
     const r = 88;
@@ -7276,6 +7998,7 @@ ${p.ready.length ? "" : "disabled"}
     const vehicleById = /* @__PURE__ */ new Map();
     const vehiclesByBuilding = /* @__PURE__ */ new Map();
     const extensionsByBuilding = /* @__PURE__ */ new Map();
+    const rawExtensionsByBuilding = /* @__PURE__ */ new Map();
     const groups = {
       building: {},
       vehicle: {}
@@ -7329,6 +8052,7 @@ ${p.ready.length ? "" : "disabled"}
       };
       stations.push(st);
       byBuilding.set(st.id, st);
+      if (Array.isArray(b.extensions)) rawExtensionsByBuilding.set(st.id, b.extensions.map((e) => e && typeof e === "object" ? { ...e } : e));
       inc(groups.building, org);
       if (!families.has(familyKey)) {
         families.set(familyKey, {
@@ -7480,6 +8204,7 @@ ${p.ready.length ? "" : "disabled"}
       centerById: new Map(centerRows.map((c) => [c.id, c])),
       vehiclesByBuilding,
       extensionsByBuilding,
+      rawExtensionsByBuilding,
       extensions: [...extensions.values()],
       vehicleByType,
       vehicleById,
@@ -7555,6 +8280,67 @@ ${p.ready.length ? "" : "disabled"}
       },
       updateExtension(site, confirmed) {
         updateLocalExtension(data, site, confirmed);
+        const raw = data.rawExtensionsByBuilding.get(String(site.buildingId))?.find((e) => String(e.type_id) === String(site.typeKey) && e.caption === site.caption);
+        if (raw) {
+          raw.available = confirmed.available === true;
+          raw.enabled = confirmed.enabled === true;
+        }
+        revision++;
+      },
+      // Nur den serverseitig bestätigten neuen Erweiterungseintrag übernehmen.
+      addPurchasedExtension(id, fresh, after) {
+        const st = building(id), buildingId = st.id;
+        const keyId = (e) => String(e?.type_id ?? "");
+        const typeKey = keyId(fresh), caption = String(fresh?.caption ?? "");
+        const rawBefore = data.rawExtensionsByBuilding.get(buildingId);
+        const sites = data.extensionsByBuilding.get(buildingId) ?? [];
+        const family = data.familyByKey.get(st.familyKey);
+        const part = family?.[st.small ? "small" : "normal"];
+        if (!Array.isArray(rawBefore) || !Array.isArray(after) || !part || !/^\d+$/.test(typeKey) || !caption || after.length !== rawBefore.length + 1 || sites.length !== rawBefore.length || new Set(after.map(keyId)).size !== after.length || rawBefore.some((e) => keyId(e) === typeKey) || !after.some((e) => keyId(e) === typeKey && e.caption === caption) || rawBefore.some((e) => !after.some((x) => keyId(x) === keyId(e) && x.caption === e.caption)) || sites.some((e) => !rawBefore.some((x) => keyId(x) === e.typeKey && x.caption === e.caption)))
+          throw Error("Bestätigte Erweiterung nicht eindeutig in Statistik übernehmbar");
+        const current = after.find((e) => keyId(e) === typeKey);
+        const key2 = st.familyKey + "::" + st.typeId + "::" + typeKey;
+        let ex = data.extensions.find((e) => e.key === key2);
+        if (ex && (ex.caption !== caption || ex.sites.some((e) => e.buildingId === buildingId)))
+          throw Error("Erweiterungsindex widersprüchlich");
+        const defs = data.buildingMeta[st.typeId]?.extensions;
+        const matches = Array.isArray(defs) ? defs.map((m, i) => ({ m, i })).filter(({ m }) => m && String(m.caption) === caption) : [];
+        const site = {
+          buildingId,
+          center: st.center,
+          available: current.available === true,
+          enabled: current.enabled === true,
+          metaIndex: matches.length === 1 ? matches[0].i : null,
+          caption,
+          typeKey
+        };
+        for (const previous of sites) {
+          const live = after.find((e) => keyId(e) === previous.typeKey);
+          if (previous.available !== (live.available === true) || previous.enabled !== (live.enabled === true))
+            updateLocalExtension(data, previous, live);
+        }
+        if (!ex) {
+          ex = {
+            key: key2,
+            caption,
+            org: st.org,
+            familyKey: st.familyKey,
+            familyName: st.familyName,
+            typeId: st.typeId,
+            typeKey,
+            sites: []
+          };
+          data.extensions.push(ex);
+        }
+        ex.sites.push(site);
+        addToIndex(data.extensionsByBuilding, buildingId, site);
+        st.extBought++;
+        part.bought++;
+        if (site.available && site.enabled) {
+          st.extActive++;
+          part.active++;
+        }
+        data.rawExtensionsByBuilding.set(buildingId, after.map((e) => ({ ...e })));
         revision++;
       },
       // Eine neue, eindeutig bestätigte Fahrzeug-ID in sämtliche Statistikindizes aufnehmen.
@@ -7675,7 +8461,8 @@ ${p.ready.length ? "" : "disabled"}
       personnelTarget: null,
       personnelDefaults: management?.loadPersonnelDefaults() ?? {},
       personnelDefaultsOpen: false,
-      personnelPhase: 3,
+      personnelPhase: null,
+      // Default follows confirmed premium status until explicitly chosen.
       personnelPending: null,
       personnelMessage: "",
       buildingBulkPending: null
@@ -7748,6 +8535,8 @@ ${p.ready.length ? "" : "disabled"}
     const { personnelAssignmentView, bindPersonnelAssignment } = management?.createPersonnelAssignmentViews({ state, pageRows, render }) ?? {};
     const { purchaseView, bindPurchase } = management?.createPurchaseViews?.({ state, dataStore, actionManager, pageRows, render }) ?? {};
     const { expansionView, bindExpansion } = management?.createExpansionViews?.({ state, dataStore, actionManager, pageRows, render }) ?? {};
+    const { extensionBuildView, bindExtensionBuild } = management?.createExtensionBuildViews?.({ state, dataStore, actionManager, pageRows, render }) ?? {};
+    let extensionBuildMode = false;
     const trailerManager = management?.createTrailerManager({ state, trailerUI, statusState, actionManager, dataStore, render, progress, scrollToTop });
     const { trailerView, bindTrailers } = management?.createTrailerViews({ state, trailerUI, trailerManager, pageRows, render }) ?? {};
     async function load() {
@@ -7867,7 +8656,7 @@ ${p.ready.length ? "" : "disabled"}
         navigation.innerHTML = navigationHTML;
         lastNavigationHTML = navigationHTML;
       }
-      $("#lssstat-export").disabled = !state.data || state.tab === "overview" || state.tab === "personnel-assignment" || state.tab === "expansion" || state.tab === "purchase" || state.writing;
+      $("#lssstat-export").disabled = !state.data || state.tab === "overview" || state.tab === "personnel-assignment" || state.tab === "expansion" || state.tab === "purchase" || state.tab === "extensions" && extensionBuildMode || state.writing;
       $("#lssstat-load").disabled = state.loading || state.writing || actionManager.singleBusy;
       if (!state.data) {
         content.innerHTML = `
@@ -7895,18 +8684,24 @@ ${p.ready.length ? "" : "disabled"}
      `;
       }
       if (management && state.writeLog.length) {
-        const purchaseLog = ["Wachenausbau", "Fahrzeugbeschaffung", "Kleinwachen-Upgrade"].includes(state.batchProgress?.label);
         html += renderActionLog({
           id: "lssstat-write-log",
           generation: writeLogGeneration,
           entries: state.writeLog,
-          label: purchaseLog ? "Kaufprotokoll" : "Änderungsprotokoll"
+          label: "Ereignisprotokoll",
+          defaultOpen: state.batchProgress?.label?.startsWith("Personal") || state.batchProgress?.label === "Erweiterungen bauen"
         });
       }
       if (management && state.pending) {
         html += writeDialog();
       }
-      if (management && state.tab === "trailers") {
+      if (extensionBuildView && state.tab === "extensions") {
+        const lock = state.loading || state.writing || state.pending || actionManager.singleBusy ? "disabled" : "";
+        html += '<div class="toolbar"><button data-ext-mode="manage" ' + lock + ' class="' + (!extensionBuildMode ? "primary" : "") + '">Aktivieren / Deaktivieren</button><button data-ext-mode="build" ' + lock + ' class="' + (extensionBuildMode ? "primary" : "") + '">Erweiterungen bauen</button></div>';
+      }
+      if (extensionBuildView && state.tab === "extensions" && extensionBuildMode) {
+        html += extensionBuildView();
+      } else if (management && state.tab === "trailers") {
         html += trailerView();
       } else if (management && state.tab === "personnel") {
         html += personnelView();
@@ -7948,6 +8743,16 @@ ${p.ready.length ? "" : "disabled"}
       if (management && state.tab === "trailers") bindTrailers(c);
       if (management && state.tab === "purchase" && state.data) bindPurchase?.(c);
       if (management && state.tab === "expansion" && state.data) bindExpansion?.(c);
+      if (extensionBuildView && state.tab === "extensions" && state.data) {
+        if (extensionBuildMode) bindExtensionBuild(c);
+        c.querySelectorAll("[data-ext-mode]").forEach((b) => b.onclick = () => {
+          if (state.loading || state.writing || state.pending || actionManager.singleBusy) return;
+          extensionBuildMode = b.dataset.extMode === "build";
+          state.detail = null;
+          state.page = 0;
+          render();
+        });
+      }
       if (management && state.tab === "personnel") bindPersonnel(c);
       if (management && state.tab === "personnel-assignment" && state.data) bindPersonnelAssignment(c);
       $(".tabs").querySelectorAll("[data-tab]").forEach((b) => {
@@ -8061,7 +8866,7 @@ ${p.ready.length ? "" : "disabled"}
       bindCharts();
     }
     function exportCSV() {
-      if (state.tab === "personnel-assignment" || state.tab === "expansion" || state.tab === "purchase") return;
+      if (state.tab === "personnel-assignment" || state.tab === "expansion" || state.tab === "purchase" || state.tab === "extensions" && extensionBuildMode) return;
       const csv = buildCSV({ state, stationFilters, filter, personnelManager, trailerManager, statistics });
       downloadCSV(csv, state.tab);
     }
@@ -8776,6 +9581,87 @@ ${p.ready.length ? "" : "disabled"}
 }\r
 \r
 #lssstat-root .lssstat-log-vehicle { color: var(--link) !important; text-decoration: underline !important; cursor: pointer; }\r
+\r
+/* Einheitliche Auswahlkästchen in Erweiterungsbau, Fahrzeugkauf und Wachenausbau. */\r
+#lssstat-root input[type="checkbox"][data-extbuild-station],\r
+#lssstat-root input[type="checkbox"][data-extbuild-target],\r
+#lssstat-root input[type="checkbox"][data-cart-select],\r
+#lssstat-root input[type="checkbox"][data-exp-check],\r
+#lssstat-root input[type="checkbox"]#cart-expand {\r
+  box-sizing: border-box !important;\r
+  width: 20px !important;\r
+  height: 20px !important;\r
+  min-width: 20px !important;\r
+  min-height: 20px !important;\r
+  margin: 3px 4px !important;\r
+  vertical-align: middle !important;\r
+  cursor: pointer;\r
+}\r
+#lssstat-root input[type="checkbox"]:disabled {\r
+  cursor: not-allowed;\r
+}\r
+\r
+/* Collapsible extension cart and catalog: keep section headings visibly clickable. */\r
+#lssstat-root .extbuild-section { margin: 8px 0; }\r
+#lssstat-root .extbuild-section > summary {\r
+    cursor: pointer;\r
+    font-size: 15px;\r
+    font-weight: 600;\r
+    padding: 8px 10px;\r
+    background: var(--surface, transparent);\r
+}\r
+\r
+/* Primary batch actions: independent of theme and the action's direction. */\r
+#lssstat-root button.lssstat-bulk-action {\r
+  background: var(--red) !important;\r
+  color: #fff !important;\r
+  border-color: #e45760 !important;\r
+  min-height: 34px !important;\r
+  font-weight: 600 !important;\r
+}\r
+#lssstat-root button.lssstat-bulk-action:hover:not(:disabled) {\r
+  background: #991c25 !important;\r
+  border-color: #e45760 !important;\r
+  color: #fff !important;\r
+}\r
+#lssstat-root button.lssstat-bulk-action:disabled {\r
+  opacity: .60 !important;\r
+  cursor: default !important;\r
+}\r
+#lssstat-root button.lssstat-bulk-action:focus-visible {\r
+  outline: 2px solid var(--link) !important;\r
+  outline-offset: 2px !important;\r
+}\r
+#lssstat-root .lssstat-extension-purchase-bar .lssstat-purchase-summary {\r
+  margin-left: auto;\r
+  overflow-wrap: anywhere;\r
+}\r
+\r
+/* Activation and deactivation commands share geometry, but use semantic colors. */\r
+#lssstat-root button.lssstat-bulk-action[data-building-bulk="on"],\r
+#lssstat-root button.lssstat-bulk-action[data-row-bulk="activate"],\r
+#lssstat-root button.lssstat-bulk-action[data-bulk="activate"],\r
+#lssstat-root button.lssstat-bulk-action[data-single][data-target="on"],\r
+#lssstat-root button.lssstat-bulk-action[data-action-direction="activate"] {\r
+  background: #237b48 !important;\r
+  color: #fff !important;\r
+  border-color: #42a76b !important;\r
+}\r
+#lssstat-root button.lssstat-bulk-action[data-building-bulk="on"]:hover:not(:disabled),\r
+#lssstat-root button.lssstat-bulk-action[data-row-bulk="activate"]:hover:not(:disabled),\r
+#lssstat-root button.lssstat-bulk-action[data-bulk="activate"]:hover:not(:disabled),\r
+#lssstat-root button.lssstat-bulk-action[data-single][data-target="on"]:hover:not(:disabled),\r
+#lssstat-root button.lssstat-bulk-action[data-action-direction="activate"]:hover:not(:disabled) {\r
+  background: #186038 !important;\r
+  color: #fff !important;\r
+  border-color: #42a76b !important;\r
+}\r
+\r
+/* Shared purchase toolbars: compact option, summary and consistent wrapping. */\r
+#lssstat-root .lssstat-inline-check { display:inline-flex !important; align-items:center !important; gap:5px !important; cursor:pointer; }\r
+#lssstat-root .lssstat-inline-check input[type="checkbox"] { padding:0 !important; flex:none; }\r
+#lssstat-root .lssstat-plan-summary { margin-left:auto; font-weight:600; overflow-wrap:anywhere; min-width:0; }\r
+#lssstat-root .lssstat-purchase-summary { min-width:0; overflow-wrap:anywhere; }\r
 `;
 
   // src/entries/management.js
@@ -8791,6 +9677,7 @@ ${p.ready.length ? "" : "disabled"}
     createExtensionManager,
     createPurchaseViews,
     createExpansionViews,
+    createExtensionBuildViews,
     createActionManager,
     loadPersonnelDefaults,
     loadTrailerPreferences
