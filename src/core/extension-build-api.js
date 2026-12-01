@@ -146,3 +146,17 @@ export function checkExtensionLine(line,station,meta,raw,doc,origin){
     if(!Number.isSafeInteger(cost)||cost>line.cost)return {status:'blocked',reason:'Live-Preis höher als geplant – neu prüfen',diagnostics:found.diagnostics};
     return {status:'ready',offers,cost,diagnostics:found.diagnostics};
 }
+
+/** Only submit a freshly discovered, exact credit POST route, never a coin URL. */
+export async function requestExtensionPurchase(offer,buildingId,csrf,fetcher=fetch,origin=location.origin){
+    if(offer?.method!=='POST'||extensionOfferId(offer.path,buildingId)!==offer.typeId||
+        typeof offer.typeId!=='string'||!Number.isSafeInteger(offer.cost)||offer.cost<=0||
+        typeof csrf!=='string'||!csrf.trim())throw Error('Nicht zugelassenes Erweiterungsangebot oder CSRF-Token fehlt');
+    const response=await fetcher(offer.path,{method:'POST',credentials:'same-origin',cache:'no-store',
+        redirect:'follow',signal:AbortSignal.timeout(30000),headers:{Accept:'text/html',
+            'Content-Type':'application/x-www-form-urlencoded','X-CSRF-Token':csrf},
+        body:new URLSearchParams({_method:'post',authenticity_token:csrf}).toString()});
+    const url=new URL(response.url,origin);
+    if(!response.ok||url.origin!==origin||/\/(?:users\/)?sign_in(?:\/|$)/.test(url.pathname))
+        throw Error('Erweiterungskauf: HTTP '+response.status+' – Zustand prüfen');
+}
