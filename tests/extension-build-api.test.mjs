@@ -5,7 +5,7 @@ const origin='https://www.leitstellenspiel.de', id='42';
 const path=(type=30)=>'/buildings/42/extension/credits/'+type+'?redirect_building_id=42';
 const a=(href=path(),name='Waldbrand',opts={})=>{
     const row={textContent:name+' 100.000 Credits',querySelectorAll:()=>[{textContent:name},{textContent:'100.000 Credits'}]};
-    return {getAttribute:k=>k==='href'?href:k==='data-method'?opts.method??null:null,
+    return {getAttribute:k=>k==='href'?href:k==='data-method'?opts.method===undefined?'post':opts.method:null,
         textContent:opts.label??'100.000 Credits',matches:()=>!!opts.disabled,
         closest:s=>s==='tr'?(opts.noRow?null:row):opts.ancestor?{}:null};
 };
@@ -16,8 +16,8 @@ test('Erweiterungskaufpfad: konkrete Wache, Credits, genau ein Rücksprungparame
 });
 test('Live-Angebot wird über exakten Namen statt Katalogindex erkannt',()=>{
     const r=inspectExtensionOffers(doc(a()),id,'Waldbrand',origin);
-    assert.deepEqual(r.offers,[{path:path(),typeId:'30',cost:100000}]);
-    for(const link of [a(path(),'Waldbrand (Spezial)'),a(path(),'Waldbrand',{disabled:true}),a(path(),'Waldbrand',{ancestor:true}),a(path(),'Waldbrand',{method:'post'}),a(path(),'Waldbrand',{noRow:true}),a('https://example.com'+path()),a(path(),'Waldbrand',{label:'5 Coins'})])
+    assert.deepEqual(r.offers,[{path:path(),typeId:'30',cost:100000,method:'POST'}]);
+    for(const link of [a(path(),'Waldbrand (Spezial)'),a(path(),'Waldbrand',{disabled:true}),a(path(),'Waldbrand',{ancestor:true}),a(path(),'Waldbrand',{method:'get'}),a(path(),'Waldbrand',{method:null}),a(path(),'Waldbrand',{method:'delete'}),a(path(),'Waldbrand',{noRow:true}),a('https://example.com'+path()),a(path(),'Waldbrand',{label:'5 Coins'})])
         assert.equal(inspectExtensionOffers(doc(link),id,'Waldbrand',origin).offers.length,0);
     assert.equal(inspectExtensionOffers(doc(a(),a()),id,'Waldbrand',origin).offers.length,0);
 });
@@ -61,4 +61,20 @@ test('Diagnose unterscheidet fehlende Credit-Links von fehlender Namenszuordnung
     assert.equal(r.diagnostics[0].captionMatch,false);
     assert.equal(r.diagnostics[0].href,path());
     assert.match(r.reason,/1 passende Credit-Links/);
+});
+
+test('SEG: tatsächliche POST-Angebote für Führung (ID 0) und Sanitätsdienst (ID 1)',()=>{
+    const buildingId='28924844';
+    const station={id:buildingId,typeId:'12',small:false,center:'10',name:'SEG'};
+    const meta={12:{extensions:[{caption:'Führung',credits:25000},{caption:'Sanitätsdienst',credits:25500}]}};
+    const offer=(type,name,price,method='post')=>a('/buildings/'+buildingId+'/extension/credits/'+type+'?redirect_building_id='+buildingId,name,{label:price,method});
+    const links=doc(offer(0,'Führung','25.000 Credits'),offer(1,'Sanitätsdienst','25.000 Credits'));
+    for(const [name,type,cost] of [['Führung','0',25000],['Sanitätsdienst','1',25500]]){
+        const line={buildingId,category:'12',center:'10',name,target:1,missing:1,cost};
+        const result=checkExtensionLine(line,station,meta,{extensions:[]},links,origin);
+        assert.equal(result.status,'ready');
+        assert.equal(result.cost,25000);
+        assert.equal(result.offers[0].typeId,type);
+        assert.equal(result.offers[0].method,'POST');
+    }
 });
