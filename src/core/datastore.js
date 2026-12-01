@@ -134,7 +134,8 @@ buildings,
 
         stations.push(st);
         byBuilding.set(st.id, st);
-        if (Array.isArray(b.extensions)) rawExtensionsByBuilding.set(st.id,b.extensions);
+        // Keep a private mutable copy; store updates must not mutate input API records.
+        if (Array.isArray(b.extensions)) rawExtensionsByBuilding.set(st.id,b.extensions.map(e=>e && typeof e==='object'?{...e}:e));
 
         inc(groups.building, org);
 
