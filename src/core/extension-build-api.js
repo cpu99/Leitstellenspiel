@@ -19,7 +19,9 @@ const LABELS = 'td,th,h1,h2,h3,h4,h5,h6,strong,b,span,label,dt,legend,.panel-tit
 function hasLabel(scope,name){
     if(!scope)return false;
     const target=labelKey(name);
-    return [...(scope.querySelectorAll?.(LABELS)??[])].some(el=>labelKey(el.textContent)===target);
+    const labels=[scope,...(scope.querySelectorAll?.(LABELS)??[])];
+    return labels.some(el=>labelKey(el.textContent)===target||
+        [...(el.childNodes??[])].some(node=>node.nodeType===3&&labelKey(node.textContent)===target));
 }
 function creditIds(scope,buildingId,origin){
     const ids=new Set();
