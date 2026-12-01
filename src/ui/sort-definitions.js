@@ -42,9 +42,9 @@ export function sortingDefinition(id, data) {
         case 'extension-detail': return named({ 'Wache': r => r.st?.name,
             'Gebäudetyp': r => r.st ? type(r.st) : null, 'Status': r => extStatus(r)
         }, 'Wache', 'asc', r => r.st?.name ?? r.buildingId);
-        case 'purchase': return named({ 'Wache': name, 'Wachenkategorie': r=>r.categoryName, 'Leitstellenbereich': r=>r.centerName, 'Warenkorb':r=>r.cart?.name, 'Fehlend':r=>r.missingCount, 'Freie Plätze':r=>r.free, 'Credits':r=>r.total, 'Status':r=>r.status }, 'Wache');
+        case 'purchase': return named({ 'Wache': name, 'Gebäudetyp': r=>r.categoryName, 'Leitstellenbereich': r=>r.centerName, 'Warenkorb':r=>r.cart?.name, 'Fehlend':r=>r.missingCount, 'Freie Plätze':r=>r.free, 'Credits':r=>r.total, 'Status':r=>r.status }, 'Wache');
         case 'expansion': return named({
-            'Wache': name, 'Wachenkategorie': r => r.categoryName,
+            'Wache': name, 'Gebäudetyp': r => r.categoryName,
             'Leitstellenbereich': r => r.centerName, 'Ist': r => r.level,
             'Maximum': r => r.maxLevel, 'Soll': r => r.target,
             'Fehlend': r => r.missing, 'Credits': r => r.cost, 'Status': r => r.status
