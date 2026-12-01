@@ -69,12 +69,17 @@ export function matchesExtensionStatus(entry, inventory, status) {
 // the same line cannot create a second purchase. No write request is made here.
 export function mergeExtensionCart(cart, stations, selections, meta, extensionsByBuilding) {
     const result = new Map(cart.map(x => [keyFor(x.buildingId,x.name),x]));
-    const rejected = [];
+    const rejected = [], cartByBuilding = new Map(), catalogs = new Map();
+    for (const line of result.values()) {
+        if (!cartByBuilding.has(line.buildingId)) cartByBuilding.set(line.buildingId,[]);
+        cartByBuilding.get(line.buildingId).push(line);
+    }
     for (const station of stations) {
         const buildingId = String(station.id), category = effectiveBuildingType(station);
         const inventory = extensionInventory(extensionsByBuilding.get(buildingId));
-        const catalog = new Map(extensionCatalog(meta,category).map(e => [e.name,e]));
-        const current = [...result.values()].filter(x => x.buildingId === buildingId);
+        if (!catalogs.has(category)) catalogs.set(category,new Map(extensionCatalog(meta,category).map(e => [e.name,e])));
+        const catalog = catalogs.get(category);
+        const current = cartByBuilding.get(buildingId) ?? [];
         const proposed = new Map(current.map(x => [x.name,x]));
         const reject = reason => rejected.push({buildingId,reason});
         if (!validId(buildingId) || !inventory || (station.small && !isSmall(category))) {
@@ -114,6 +119,7 @@ export function mergeExtensionCart(cart, stations, selections, meta, extensionsB
             }
         }
         for (const line of proposed.values()) result.set(keyFor(line.buildingId,line.name),line);
+        cartByBuilding.set(buildingId,[...proposed.values()]);
     }
     const items = [...result.values()];
     const total = items.reduce((sum,line) => sum+line.cost,0);
