@@ -97,11 +97,11 @@ export function createExtensionBuildViews({state,actionManager,pageRows,render})
     function previewView(){
         if(!preview)return '';
         const p=preview;
-        return '<h3>Live-Prüfung</h3><div class="notice">'+fmt(p.done)+' / '+fmt(p.total)+' Warenkorbpositionen geprüft · '+fmt(p.ready)+' mögliche Bauaufträge · '+fmt(p.blocked)+' blockiert · '+fmt(p.fulfilled)+' bereits erfüllt · '+fmt(p.cost)+' Credits'+(p.finished?' · '+(p.aborted?'Abgebrochen':'Fertig'):'')+'</div>'+
-            (p.finished&&!p.aborted&&balance!==null?'<div class="notice">'+(canAfford(balance,p.cost,reserve)?'Creditbestand reicht für die erkannten Angebote.':'Creditbestand reicht einschließlich Reserve nicht aus.')+'</div>':'')+
+        return '<h3>Live-Prüfung</h3><div class="notice">'+fmt(p.done)+' / '+fmt(p.total)+' Warenkorbpositionen geprüft · '+fmt(p.ready)+' direkt prüfbare Bauaufträge · '+fmt(p.deferred)+' Folgeaufträge (noch zu prüfen) · '+fmt(p.blocked)+' blockiert · '+fmt(p.fulfilled)+' bereits erfüllt · '+fmt(p.cost)+' Credits (inkl. geschätzter Folgeaufträge)'+(p.finished?' · '+(p.aborted?'Abgebrochen':'Fertig'):'')+'</div>'+
+            (p.finished&&!p.aborted&&balance!==null?'<div class="notice">'+(canAfford(balance,p.cost,reserve)?'Creditbestand reicht für die erkannten Angebote und geschätzten Folgeaufträge.':'Creditbestand reicht einschließlich Reserve nicht aus.')+'</div>':'')+
             '<details><summary>Prüfdetails ('+fmt(p.rows.length)+')</summary>'+
             table([['Wache'],['Erweiterung'],['Ergebnis'],['Live-Angebote']],p.rows.slice(0,100).map(({line,result})=>'<tr><td>'+hrefB({id:line.buildingId,name:line.buildingName})+'</td><td>'+esc(line.name)+'</td><td>'+esc(result.status==='ready'?'Kaufangebot erkannt':result.reason??'Unklar')+'</td><td>'+
-                (result.offers??[]).map(o=>esc('ID '+o.typeId+' · '+fmt(o.cost)+' Credits · '+o.method)).join('<br>')+
+                (result.offers??[]).map(o=>esc('ID '+o.typeId+' · '+fmt(o.cost)+' Credits · '+o.method+(o.counter?' · Gebaut '+o.counter.built+' / '+o.counter.limit:''))).join('<br>')+
                 (result.status==='blocked'&&result.diagnostics?.length?'<details><summary>Linkdiagnose</summary>'+result.diagnostics.map(o=>'<div>'+esc('ID '+o.typeId+' · '+o.label+' · '+(o.disabled?'gesperrt':'aktiv')+' · '+o.method+' · Namenszuordnung: '+(o.captionMatch?'ja':'nein')+' · '+(o.source??'')+' · Link: '+(o.href??'')+' · Kontext: '+o.row+(o.priceError?' · '+o.priceError:''))+'</div>').join('')+'</details>':'')+'</td></tr>').join(''))+
             (p.rows.length>100?'<p>Erste 100 Positionen; alle Ergebnisse stehen im globalen Protokoll.</p>':'')+'</details>';
     }
@@ -111,17 +111,17 @@ export function createExtensionBuildViews({state,actionManager,pageRows,render})
         const buildings=new Map();
         for(const line of lines){if(!buildings.has(line.buildingId))buildings.set(line.buildingId,[]);buildings.get(line.buildingId).push(line);}
         if(!window.confirm(fmt(lines.length)+' Warenkorbpositionen an '+fmt(buildings.size)+' Wachen live prüfen? Bis zu '+fmt(buildings.size*2+1)+' Leseanfragen. Keine Käufe.'))return;
-        const p=preview={done:0,total:lines.length,ready:0,blocked:0,fulfilled:0,cost:0,rows:[],finished:false,aborted:false};
+        const p=preview={done:0,total:lines.length,ready:0,deferred:0,blocked:0,fulfilled:0,cost:0,rows:[],finished:false,aborted:false};
         state.writing=true;state.stopWrite=false;state.writeLog=[];
         const batch=state.batchProgress={label:'Erweiterungen – Live-Prüfung',total:lines.length,changed:0,skipped:0,errors:0,phase:'running',startedAt:Date.now(),unit:'Positionen'};
         const stop=()=>state.stopWrite||state.data!==d;
         function record(line,result){
             p.rows.push({line,result});p.done++;
-            if(result.status==='ready'){p.ready+=result.offers.length;p.cost+=result.cost;batch.changed++;}
+            if(result.status==='ready'||result.status==='partial'){p.ready+=result.offers.length;p.deferred+=result.deferred??0;p.cost+=result.cost;batch.changed++;}
             else if(result.status==='fulfilled'){p.fulfilled++;batch.skipped++;}
             else{p.blocked++;batch.skipped++;}
-            state.writeLog.push(line.buildingName+': '+line.name+' – '+(result.status==='ready'?result.offers.length+' Kaufangebot(e) · '+fmt(result.cost)+' Credits':result.reason));
-            batch.detail=fmt(p.ready)+' Angebote · '+fmt(p.blocked)+' blockiert · '+fmt(p.cost)+' Credits';
+            state.writeLog.push(line.buildingName+': '+line.name+' – '+(result.status==='ready'||result.status==='partial'?result.offers.length+' Kaufangebot(e) · '+(result.deferred?result.deferred+' Folgeauftrag/-aufträge noch zu prüfen · ':'')+fmt(result.cost)+' Credits'+(result.deferred?' (geschätzt)':''):result.reason));
+            batch.detail=fmt(p.ready)+' Angebote · '+fmt(p.deferred)+' Folgeaufträge · '+fmt(p.blocked)+' blockiert · '+fmt(p.cost)+' Credits';
         }
         try{
             render();
