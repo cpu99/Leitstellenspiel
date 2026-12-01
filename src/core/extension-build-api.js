@@ -1,6 +1,6 @@
 import { parseCreditLinkText, readPurchaseBuilding } from './purchase-api.js';
 import { assertPurchaseStation } from '../modules/purchase.js';
-import { extensionInventory, mergeExtensionCart } from '../modules/extension-build.js';
+import { extensionCatalog, extensionInventory, mergeExtensionCart } from '../modules/extension-build.js';
 
 const norm = text => String(text??'').trim().replace(/\s+/g,' ');
 export function extensionOfferId(path,buildingId){
@@ -123,27 +123,40 @@ export function checkExtensionLine(line,station,meta,raw,doc,origin){
     const plan=mergeExtensionCart([], [station], [{name:line.name,target:line.target}],meta,new Map([[line.buildingId,raw.extensions]]));
     if(plan.rejected.length||!plan.items.length)return {status:'blocked',reason:plan.rejected[0]?.reason??'Nicht planbar'};
     const found=inspectExtensionOffers(doc,line.buildingId,line.name,origin);
-    const ids=new Set(raw.extensions.map(x=>String(x.type_id??x.typeKey)));
-    const offers=found.offers.filter(o=>!ids.has(o.typeId));
-    if(!offers.length)return {status:'blocked',reason:found.reason||'Kein freier Erweiterungsplatz',diagnostics:found.diagnostics};
-    // Grouped repeatable expansions expose only their next purchase button.
-    // The local counter is corroboration, not permission to repeat a POST.
-    const counter=offers.length===1?offers[0].counter:null;
+    const existing=new Map(raw.extensions.map(x=>[String(x.type_id??x.typeKey),x.caption.trim()]));
+    const entry=extensionCatalog(meta,line.category).find(e=>e.name===line.name);
+    const repeatable=entry?.limit>1;
     const occupied=n.built+n.pending;
-    if(counter&&(counter.built!==occupied||counter.limit<line.target||counter.built>=counter.limit))
-        return {status:'blocked',reason:'Live-Bauzähler widerspricht API-Bestand oder Zielbestand',diagnostics:found.diagnostics};
-    if(offers.length===1&&missing>1&&counter){
-        const maxUnit=plan.items[0].cost/missing;
-        const cost=offers[0].cost+(missing-1)*maxUnit;
-        if(!Number.isSafeInteger(maxUnit)||maxUnit<=0||offers[0].cost>maxUnit||
-            !Number.isSafeInteger(cost)||cost>line.cost)
-            return {status:'blocked',reason:'Live-Preis höher als geplant – neu prüfen',diagnostics:found.diagnostics};
-        return {status:'partial',offers,cost,deferred:missing-1,
-            reason:'Nächster Kauf möglich; weitere '+(missing-1)+' Bauaufträge erst nach Bestandsprüfung',diagnostics:found.diagnostics};
+    const diagnostic=found.offers.map(o=>'ID '+o.typeId+(o.counter?' ('+o.counter.built+'/'+o.counter.limit+')':'')).join(', ')||'keine';
+    const blocked=reason=>({status:'blocked',reason:reason+' · Bestand '+occupied+' (davon '+n.pending+' im Bau), Ziel '+line.target+', Angebote: '+diagnostic,diagnostics:found.diagnostics});
+    if(!found.offers.length)return blocked(found.reason||'Kein freier Erweiterungsplatz');
+    // A counter may count finished builds or all started builds. A reused
+    // group route, however, requires an exact current count INCLUDING pending.
+    for(const o of found.offers){
+        const c=o.counter;
+        if(c&&(c.built!==occupied&&c.built!==n.built||c.limit<line.target||occupied>=c.limit))
+            return blocked('Live-Bauzähler widerspricht API-Bestand oder Zielbestand');
     }
-    if(offers.length!==missing)return {status:'blocked',reason:'Anzahl der eindeutigen Kaufangebote passt nicht zum Zielbestand',diagnostics:found.diagnostics};
-    const cost=offers.reduce((sum,o)=>sum+o.cost,0);
-    if(!Number.isSafeInteger(cost)||cost>line.cost)return {status:'blocked',reason:'Live-Preis höher als geplant – neu prüfen',diagnostics:found.diagnostics};
+    let offers=found.offers.filter(o=>!existing.has(o.typeId));
+    if(!offers.length&&repeatable&&found.offers.length===1){
+        const o=found.offers[0],c=o.counter;
+        if(existing.get(o.typeId)===line.name&&c&&c.built===occupied&&occupied<c.limit&&line.target<=c.limit)
+            offers=[{...o,reusedGroupRoute:true}];
+    }
+    if(!offers.length)return blocked('Kein freier, eindeutig zugeordneter Erweiterungsplatz');
+    if(!repeatable&&offers.length!==missing)return blocked('Anzahl der eindeutigen Kaufangebote passt nicht zum Zielbestand');
+    // Repeatable types may expose fewer (next step only) OR more offers
+    // (all free slots) than the requested target. Select at most the missing
+    // number, and re-read the page before every single POST.
+    const maxUnit=plan.items[0].cost/missing;
+    if(!Number.isSafeInteger(maxUnit)||maxUnit<=0)return blocked('Katalogpreis nicht eindeutig');
+    offers=offers.sort((a,b)=>Number(a.typeId)-Number(b.typeId)).slice(0,missing);
+    if(offers.some(o=>o.cost>maxUnit))return blocked('Live-Preis höher als geplant – neu prüfen');
+    const deferred=missing-offers.length;
+    const cost=offers.reduce((sum,o)=>sum+o.cost,0)+deferred*maxUnit;
+    if(!Number.isSafeInteger(cost)||cost>line.cost)return blocked('Live-Preis höher als geplant – neu prüfen');
+    if(deferred)return {status:'partial',offers,cost,deferred,
+        reason:'Nächster Kauf möglich; weitere '+deferred+' Bauaufträge erst nach Bestandsprüfung',diagnostics:found.diagnostics};
     return {status:'ready',offers,cost,diagnostics:found.diagnostics};
 }
 
