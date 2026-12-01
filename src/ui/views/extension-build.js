@@ -1,6 +1,6 @@
 import { effectiveBuildingType } from '../../core/building-data.js';
 import { fmt, esc } from '../../core/utils.js';
-import { centerFilter, filterSelect, createSearchFilter, BUILDING_TYPE_FILTER_LABEL } from '../filters.js';
+import { centerFilter, filterSelect, createSearchFilter, BUILDING_TYPE_FILTER_LABEL, filterInteractionLocked } from '../filters.js';
 import { hrefB, table } from '../tables.js';
 import { extensionCatalog, extensionInventory, extensionStatus, matchesExtensionStatus, mergeExtensionCart } from '../../modules/extension-build.js';
 import { readPurchaseCredits } from '../../core/purchase-api.js';
@@ -21,6 +21,7 @@ export function createExtensionBuildViews({state,dataStore,actionManager,pageRow
     const locked=()=>state.loading||state.writing||state.writeNeedsRefresh||state.pending||actionManager.singleBusy||reading||actionManager.isBlocked?.();
     const search=createSearchFilter(state);
     const disabled=()=>locked()?' disabled':'';
+    const filterLocked=()=>filterInteractionLocked(state,actionManager,reading);
     const button=(id,label,off=false)=>'<button id="'+id+'" '+(id==='extbuild-buy'?'class="lssstat-bulk-action" ':'')+(locked()||off?'disabled':'')+'>'+esc(label)+'</button>';
     function sync(){
         if(currentData===state.data)return;
@@ -62,10 +63,10 @@ export function createExtensionBuildViews({state,dataStore,actionManager,pageRow
         cartPage=Math.max(0,Math.min(cartPage,pages-1));
         const opts=category?c.map(e=>[e.name,e.name]):[];
         return '<div class="notice">Entwicklungsstand: Credit-Bauaufträge mit automatischer Live-Prüfung. Nur bestätigte Käufe werden übernommen. Nicht verfügbare Angebote werden übersprungen; bei unklarem Kaufzustand wird gestoppt.</div>'+
-            '<div class="toolbar">'+centerFilter('extbuild-center',center,d.centers,!!locked())+
-            filterSelect('extbuild-category',BUILDING_TYPE_FILTER_LABEL,category,[['','Bitte auswählen'],...categories],!!locked())+
-            filterSelect('extbuild-kind','Erweiterungstyp',kind,[['all','Alle'],...opts],!!locked())+
-            filterSelect('extbuild-status','Erweiterungsstatus',status,[['all','Alle'],['missing','Nicht gebaut'],['pending','Im Bau'],['built','Fertiggestellt']],!!locked())+'</div>'+
+            '<div class="toolbar">'+centerFilter('extbuild-center',center,d.centers,filterLocked())+
+            filterSelect('extbuild-category',BUILDING_TYPE_FILTER_LABEL,category,[['','Bitte auswählen'],...categories],filterLocked())+
+            filterSelect('extbuild-kind','Erweiterungstyp',kind,[['all','Alle'],...opts],filterLocked())+
+            filterSelect('extbuild-status','Erweiterungsstatus',status,[['all','Alle'],['missing','Nicht gebaut'],['pending','Im Bau'],['built','Fertiggestellt']],filterLocked())+'</div>'+
             (message?'<div class="notice">'+esc(message)+'</div>':'')+
             '<div class="toolbar lssstat-extension-purchase-bar">'+button('extbuild-balance','Creditbestand abrufen')+' Credits: <b>'+esc(balance===null?'Unbekannt':fmt(balance))+'</b> <label>Creditreserve: <input id="extbuild-reserve" type="number" min="0" step="1" value="'+reserve+'" '+disabled()+'></label>'+button('extbuild-buy','Bauaufträge starten',!cart.length)+button('extbuild-check','Bauaufträge live prüfen',!cart.length)+(purchaseSummary?' <span class="lssstat-purchase-summary" role="status">'+esc(purchaseSummary)+'</span>':'')+'</div>'+
             (balance!==null?'<div class="notice">'+(canAfford(balance,total,reserve)?'Creditbestand reicht für den geschätzten Warenkorb.':'Nicht genügend Credits einschließlich Reserve.')+'</div>':'')+
@@ -223,11 +224,12 @@ export function createExtensionBuildViews({state,dataStore,actionManager,pageRow
             });
         });
         const on=(id,fn,event='click')=>root.querySelector('#'+id)?.addEventListener(event,e=>{if(!locked())fn(e.target);});
+        const onFilter=(id,fn)=>root.querySelector('#'+id)?.addEventListener('change',e=>{if(!filterLocked())fn(e.target);});
         const reset=()=>{selected.clear();state.page=0;render();};
-        on('extbuild-center',el=>{center=el.value;reset();},'change');
-        on('extbuild-category',el=>{category=el.value;kind='all';targets.clear();reset();},'change');
-        on('extbuild-kind',el=>{kind=el.value;reset();},'change');
-        on('extbuild-status',el=>{status=el.value;reset();},'change');
+        onFilter('extbuild-center',el=>{center=el.value;reset();});
+        onFilter('extbuild-category',el=>{category=el.value;kind='all';targets.clear();reset();});
+        onFilter('extbuild-kind',el=>{kind=el.value;reset();});
+        onFilter('extbuild-status',el=>{status=el.value;reset();});
         on('extbuild-all',()=>{selected=new Set(filtered().filter(r=>r.inventory!==null).map(r=>r.s.id));render();});
         on('extbuild-none',()=>{selected.clear();render();});
         root.querySelectorAll('[data-extbuild-station]').forEach(el=>el.onchange=()=>{if(locked())return;const id=el.dataset.extbuildStation;if(el.checked)selected.add(id);else selected.delete(id);render();});
