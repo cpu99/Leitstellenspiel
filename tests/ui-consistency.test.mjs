@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { BUILDING_TYPE_FILTER_LABEL, STATUS_FILTER_LABEL, filterSelect } from '../src/ui/filters.js';
+import { BUILDING_TYPE_FILTER_LABEL, STATUS_FILTER_LABEL, filterSelect, filterInteractionLocked } from '../src/ui/filters.js';
 import { sortingDefinition } from '../src/ui/sort-definitions.js';
 
 const source=path=>readFileSync(new URL('../src/'+path,import.meta.url),'utf8');
@@ -45,4 +45,32 @@ test('UI: Massenaktionen verwenden gemeinsame Klasse; Kaufleiste enthält Start 
     const bar=s.split('\n').find(l=>l.includes('toolbar lssstat-extension-purchase-bar'));
     assert.ok(bar.includes('extbuild-reserve')&&bar.includes('extbuild-buy')&&bar.includes('purchaseSummary'));
     assert.match(source('ui/styles.css'),/button\.lssstat-bulk-action\s*\{[^}]*background: var\(--red\)[^}]*color: #fff/s);
+});
+
+test('UI: reine Filter bleiben bei notwendigem Datenreload bedienbar, nicht während aktiver Aktionen',()=>{
+    const manager={singleBusy:false,isBlocked:()=>true};
+    assert.equal(filterInteractionLocked({writeNeedsRefresh:true},manager),false);
+    assert.equal(filterInteractionLocked({},manager),false);
+    for(const field of ['loading','writing','pending','buildingBulkPending','personnelPending']){
+        assert.equal(filterInteractionLocked({[field]:true},manager),true);
+    }
+    assert.equal(filterInteractionLocked({},manager,true),true);
+    assert.equal(filterInteractionLocked({},{singleBusy:true}),true);
+    for(const [file,markers] of [['expansion',['exp-center','exp-type','exp-status']],['purchase',['cart-center','cart-type','cart-status']],['extension-build',['extbuild-center','extbuild-category','extbuild-kind','extbuild-status']]]){
+        const s=source('ui/views/'+file+'.js');
+        for(const id of markers){
+            const markup=s.split('\n').find(l=>l.includes("'"+id+"'")&&l.includes('filterLocked()')&&!l.includes('on('));
+            assert.ok(markup,file+': '+id+' filter markup');
+            assert.ok(s.includes("onFilter('"+id+"'")||s.split('\n').some(l=>l.includes("on('"+id+"'")&&l.includes('filterLocked()')),file+': '+id+' binding');
+        }
+    }
+});
+test('UI: Aktivieren nutzt grüne Variante, Deaktivieren und Kauf behalten roten Grundstil',()=>{
+    const css=source('ui/styles.css');
+    assert.match(css,/\[data-building-bulk="on"\][\s\S]*?background: #237b48/);
+    assert.match(css,/\[data-row-bulk="activate"\][\s\S]*?background: #237b48/);
+    assert.match(css,/\[data-bulk="activate"\][\s\S]*?background: #237b48/);
+    assert.match(css,/\[data-action-direction="activate"\][\s\S]*?background: #237b48/);
+    assert.ok(source('ui/views/extensions.js').includes('data-action-direction='));
+    assert.ok(source('ui/views/status.js').includes('data-action-direction='));
 });
