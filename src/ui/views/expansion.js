@@ -3,7 +3,7 @@ import { readPurchaseCredits, readPurchaseBuilding, readLevelQuote, requestLevel
 import { effectiveBuildingType, effectiveBuildingName } from '../../core/building-data.js';
 import { esc, fmt, low } from '../../core/utils.js';
 import { table, hrefB } from '../tables.js';
-import { centerFilter, filterSelect } from '../filters.js';
+import { centerFilter, filterSelect, BUILDING_TYPE_FILTER_LABEL, STATUS_FILTER_LABEL } from '../filters.js';
 import { tableSorting } from '../sort-definitions.js';
 
 const KEY='expansion_defaults_v1';
@@ -51,8 +51,8 @@ export function createExpansionViews({state,dataStore,actionManager,pageRows,ren
     function filterView(d) {
         const cats=mode==='upgrade'?[...new Map(d.stations.filter(s=>['18','19','20'].includes(effectiveBuildingType(s))).map(s=>[effectiveBuildingType(s),{id:effectiveBuildingType(s),name:effectiveBuildingName(s)}])).values()]:categories(d);
         return '<div class="toolbar">'+centerFilter('exp-center',center,d.centers,disabled())+
-            filterSelect('exp-type','Wachenkategorie',type,[['all','Alle Kategorien'],...cats.slice().sort((a,b)=>a.name.localeCompare(b.name,'de')).map(c=>[c.id,c.name])],disabled())+
-            (mode==='plan'?filterSelect('exp-status','Anzeigen',status,[['all','Alle anzeigen'],['fulfilled','Soll erfüllt'],['abweichend','Soll abweichend'],['ignored','Ignorieren']],disabled()):mode==='upgrade'?filterSelect('exp-status','Anzeigen',status,[['all','Alle anzeigen'],['ready','Kleinwache – Upgrade möglich'],['pending','Im Umbau'],['unknown','Nicht geprüft / unklar'],['normal','Normalwache – Daten veraltet']],disabled()):'')+'</div>';
+            filterSelect('exp-type',BUILDING_TYPE_FILTER_LABEL,type,[['all','Alle Gebäudetypen'],...cats.slice().sort((a,b)=>a.name.localeCompare(b.name,'de')).map(c=>[c.id,c.name])],disabled())+
+            (mode==='plan'?filterSelect('exp-status',STATUS_FILTER_LABEL,status,[['all','Alle anzeigen'],['fulfilled','Soll erfüllt'],['abweichend','Soll abweichend'],['ignored','Ignorieren']],disabled()):mode==='upgrade'?filterSelect('exp-status',STATUS_FILTER_LABEL,status,[['all','Alle anzeigen'],['ready','Kleinwache – Upgrade möglich'],['pending','Im Umbau'],['unknown','Nicht geprüft / unklar'],['normal','Normalwache – Daten veraltet']],disabled()):'')+'</div>';
     }
     function expansionView() {
         const d=data(), cats=categories(d);
@@ -60,7 +60,7 @@ export function createExpansionViews({state,dataStore,actionManager,pageRows,ren
             '<button data-exp-mode="'+key+'" class="'+(mode===key?'primary':'')+'" '+(disabled()?'disabled':'')+'>'+label+'</button>').join('')+'</div>';
         const notice=message?'<div class="notice">'+esc(message)+'</div>':'';
         if(mode==='defaults') return toolbar+notice+'<p>Standardwerte gelten als Mindeststufe. Es erfolgt kein automatischer Kauf.</p>'+
-            table([['Wachenkategorie'],['Maximum',true],['Soll-Stufe']],cats.map(c=>'<tr><td>'+esc(c.name)+'</td><td class="num">'+c.max+'</td><td>'+
+            table([['Gebäudetyp'],['Maximum',true],['Soll-Stufe']],cats.map(c=>'<tr><td>'+esc(c.name)+'</td><td class="num">'+c.max+'</td><td>'+
                 levelSelect('data-exp-default',c.id,normalizeTarget(defaults[c.id],c.max),c.max)+'</td></tr>').join(''));
         if(mode==='upgrade'){
             const labels={ready:'Kleinwache – Upgrade möglich',pending:'Im Umbau',unknown:'Nicht geprüft / unklar',normal:'Normalwache – Daten neu laden'};
@@ -73,7 +73,7 @@ export function createExpansionViews({state,dataStore,actionManager,pageRows,ren
             upgradePage=items.map(s=>s.id);
             return toolbar+notice+filterView(d)+'<div class="toolbar"><button id="exp-balance" '+(disabled()?'disabled':'')+'>Creditbestand abrufen</button> Credits: <b>'+esc(balance===null?'Unbekannt':fmt(balance))+'</b> <label>Creditreserve: <input id="exp-reserve" type="number" min="0" step="1" value="'+reserve+'" '+(disabled()?'disabled':'')+'></label> <button id="exp-upgrade-check-page" '+(disabled()||!items.length?'disabled':'')+'>Angezeigte Wachen prüfen</button></div>'+
                 '<p>Nur Einzelupgrades. Preise und Umbauzustände werden beim Klick live geprüft; keine Coins. Angezeigte Restzeiten und Preise entsprechen dem letzten Prüfzeitpunkt. Nach Abschluss des Umbaus Daten neu laden.</p>'+
-                table([['Wache'],['Leitstellenbereich'],['Wachenkategorie'],['Ist',true],['Status'],['Credits',true],['Aktion']],items.map(s=>'<tr><td>'+hrefB(s)+'</td><td>'+esc(s.centerName)+'</td><td>'+esc(s.categoryName)+'</td><td class="num">'+esc(s.level??'—')+'</td><td>'+esc(s.status)+(s.check.remaining?' · '+esc(s.check.remaining):'')+'</td><td class="num">'+(s.cost===null?'—':fmt(s.cost))+'</td><td><button data-exp-upgrade-check="'+esc(s.id)+'" '+(disabled()?'disabled':'')+'>Status prüfen</button> <button data-exp-upgrade="'+esc(s.id)+'" '+(disabled()||['pending','normal'].includes(s.check.status)?'disabled':'')+'>Upgrade</button></td></tr>').join(''),[],'',sort)+pageCtl;
+                table([['Wache'],['Leitstellenbereich'],['Gebäudetyp'],['Ist',true],['Status'],['Credits',true],['Aktion']],items.map(s=>'<tr><td>'+hrefB(s)+'</td><td>'+esc(s.centerName)+'</td><td>'+esc(s.categoryName)+'</td><td class="num">'+esc(s.level??'—')+'</td><td>'+esc(s.status)+(s.check.remaining?' · '+esc(s.check.remaining):'')+'</td><td class="num">'+(s.cost===null?'—':fmt(s.cost))+'</td><td><button data-exp-upgrade-check="'+esc(s.id)+'" '+(disabled()?'disabled':'')+'>Status prüfen</button> <button data-exp-upgrade="'+esc(s.id)+'" '+(disabled()||['pending','normal'].includes(s.check.status)?'disabled':'')+'>Upgrade</button></td></tr>').join(''),[],'',sort)+pageCtl;
         }
         const sort=tableSorting(state,'expansion'), all=sort.rows(rows(d)), ready=all.filter(r=>r.status==='Ausbau möglich');
         const plan=createExpansionPlan(ready.filter(r=>selected.has(r.id)));
@@ -81,8 +81,8 @@ export function createExpansionViews({state,dataStore,actionManager,pageRows,ren
         return toolbar+notice+filterView(d)+
             '<div class="toolbar"><button id="exp-balance" '+(disabled()?'disabled':'')+'>Creditbestand abrufen</button> Credits: <b>'+esc(balance===null?'Unbekannt':fmt(balance))+'</b> Creditreserve: <input id="exp-reserve" type="number" min="0" step="1" value="'+reserve+'" '+(disabled()?'disabled':'')+'></div>'+
             '<div class="toolbar"><button id="exp-all" '+(disabled()?'disabled':'')+'>Alle gefilterten kaufbaren Wachen auswählen</button><button id="exp-none" '+(disabled()?'disabled':'')+'>Auswahl aufheben</button><button id="exp-reset" '+(disabled()?'disabled':'')+'>Standardwerte übernehmen</button></div>'+
-            '<div class="notice">'+fmt(plan.items.length)+' Wachen ausgewählt · '+fmt(plan.items.reduce((n,r)=>n+r.target-r.from,0))+' Ausbaustufen · '+fmt(plan.total)+' Credits (Metadaten; Live-Angebot wird geprüft). <button id="exp-execute" class="primary" '+(disabled()||!plan.items.length?'disabled':'')+'>Kaufplan prüfen und bestätigen</button></div>'+
-            table([[''],['Wache'],['Leitstellenbereich'],['Wachenkategorie'],['Ist',true],['Maximum',true],['Soll',true],['Fehlend',true],['Credits',true],['Status']],items.map(r=>
+            '<div class="notice">'+fmt(plan.items.length)+' Wachen ausgewählt · '+fmt(plan.items.reduce((n,r)=>n+r.target-r.from,0))+' Ausbaustufen · '+fmt(plan.total)+' Credits (Metadaten; Live-Angebot wird geprüft). <button id="exp-execute" class="lssstat-bulk-action" '+(disabled()||!plan.items.length?'disabled':'')+'>Kaufplan prüfen und bestätigen</button></div>'+
+            table([[''],['Wache'],['Leitstellenbereich'],['Gebäudetyp'],['Ist',true],['Maximum',true],['Soll',true],['Fehlend',true],['Credits',true],['Status']],items.map(r=>
                 '<tr><td><input type="checkbox" data-exp-check="'+esc(r.id)+'" '+(selected.has(r.id)&&r.status==='Ausbau möglich'?'checked':'')+' '+(disabled()||r.status!=='Ausbau möglich'?'disabled':'')+'></td><td>'+hrefB(r)+'</td><td>'+esc(r.centerName)+'</td><td>'+esc(r.categoryName)+'</td><td class="num">'+esc(r.level??'—')+'</td><td class="num">'+r.maxLevel+'</td><td>'+
                 levelSelect('data-exp-target',r.id,r.target,r.maxLevel)+'</td><td class="num">'+esc(r.missing??'—')+'</td><td class="num">'+(r.cost===null?'—':fmt(r.cost))+'</td><td>'+esc(r.status)+'</td></tr>').join(''),[],'',sort)+pageCtl;
     }
