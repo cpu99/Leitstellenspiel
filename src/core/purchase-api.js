@@ -125,7 +125,7 @@ export function smallUpgradePath(id) {
     if(!/^[1-9]\d*$/.test(String(id)))throw Error('Ungültige Wachen-ID');
     return '/buildings/'+id+'/small_expand';
 }
-export function parseSmallUpgrade(doc,id,origin) {
+export function parseSmallUpgrade(doc,id,origin,now=Date.now()) {
     const path=smallUpgradePath(id);
     const alerts=[...doc.querySelectorAll('.alert')].filter(a=>{
         const text=(a.textContent??'').replace(/\s+/g,' ');
@@ -143,9 +143,21 @@ export function parseSmallUpgrade(doc,id,origin) {
                 /^Gebäude umbauen\s*\(\s*(?:\d{1,3}(?:\.\d{3})+|\d{1,3}(?: \d{3})+|\d+)\s+Credits\s*\)$/i.test(a.textContent.trim().replace(/\s+/g,' '));
         }catch{return false;}
     });
-    if(remaining&&/Jetzt fertigstellen/i.test(text)&&/Abbrechen/i.test(text)&&!links.length)
-        return {status:'pending',remaining:remaining[1]};
-    if(/Restzeit:|Jetzt fertigstellen/i.test(text))return {status:'unknown',reason:'Umbauzustand widersprüchlich'};
+    // Die Restzeit wird im Browser per JavaScript befüllt. Im abgerufenen
+    // Roh-HTML kann das Countdown-Element leer sein. Nur den eindeutig
+    // identifizierten Kleinwachen-Timer (-200) als Datenquelle lesen.
+    const timers=[...text.matchAll(/registerExtensionTimer\s*\(\s*["']extension_countdown_-200["']\s*,\s*["']extension_countdown_-200["']\s*,\s*(\d{13})\s*\)/g)];
+    const timer=timers.length===1?Number(timers[0][1]):null;
+    const validTimer=Number.isSafeInteger(timer)&&timer>0&&Number.isFinite(now);
+    const pendingHint=/Restzeit:/i.test(text)&&/Jetzt fertigstellen/i.test(text)&&/Abbrechen/i.test(text);
+    if(pendingHint&&!links.length&&!/Gebäude umbauen\s*\(\s*[\d.\s]+\s+Credits\s*\)/i.test(text)&&timers.length<=1&&(remaining||validTimer)){
+        if(remaining)return {status:'pending',remaining:remaining[1]};
+        const seconds=Math.max(0,Math.ceil((timer-now)/1000));
+        const duration=[Math.floor(seconds/3600),Math.floor(seconds%3600/60),seconds%60].map(n=>String(n).padStart(2,'0')).join(':');
+        return {status:'pending',remaining:duration};
+    }
+    if(/Restzeit:|Jetzt fertigstellen|extension_countdown_-200/i.test(text))
+        return {status:'unknown',reason:'Umbauzustand widersprüchlich (Restzeit: '+(remaining?'vorhanden':'leer')+', Umbau-Timer: '+(validTimer?'eindeutig':timers.length?'mehrdeutig':'fehlt')+', Creditangebot: '+links.length+')'};
     if(links.length!==1)return {status:'unknown',reason:'Credit-Umbauangebot nicht eindeutig'};
     const cost=creditAmount(links[0].textContent.match(/\(\s*([\d. \u00a0\u202f]+)\s+Credits\s*\)/i)[1].replace(/[.\s]/g,''));
     const csrf=doc.querySelector('meta[name="csrf-token"]')?.getAttribute('content');

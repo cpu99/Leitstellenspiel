@@ -24,3 +24,16 @@ test('Unklare Angebote werden vor Netzwerkzugriff abgelehnt',async()=>{
     await assert.rejects(requestSmallUpgrade({status:'pending',path,cost:100000,csrf:'token'},id),/Nicht zugelassen/);
     await assert.rejects(requestSmallUpgrade({status:'ready',path:path+'?coins=1',cost:100000,csrf:'token'},id),/Nicht zugelassen/);
 });
+
+test('Roh-HTML mit leerer Restzeit und eindeutigem Kleinwachen-Timer bestätigt laufenden Umbau',()=>{
+    const now=1796134548226;
+    const text='Restzeit: Jetzt fertigstellen (10 Coins) Abbrechen $(function () { registerExtensionTimer("extension_countdown_-200", "extension_countdown_-200", 1796211785226); });';
+    const links=[link('Jetzt fertigstellen (10 Coins)'),link('Abbrechen')];
+    assert.deepEqual(parseSmallUpgrade(doc(text,links),id,origin,now),{status:'pending',remaining:'21:27:17'});
+    assert.deepEqual(parseSmallUpgrade(doc(text,links),id,origin,1796211786000),{status:'pending',remaining:'00:00:00'});
+    assert.equal(parseSmallUpgrade(doc(text,[...links,link()]),id,origin,now).status,'unknown');
+    assert.equal(parseSmallUpgrade(doc(text+' Gebäude umbauen (100.000 Credits)',links),id,origin,now).status,'unknown');
+    assert.equal(parseSmallUpgrade(doc(text.replaceAll('countdown_-200','countdown_123'),links),id,origin,now).status,'unknown');
+    assert.equal(parseSmallUpgrade(doc(text.replace('Abbrechen',''),links),id,origin,now).status,'unknown');
+    assert.equal(parseSmallUpgrade(doc(text+text,links),id,origin,now).status,'unknown');
+});
