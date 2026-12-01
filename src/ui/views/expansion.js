@@ -3,7 +3,7 @@ import { readPurchaseCredits, readPurchaseBuilding, readLevelQuote, requestLevel
 import { effectiveBuildingType, effectiveBuildingName } from '../../core/building-data.js';
 import { esc, fmt, low } from '../../core/utils.js';
 import { table, hrefB } from '../tables.js';
-import { centerFilter, filterSelect, BUILDING_TYPE_FILTER_LABEL, STATUS_FILTER_LABEL } from '../filters.js';
+import { centerFilter, filterSelect, BUILDING_TYPE_FILTER_LABEL, STATUS_FILTER_LABEL, filterInteractionLocked } from '../filters.js';
 import { tableSorting } from '../sort-definitions.js';
 
 const KEY='expansion_defaults_v1';
@@ -17,6 +17,7 @@ export function createExpansionViews({state,dataStore,actionManager,pageRows,ren
     let upgradePage=[];
     let snapshot=null;
     const disabled=()=>busy||state.loading||state.writing||actionManager.isBlocked();
+    const filterLocked=()=>filterInteractionLocked(state,actionManager,busy);
     const reset=()=>{selected.clear();manual.clear();state.page=0;message='';};
     function data() {
         if(snapshot!==state.data) {
@@ -50,9 +51,9 @@ export function createExpansionViews({state,dataStore,actionManager,pageRows,ren
     }
     function filterView(d) {
         const cats=mode==='upgrade'?[...new Map(d.stations.filter(s=>['18','19','20'].includes(effectiveBuildingType(s))).map(s=>[effectiveBuildingType(s),{id:effectiveBuildingType(s),name:effectiveBuildingName(s)}])).values()]:categories(d);
-        return '<div class="toolbar">'+centerFilter('exp-center',center,d.centers,disabled())+
-            filterSelect('exp-type',BUILDING_TYPE_FILTER_LABEL,type,[['all','Alle Gebäudetypen'],...cats.slice().sort((a,b)=>a.name.localeCompare(b.name,'de')).map(c=>[c.id,c.name])],disabled())+
-            (mode==='plan'?filterSelect('exp-status',STATUS_FILTER_LABEL,status,[['all','Alle anzeigen'],['fulfilled','Soll erfüllt'],['abweichend','Soll abweichend'],['ignored','Ignorieren']],disabled()):mode==='upgrade'?filterSelect('exp-status',STATUS_FILTER_LABEL,status,[['all','Alle anzeigen'],['ready','Kleinwache – Upgrade möglich'],['pending','Im Umbau'],['unknown','Nicht geprüft / unklar'],['normal','Normalwache – Daten veraltet']],disabled()):'')+'</div>';
+        return '<div class="toolbar">'+centerFilter('exp-center',center,d.centers,filterLocked())+
+            filterSelect('exp-type',BUILDING_TYPE_FILTER_LABEL,type,[['all','Alle Gebäudetypen'],...cats.slice().sort((a,b)=>a.name.localeCompare(b.name,'de')).map(c=>[c.id,c.name])],filterLocked())+
+            (mode==='plan'?filterSelect('exp-status',STATUS_FILTER_LABEL,status,[['all','Alle anzeigen'],['fulfilled','Soll erfüllt'],['abweichend','Soll abweichend'],['ignored','Ignorieren']],filterLocked()):mode==='upgrade'?filterSelect('exp-status',STATUS_FILTER_LABEL,status,[['all','Alle anzeigen'],['ready','Kleinwache – Upgrade möglich'],['pending','Im Umbau'],['unknown','Nicht geprüft / unklar'],['normal','Normalwache – Daten veraltet']],filterLocked()):'')+'</div>';
     }
     function expansionView() {
         const d=data(), cats=categories(d);
@@ -213,9 +214,9 @@ export function createExpansionViews({state,dataStore,actionManager,pageRows,ren
         const on=(id,fn)=>root.querySelector('#'+id)?.addEventListener('change',fn);
         const click=(id,fn)=>root.querySelector('#'+id)?.addEventListener('click',fn);
         root.querySelectorAll('[data-exp-mode]').forEach(el=>el.onclick=()=>{if(disabled())return;mode=el.dataset.expMode;type='all';status='all';reset();render();});
-        on('exp-center',e=>{if(disabled())return;center=e.target.value;selected.clear();state.page=0;message='';render();});
-        on('exp-type',e=>{if(disabled())return;type=e.target.value;selected.clear();state.page=0;message='';render();});
-        on('exp-status',e=>{if(disabled())return;status=e.target.value;selected.clear();state.page=0;message='';render();});
+        on('exp-center',e=>{if(filterLocked())return;center=e.target.value;selected.clear();state.page=0;message='';render();});
+        on('exp-type',e=>{if(filterLocked())return;type=e.target.value;selected.clear();state.page=0;message='';render();});
+        on('exp-status',e=>{if(filterLocked())return;status=e.target.value;selected.clear();state.page=0;message='';render();});
         on('exp-reserve',e=>{if(disabled())return;try{reserve=creditAmount(e.target.value);}catch{message='Ungültige Creditreserve.';}render();});
         root.querySelectorAll('[data-exp-default]').forEach(el=>el.onchange=()=>{
             if(disabled())return;
