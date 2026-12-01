@@ -82,7 +82,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
                 <td class="num">${display(r.current)}</td><td class="num">${display(r.target)}</td><td class="num">${r.removals?.length?'-'+fmt(r.removals.length):'+'+fmt(r.assignments.length)}</td>
                 <td>${esc(({complete:'Vollständig',shortage:'Personalmangel',blocked:'Blockiert',ignored:'Ignoriert'})[r.status])}<div class="muted">${esc(r.reason)}</div>
                 ${planActionCount(r)?`<details><summary>${r.removals?.length?'Zu lösende Bindungen':'Geplantes Personal'} (${planActionCount(r)})</summary>${(r.removals?.length?r.removals:r.assignments).map(p=>`<div>${esc(p.id)}: ${esc(p.trainings.join(', ')||'Ohne Ausbildung')}</div>`).join('')}</details>`:''}</td></tr>`).join('')||'<tr><td colspan="6">Noch keine Ergebnisse.</td></tr>')}
-            <div class="toolbar"><button class="primary" id="lssstat-assignment-execute-plan" ${busy()||preview.running||preview.partial||!executableCount||(!skipBlocked()&&blocked)?'disabled':''}>Plan ausführen (${fmt(executableCount)} Änderungen)</button><span class="muted">${saved.allowPartial?'Teilbesetzungen sind zugelassen.':'Nur vollständig planbare Fahrzeuge.'}</span></div>
+            <div class="toolbar"><button class="lssstat-bulk-action" id="lssstat-assignment-execute-plan" ${busy()||preview.running||preview.partial||!executableCount||(!skipBlocked()&&blocked)?'disabled':''}>Plan ausführen (${fmt(executableCount)} Änderungen)</button><span class="muted">${saved.allowPartial?'Teilbesetzungen sind zugelassen.':'Nur vollständig planbare Fahrzeuge.'}</span></div>
             <div class="toolbar"><button id="lssstat-assignment-plan-prev" ${previewPage===0?'disabled':''}>Zurück</button><span>Seite ${previewPage+1} / ${pages}</span><button id="lssstat-assignment-plan-next" ${previewPage+1>=pages?'disabled':''}>Weiter</button></div></div>`;
     }
     function personnelAssignmentView() {
@@ -114,7 +114,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
             <label>Fahrzeugtyp: ${personnelSelect('lssstat-assignment-type',type,[['all','Alle Fahrzeugtypen'],...filterTypes.map(t=>[t.id,t.name])])}</label>
             <label>Anzeigen: ${personnelSelect('lssstat-assignment-status',status,[['needs','Handlungsbedarf'],['all','Alle Fahrzeuge'],...Object.entries(labels)])}</label></div>
             <div class="toolbar" style="margin:12px 0">
-                <button class="primary" id="lssstat-assignment-direct" ${busy() ? 'disabled' : ''}>Personal zuweisen</button>
+                <button class="lssstat-bulk-action" id="lssstat-assignment-direct" ${busy() ? 'disabled' : ''}>Personal zuweisen</button>
                 <button id="lssstat-assignment-plan" ${busy() ? 'disabled' : ''}>Zuweisungsplan erstellen</button>
                 ${checking ? `<button id="lssstat-assignment-verify-stop" ${cancelCheck || state.stopWrite ? 'disabled' : ''}>${cancelCheck || state.stopWrite ? 'Abbruch angefordert' : 'Abbrechen'}</button>` : ''}
             </div>
