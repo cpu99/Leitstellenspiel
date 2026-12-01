@@ -64,7 +64,6 @@ export function createExtensionBuildViews({state,actionManager,pageRows,render})
             filterSelect('extbuild-kind','Erweiterungstyp',kind,[['all','Alle'],...opts],!!locked())+
             filterSelect('extbuild-status','Erweiterungsstatus',status,[['all','Alle'],['missing','Nicht gebaut'],['pending','Im Bau'],['built','Fertiggestellt']],!!locked())+'</div>'+
             (message?'<div class="notice">'+esc(message)+'</div>':'')+
-            '<div class="toolbar">'+button('extbuild-all','Alle gefilterten bearbeitbaren Wachen auswählen',!valid.size)+button('extbuild-none','Auswahl aufheben',!selected.size)+button('extbuild-add','Zum Warenkorb hinzufügen',!selected.size||![...targets.values()].some(n=>n>0))+' <b>'+fmt(selected.size)+' Wachen ausgewählt</b></div>'+
             '<div class="toolbar">'+button('extbuild-balance','Creditbestand abrufen')+' Credits: <b>'+esc(balance===null?'Unbekannt':fmt(balance))+'</b> <label>Creditreserve: <input id="extbuild-reserve" type="number" min="0" step="1" value="'+reserve+'" '+disabled()+'></label></div>'+
             (balance!==null?'<div class="notice">'+(canAfford(balance,total,reserve)?'Creditbestand reicht für den geschätzten Warenkorb.':'Nicht genügend Credits einschließlich Reserve.')+'</div>':'')+
             '<div class="toolbar">'+button('extbuild-check','Bauaufträge live prüfen',!cart.length)+'</div>'+previewView()+
@@ -86,7 +85,7 @@ export function createExtensionBuildViews({state,actionManager,pageRows,render})
             }).join('')))+
             (rejected.length?'<details><summary>'+fmt(rejected.length)+' Wachen nicht hinzugefügt</summary>'+rejected.slice(0,100).map(x=>'<div>'+esc(d.byBuilding.get(x.buildingId)?.name??x.buildingId)+': '+esc(x.reason)+'</div>').join('')+(rejected.length>100?'<div>Weitere '+fmt(rejected.length-100)+' Konflikte</div>':'')+'</details>':'')+
             '<h3>Wachen auswählen</h3>'+
-            '<div class="toolbar"><b>'+fmt(selected.size)+' / '+fmt(rows.length)+' ausgewählt</b></div>'+
+            '<div class="toolbar">'+button('extbuild-all','Alle gefilterten bearbeitbaren Wachen auswählen',!valid.size)+button('extbuild-none','Auswahl aufheben',!selected.size)+button('extbuild-add','Zum Warenkorb hinzufügen',!selected.size||![...targets.values()].some(n=>n>0))+' <b>'+fmt(selected.size)+' / '+fmt(rows.length)+' Wachen ausgewählt</b></div>'+
             table([[''],['Wache'],['Leitstellenbereich'],['Erweiterungsbestand']],items.map(({s,inventory})=>{
                 const text=inventory===null?'Daten unklar':focus.map(e=>{
                     const n=extensionStatus(e,inventory);
@@ -102,7 +101,7 @@ export function createExtensionBuildViews({state,actionManager,pageRows,render})
             (p.finished&&!p.aborted&&balance!==null?'<div class="notice">'+(canAfford(balance,p.cost,reserve)?'Creditbestand reicht für die erkannten Angebote.':'Creditbestand reicht einschließlich Reserve nicht aus.')+'</div>':'')+
             '<details><summary>Prüfdetails ('+fmt(p.rows.length)+')</summary>'+
             table([['Wache'],['Erweiterung'],['Ergebnis'],['Live-Angebote']],p.rows.slice(0,100).map(({line,result})=>'<tr><td>'+hrefB({id:line.buildingId,name:line.buildingName})+'</td><td>'+esc(line.name)+'</td><td>'+esc(result.status==='ready'?'Kaufangebot erkannt':result.reason??'Unklar')+'</td><td>'+
-                (result.offers??[]).map(o=>esc('ID '+o.typeId+' · '+fmt(o.cost)+' Credits')).join('<br>')+
+                (result.offers??[]).map(o=>esc('ID '+o.typeId+' · '+fmt(o.cost)+' Credits · '+o.method)).join('<br>')+
                 (result.status==='blocked'&&result.diagnostics?.length?'<details><summary>Linkdiagnose</summary>'+result.diagnostics.map(o=>'<div>'+esc('ID '+o.typeId+' · '+o.label+' · '+(o.disabled?'gesperrt':'aktiv')+' · '+o.method+' · Namenszuordnung: '+(o.captionMatch?'ja':'nein')+' · '+(o.source??'')+' · Link: '+(o.href??'')+' · Kontext: '+o.row+(o.priceError?' · '+o.priceError:''))+'</div>').join('')+'</details>':'')+'</td></tr>').join(''))+
             (p.rows.length>100?'<p>Erste 100 Positionen; alle Ergebnisse stehen im globalen Protokoll.</p>':'')+'</details>';
     }
