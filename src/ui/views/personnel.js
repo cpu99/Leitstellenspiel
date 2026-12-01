@@ -186,7 +186,7 @@ export function createPersonnelViews({ state, actionManager, personnelManager, p
         const pending = state.personnelPending;
 
         return `
-            <h3>Personalverwaltung</h3>
+            <h3>Personalwerbung</h3>
 
             <div class="notice">
                 Personalziel und automatische Werbung

@@ -35,3 +35,23 @@ export function loadTrailerPreferences() {
 export function saveTrailerPreferences(prefs) {
     GM_setValue(TRAILER_SETTINGS_KEY, prefs);
 }
+
+const ASSIGNMENT_SETTINGS_KEY = 'personnel_assignment_v1';
+
+export function loadAssignmentPreferences() {
+    const saved = GM_getValue(ASSIGNMENT_SETTINGS_KEY, {}) || {};
+    const types = Object.create(null);
+    for (const [id, pref] of Object.entries(saved.types || {})) {
+        if (!/^\d+$/.test(id) || !pref || typeof pref !== 'object') continue;
+        types[id] = { ignored: pref.ignored === true,
+            target: Number.isSafeInteger(pref.target) && pref.target >= 0 ? pref.target : null };
+    }
+    const policy = ['strict','prefer','any'].includes(saved.policy) ? saved.policy : 'strict';
+    return { types, policy, skipUntrained: saved.skipUntrained === true,
+        skipFull: saved.skipFull !== false, skipBlocked: saved.skipBlocked !== false,
+        allowPartial: saved.allowPartial === true };
+}
+
+export function saveAssignmentPreferences(prefs) {
+    GM_setValue(ASSIGNMENT_SETTINGS_KEY, prefs);
+}

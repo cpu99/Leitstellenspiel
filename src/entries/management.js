@@ -1,5 +1,6 @@
 import { createPersonnelManager } from '../modules/personnel.js';
 import { createPersonnelViews } from '../ui/views/personnel.js';
+import { createPersonnelAssignmentViews } from '../ui/views/personnel-assignment.js';
 import { createTrailerManager, trailerCatalog } from '../modules/trailers.js';
 import { createTrailerViews } from '../ui/views/trailers.js';
 import { createBuildingManager } from '../modules/building-manager.js';
@@ -13,7 +14,7 @@ import { startApp } from '../app.js';
 import css from '../ui/styles.css';
 
 startApp({ css, management: {
-    createPersonnelManager, createPersonnelViews, createTrailerManager, trailerCatalog,
+    createPersonnelManager, createPersonnelViews, createPersonnelAssignmentViews, createTrailerManager, trailerCatalog,
     createTrailerViews, createBuildingManager, createVehicleManager, createExtensionManager,
     createActionManager, loadPersonnelDefaults, loadTrailerPreferences
 } });

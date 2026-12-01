@@ -289,6 +289,11 @@ buildings,
             typeId,
             buildingId,
             assignment: trailerAssignment(v),
+            // Fehlende oder ungültige Zähler niemals als 0 interpretieren.
+            assignedPersonnel: Number.isSafeInteger(v.assigned_personnel_count) &&
+                v.assigned_personnel_count >= 0 ? v.assigned_personnel_count : null,
+            maxPersonnelOverride: v.max_personnel_override == null ? null :
+                Number.isSafeInteger(v.max_personnel_override) ? v.max_personnel_override : -1,
             status:
             v.fms_real ??
             v.fms ??
