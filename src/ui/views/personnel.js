@@ -1,4 +1,4 @@
-import { centerFilter } from '../filters.js';
+import { centerFilter, BUILDING_TYPE_FILTER_LABEL } from '../filters.js';
 import { tableSorting } from '../sort-definitions.js';
 import { fmt, esc } from '../../core/utils.js';
 import { savePersonnelDefaults } from '../../core/storage.js';
@@ -195,7 +195,7 @@ export function createPersonnelViews({ state, actionManager, personnelManager, p
                 ${centerFilter('lssstat-personnel-center',state.personnelCenter,state.data.centers)}
 
                 <label>
-                    Gebäudetyp:
+                    ${BUILDING_TYPE_FILTER_LABEL}:
                     ${personnelSelect(
             'lssstat-personnel-type',
             state.personnelType,
@@ -244,6 +244,7 @@ export function createPersonnelViews({ state, actionManager, personnelManager, p
 
                 <button
                     id="lssstat-personnel-bulk-target"
+                    class="lssstat-bulk-action"
                     ${disabled || !validTarget ||
             !needTarget.length ? 'disabled' : ''}
                 >
@@ -253,6 +254,7 @@ export function createPersonnelViews({ state, actionManager, personnelManager, p
 
                 <button
                     id="lssstat-personnel-bulk-auto"
+                    class="lssstat-bulk-action"
                     ${disabled || premium !== true ||
             !needAuto.length ? 'disabled' : ''}
                 >
@@ -275,6 +277,7 @@ export function createPersonnelViews({ state, actionManager, personnelManager, p
 
 <button
     id="lssstat-personnel-bulk-phase"
+                    class="lssstat-bulk-action"
     ${disabled || !rows.some(s =>
                              s.hiringAutomatic === false &&
                              s.hiringPhase === 0
@@ -349,7 +352,7 @@ export function createPersonnelViews({ state, actionManager, personnelManager, p
                         </button>
 
                         <button
-                            class="primary"
+                            class="lssstat-bulk-action"
                             id="lssstat-personnel-confirm"
                         >
                             Änderungen durchführen
