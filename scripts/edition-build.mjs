@@ -82,6 +82,7 @@ const STATISTICS_INPUTS = new Set([
   "src/ui/shell.js",
   "src/ui/tables.js",
   "src/ui/filters.js",
+  "src/ui/action-log.js",
   "src/ui/charts.js",
   "src/ui/views/statistics.js",
   "src/ui/views/status.js",
@@ -106,7 +107,7 @@ export function assertStatisticsBundle(metafile, code) {
   }
   // Zusätzliche Kontrolle auf bekannte Schreibschnittstellen und Speicherberechtigungen.
   if (
-    /\b(?:GM_setValue|GM_getValue|requestExtensionToggle|requestBuildingToggle|requestVehicleStatus|personnelWriteTarget|personnelWritePhase|requestPersonnelAuto|submitBuildingField|trailerWrite)\b/.test(
+    /\b(?:GM_setValue|GM_getValue|requestExtensionToggle|requestBuildingToggle|requestVehicleStatus|personnelWriteTarget|personnelWritePhase|requestPersonnelAuto|submitBuildingField|trailerWrite|requestSmallUpgrade|requestVehiclePurchase|requestLevelPurchase|readPurchaseCredits|executeCreditPurchase)\b/.test(
       code,
     )
   ) {

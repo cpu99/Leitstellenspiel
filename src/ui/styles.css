@@ -681,3 +681,27 @@
     width: 100% !important;
     max-width: 130px !important;
 }
+
+/* Gemeinsame Protokolle: zehn sichtbare Einträge, ältere per Scroll erreichbar. */
+#lssstat-root .lssstat-action-log { margin: 6px 0; }
+#lssstat-root .lssstat-action-log-scroll {
+  box-sizing: content-box;
+  line-height: 1.5;
+  max-height: 15em;
+  overflow: auto;
+  white-space: pre;
+  font-family: monospace;
+  padding: 0 8px;
+}
+#lssstat-root .lssstat-action-log-entry {
+  line-height: 1.5em;
+  height: 1.5em;
+  min-width: max-content;
+}
+#lssstat-root .lssstat-purchase-summary {
+  margin-left: auto;
+  font-weight: 600;
+  color: var(--text, inherit);
+}
+
+#lssstat-root .lssstat-log-vehicle { color: var(--link) !important; text-decoration: underline !important; cursor: pointer; }

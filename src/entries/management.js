@@ -10,11 +10,13 @@ import { createActionManager } from '../services/action-manager.js';
 import {
     loadPersonnelDefaults, loadTrailerPreferences
 } from '../core/storage.js';
+import { createPurchaseViews } from '../ui/views/purchase.js';
+import { createExpansionViews } from '../ui/views/expansion.js';
 import { startApp } from '../app.js';
 import css from '../ui/styles.css';
 
 startApp({ css, management: {
     createPersonnelManager, createPersonnelViews, createPersonnelAssignmentViews, createTrailerManager, trailerCatalog,
     createTrailerViews, createBuildingManager, createVehicleManager, createExtensionManager,
-    createActionManager, loadPersonnelDefaults, loadTrailerPreferences
+    createPurchaseViews, createExpansionViews, createActionManager, loadPersonnelDefaults, loadTrailerPreferences
 } });

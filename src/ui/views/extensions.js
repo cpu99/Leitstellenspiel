@@ -1,3 +1,4 @@
+import { centerFilter } from '../filters.js';
 import { tableSorting } from '../sort-definitions.js';
 import { effectiveBuildingName } from '../../core/building-data.js';
 import { fmt, low, esc } from '../../core/utils.js';
@@ -21,28 +22,7 @@ export function createExtensionViews({ state, pageRows, detailFilters, render, c
 class="toolbar"
 style="margin:10px 0"
 >
-    <label for="lssstat-center">
-        Leitstellenbereich:
-            </label>
-
-<select id="lssstat-center">
-    <option value="all">
-        Alle Leitstellenbereiche
-            </option>
-
-${state.data.centers
-            .slice()
-            .sort((a, b) =>
-                  a.name.localeCompare(b.name, 'de')
-                 )
-            .map(c => `
-             <option
-               value="${esc(c.id)}"
-               ${c.id === state.center
-                 ? 'selected' : ''}
-             >${esc(c.name)}</option>
-           `).join('')}
-</select>
+    ${centerFilter('lssstat-center',state.center,state.data.centers)}
 
 <span class="muted">
     Aktiviert / Gekauft

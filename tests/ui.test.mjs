@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { table, hrefB, detailEntries, buildingLevelView, personnelSelect, createPagination } from '../src/ui/tables.js';
 import { createSearchFilter } from '../src/ui/filters.js';
 import { createCharts } from '../src/ui/charts.js';
-import { createShell, batchProgressView } from '../src/ui/shell.js';
+import { createShell, batchProgressView, estimatedRemaining } from '../src/ui/shell.js';
 
 test('UI: Tabellen, Links und Auswahloptionen maskieren Daten', () => {
     const html = table([['<Name>'], ['Zahl', true]], '<tr><td>Test</td></tr>', ['70%', '30%'], 'test"class');
@@ -130,4 +130,12 @@ test('Fortschrittsanzeige: Prozent, Stopp, Fehler und Abschluss', () => {
     assert.equal(error.count,'12 / 17 (70 %)');
     assert.match(error.title,/vollständig neu laden/);
     assert.equal(batchProgressView({...batch,changed:16,phase:'done'}).percent,100);
+});
+
+test('Restzeit nutzt gemessene Laufzeit; bei weniger als zwei Einheiten keine Schätzung',()=>{
+    const batch={total:10,changed:2,skipped:0,errors:0,phase:'running',startedAt:1000};
+    assert.equal(estimatedRemaining(batch,11000),'Restzeit: ca. 40 Sek.');
+    assert.equal(estimatedRemaining({...batch,changed:1},11000),'Restzeit: wird ermittelt …');
+    assert.equal(estimatedRemaining({...batch,phase:'done'},11000),'');
+    assert.equal(batchProgressView(batch,true,11000).eta,'');
 });

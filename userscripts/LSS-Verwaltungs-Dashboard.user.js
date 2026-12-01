@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Verwaltungs-Dashboard
 // @license      MIT
-// @version      3.2.0
+// @version      3.3.0
 // @author       cpu99 x ChatGPT
 // @description  Statistik-Dashboard und Fahrzeug- & Gebäudemanager mit Statusverwaltung und Personalverwalter, Anhängerzuweisung, Filtern und Diagrammen
 // @namespace    local.lss.statistics
@@ -1080,6 +1080,37 @@
     };
   }
 
+  // src/ui/filters.js
+  function createSearchFilter(state) {
+    function filter(rows) {
+      const q = low(state.search.trim());
+      if (!q) return rows;
+      return rows.filter(
+        (r) => [
+          r.name,
+          r.type,
+          r.small ? effectiveBuildingName(r) : null,
+          r.org,
+          r.id,
+          r.caption,
+          r.familyName,
+          r.center
+        ].some((x) => low(x).includes(q))
+      );
+    }
+    return filter;
+  }
+  var CENTER_FILTER_LABEL = "Leitstellenbereich";
+  function centerFilterOptions(centers = []) {
+    return [["all", "Alle Leitstellenbereiche"], ...centers.map((c) => [String(c.id), String(c.name)]).sort((a, b) => a[1].localeCompare(b[1], "de", { numeric: true }) || a[0].localeCompare(b[0], "de"))];
+  }
+  function filterSelect(id, label, value, options, disabled = false) {
+    return '<label for="' + esc(id) + '">' + esc(label) + ': <select id="' + esc(id) + '" ' + (disabled ? "disabled" : "") + ">" + options.map(([key2, name2]) => '<option value="' + esc(key2) + '" ' + (String(key2) === String(value) ? "selected" : "") + ">" + esc(name2) + "</option>").join("") + "</select></label>";
+  }
+  function centerFilter(id, value, centers, disabled = false) {
+    return filterSelect(id, CENTER_FILTER_LABEL, value, centerFilterOptions(centers), disabled);
+  }
+
   // src/modules/statistics.js
   var statistics_exports = {};
   __export(statistics_exports, {
@@ -1396,6 +1427,20 @@
           "Gebäudetyp": (r) => r.st ? type(r.st) : null,
           "Status": (r) => extStatus(r)
         }, "Wache", "asc", (r) => r.st?.name ?? r.buildingId);
+      case "purchase":
+        return named({ "Wache": name, "Wachenkategorie": (r) => r.categoryName, "Leitstellenbereich": (r) => r.centerName, "Warenkorb": (r) => r.cart?.name, "Fehlend": (r) => r.missingCount, "Freie Plätze": (r) => r.free, "Credits": (r) => r.total, "Status": (r) => r.status }, "Wache");
+      case "expansion":
+        return named({
+          "Wache": name,
+          "Wachenkategorie": (r) => r.categoryName,
+          "Leitstellenbereich": (r) => r.centerName,
+          "Ist": (r) => r.level,
+          "Maximum": (r) => r.maxLevel,
+          "Soll": (r) => r.target,
+          "Fehlend": (r) => r.missing,
+          "Credits": (r) => r.cost,
+          "Status": (r) => r.status
+        }, "Wache");
       case "personnel":
         return named({ "Wache": name, "Gebäudetyp": type, "Werbung": hiring }, "Wache");
       case "personnel-assignment":
@@ -1816,9 +1861,6 @@
       const premium = personnelPremium();
       const disabled = state.writing || state.loading || state.pending || state.personnelPending || state.writeNeedsRefresh || actionManager.singleBusy;
       const types = personnelAvailableTypes();
-      const centers = state.data.centers.slice().sort(
-        (a, b) => a.name.localeCompare(b.name, "de")
-      ).map((c) => [c.id, c.name]);
       const sorting = tableSorting(state, "personnel");
       const { items, pageCtl } = pageRows(sorting.rows(rows));
       const pending = state.personnelPending;
@@ -1834,14 +1876,7 @@
             ${personnelDefaultsView()}
 
             <div class="toolbar" style="margin:12px 0">
-                <label>
-                    Leitstellenbereich:
-                    ${personnelSelect(
-        "lssstat-personnel-center",
-        state.personnelCenter,
-        [["all", "Alle Leitstellen"], ...centers]
-      )}
-                </label>
+                ${centerFilter("lssstat-personnel-center", state.personnelCenter, state.data.centers)}
 
                 <label>
                     Gebäudetyp:
@@ -2198,6 +2233,63 @@
       });
     }
     return { personnelView, bindPersonnel };
+  }
+
+  // src/ui/action-log.js
+  function renderLogEntry(entry) {
+    const text = String(typeof entry === "object" && entry !== null ? entry.text ?? "" : entry).replace(/\r?\n/g, " ");
+    const vehicleId = typeof entry === "object" && entry !== null ? String(entry.vehicleId ?? "") : "";
+    if (!/^[1-9]\d*$/.test(vehicleId)) return esc(text);
+    const token = "#" + vehicleId + ":", index = text.indexOf(token);
+    if (index < 0) return esc(text);
+    return esc(text.slice(0, index)) + '<a class="lssstat-log-vehicle" href="/vehicles/' + vehicleId + '/zuweisung" target="_blank" rel="noopener noreferrer" title="Personalzuweisung öffnen">#' + vehicleId + "</a>" + esc(text.slice(index + token.length - 1));
+  }
+  function renderActionLog({ id, generation = 0, entries, label = "Änderungsprotokoll", defaultOpen = false }) {
+    if (!entries?.length) return "";
+    return '<details id="' + esc(id) + '" class="lssstat-action-log" data-log-generation="' + esc(generation) + '" ' + (defaultOpen ? "open" : "") + "><summary>" + esc(label) + " (" + fmt(entries.length) + ')</summary><div id="' + esc(id) + '-scroll" class="lssstat-action-log-scroll" tabindex="0" aria-label="' + esc(label) + ' – scrollbare Einträge">' + entries.map((entry) => '<div class="lssstat-action-log-entry">' + renderLogEntry(entry) + "</div>").join("") + "</div></details>";
+  }
+  function createLogState() {
+    const saved = /* @__PURE__ */ new Map();
+    function capture(root) {
+      for (const details of root.querySelectorAll(".lssstat-action-log")) {
+        const scroll = details.querySelector(".lssstat-action-log-scroll");
+        const generation = details.dataset.logGeneration;
+        const prev = saved.get(details.id);
+        const same = prev?.generation === generation;
+        let top = same ? prev.top : null, left = same ? prev.left : 0;
+        if (details.open && scroll?.clientHeight) {
+          const atBottom = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 2;
+          top = atBottom ? null : scroll.scrollTop;
+          left = scroll.scrollLeft;
+        }
+        saved.set(details.id, { generation, open: details.open, top, left });
+      }
+    }
+    function restore(root) {
+      for (const details of root.querySelectorAll(".lssstat-action-log")) {
+        const scroll = details.querySelector(".lssstat-action-log-scroll");
+        const prev = saved.get(details.id);
+        const same = prev?.generation === details.dataset.logGeneration;
+        if (same) details.open = prev.open;
+        let top = same ? prev.top : null, left = same ? prev.left : 0;
+        const apply = () => {
+          if (details.open && scroll?.clientHeight) {
+            scroll.scrollTop = top ?? scroll.scrollHeight;
+            scroll.scrollLeft = left;
+          }
+        };
+        details.addEventListener("toggle", () => {
+          if (details.isConnected && details.open) apply();
+        });
+        scroll?.addEventListener("scroll", () => {
+          if (!details.open || !scroll.clientHeight) return;
+          top = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 2 ? null : scroll.scrollTop;
+          left = scroll.scrollLeft;
+        });
+        apply();
+      }
+    }
+    return { capture, restore };
   }
 
   // src/modules/personnel-verification.js
@@ -2887,8 +2979,7 @@
     let preview = null, previewPage = 0, advancedOpen = false;
     const canExecute = (r) => executable(r, saved.allowPartial);
     const skipBlocked = () => saved.skipBlocked !== false;
-    let executing = false, activeVehicle = "", executionMessage = "", executionLog = [], executionProgress = null, executionLogOpen = false;
-    let executionLogScrollTop = null, executionLogScrollLeft = 0;
+    let executing = false, activeVehicle = "", executionMessage = "", executionLog = [], executionProgress = null, executionLogGeneration = 0;
     let settingsOpen = false, center = "all", type2 = "all", status = "needs", message = "";
     const busy = () => state.loading || state.writing;
     const readPref = (id) => draft.types[id] ?? {};
@@ -2983,10 +3074,9 @@
       const shown = rows.filter(visible);
       const sorting = tableSorting(state, "personnel-assignment");
       const { items, pageCtl } = pageRows(sorting.rows(shown));
-      const centers = d.centers.slice().sort((a, b) => a.name.localeCompare(b.name, "de")).map((c) => [c.id, c.name]);
-      return `<h3>Personalzuweisung</h3><div class="notice">Leitstelle und Fahrzeugtyp auswählen, dann „Personal zuweisen“. Nach Bestätigung prüft und bearbeitet das Dashboard jede Wache direkt. Für eine vollständige Vorschau „Zuweisungsplan erstellen“ wählen.</div>
+      return `<h3>Personalzuweisung</h3><div class="notice">Leitstellenbereich und Fahrzeugtyp auswählen, dann „Personal zuweisen“. Nach Bestätigung prüft und bearbeitet das Dashboard jede Wache direkt. Für eine vollständige Vorschau „Zuweisungsplan erstellen“ wählen.</div>
             ${settings(types)}${message ? `<div class="notice">${esc(message)}</div>` : ""}
-            <div class="toolbar" style="margin:12px 0"><label>Leitstellenbereich: ${personnelSelect("lssstat-assignment-center", center, [["all", "Alle Leitstellen"], ...centers])}</label>
+            <div class="toolbar" style="margin:12px 0">${centerFilter("lssstat-assignment-center", center, d.centers)}
             <label>Fahrzeugtyp: ${personnelSelect("lssstat-assignment-type", type2, [["all", "Alle Fahrzeugtypen"], ...filterTypes.map((t) => [t.id, t.name])])}</label>
             <label>Anzeigen: ${personnelSelect("lssstat-assignment-status", status, [["needs", "Handlungsbedarf"], ["all", "Alle Fahrzeuge"], ...Object.entries(labels)])}</label></div>
             <div class="toolbar" style="margin:12px 0">
@@ -2995,7 +3085,7 @@
                 ${checking ? `<button id="lssstat-assignment-verify-stop" ${cancelCheck || state.stopWrite ? "disabled" : ""}>${cancelCheck || state.stopWrite ? "Abbruch angefordert" : "Abbrechen"}</button>` : ""}
             </div>
             ${checking && (cancelCheck || state.stopWrite) ? `<div class="notice" role="status">${executing && activeVehicle ? `Abbruch angefordert – aktuelles Fahrzeug wird noch fertiggestellt: ${esc(activeVehicle)}` : "Abbruch angefordert – keine weiteren Fahrzeuge werden gestartet."}</div>` : ""}
-            <div class="muted">Aktionen gelten für Leitstelle, Fahrzeugtyp und Suche, unabhängig von Tabellenstatus und Seite. ${saved.skipFull !== false ? "Schnellmodus: laut API/Cache volle Fahrzeuge können übersprungen werden." : "Alle berücksichtigten Fahrzeuge werden einzeln geprüft."}</div>
+            <div class="muted">Aktionen gelten für Leitstellenbereich, Fahrzeugtyp und Suche, unabhängig von Tabellenstatus und Seite. ${saved.skipFull !== false ? "Schnellmodus: laut API/Cache volle Fahrzeuge können übersprungen werden." : "Alle berücksichtigten Fahrzeuge werden einzeln geprüft."}</div>
             <details id="lssstat-assignment-advanced" ${advancedOpen ? "open" : ""}><summary>Erweiterte Funktionen <span style="font-size:.9em;font-weight:400;margin-left:10px"><span aria-hidden="true" style="color:#d97706">⚠</span> <strong>Hinweis:</strong> API-bedingt sind fehlerhafte Besetzungsanzeigen möglich. Vor jeder Personalzuweisung werden die Daten automatisch überprüft.</span></summary>
                 <div class="toolbar"><button id="lssstat-assignment-verify" ${busy() ? "disabled" : ""}>Noch nicht einzeln geprüfte Fahrzeuge prüfen</button>
                 <button id="lssstat-assignment-verify-all" ${busy() ? "disabled" : ""}>Alle im Filter einzeln prüfen</button>
@@ -3006,7 +3096,7 @@
             ${checkMessage ? `<div class="notice">${esc(checkMessage)}</div>` : ""}
             ${checkErrors.length ? `<details><summary>Prüfprotokoll (${checkErrors.length} letzte Fehler)</summary><pre>${esc(checkErrors.join("\n"))}</pre></details>` : ""}
             ${executionMessage ? `<div class="notice" role="status">${esc(executionMessage)}${executionProgress ? `<div><progress aria-label="${executionProgress.unit === "buildings" ? "Bearbeitete Wachen" : "Bestätigte Personalzuweisungen"}" value="${executionProgress.done}" max="${executionProgress.total}" style="width:100%"></progress></div>` : ""}</div>` : ""}
-            ${executionLog.length ? `<details id="lssstat-assignment-execution-log" ${executionLogOpen ? "open" : ""}><summary>Zuweisungsprotokoll (letzte ${executionLog.length} Einträge)</summary><pre id="lssstat-assignment-execution-log-scroll" tabindex="0" aria-label="Zuweisungsprotokoll – scrollbare Einträge" style="box-sizing:content-box;max-height:15em;line-height:1.5;overflow:auto;white-space:pre;">${esc(executionLog.join("\n"))}</pre></details>` : ""}
+            ${renderActionLog({ id: "lssstat-assignment-execution-log", generation: executionLogGeneration, entries: executionLog, label: "Zuweisungsprotokoll", defaultOpen: true })}
             ${previewView()}
             <div class="notice">Fahrzeuge: <b>${fmt(rows.length)}</b> · ${Object.entries(labels).map(([k, label]) => `${label}: <b>${fmt(counts[k])}</b>`).join(" · ")}</div>
             ${table([["Fahrzeug"], ["Fahrzeugtyp"], ["Wache"], ["Ist", true], ["Soll", true], ["Status"]], items.map((r) => `<tr>
@@ -3045,8 +3135,12 @@
       checkErrors = [];
       state.writing = true;
       state.stopWrite = false;
+      const batch = state.batchProgress = { label: planning ? "Personal – Zuweisungsplan" : "Personal – Prüfung", total: groups.size, changed: 0, skipped: 0, errors: 0, phase: "running", startedAt: Date.now(), unit: "Wachen" };
       let done = 0, resolved = 0, ambiguous = 0, failures = 0, lastError = "", lastRender = 0;
       const report = () => {
+        batch.changed = done - failures;
+        batch.errors = failures;
+        batch.detail = fmt(resolved) + " Fahrzeuge verifiziert · " + fmt(ambiguous) + " nicht eindeutig";
         checkMessage = `${done}/${groups.size} Wachen · ${resolved} Fahrzeuge verifiziert · ${ambiguous} nicht eindeutig · ${failures} Wachen fehlgeschlagen${lastError ? " · Letzter Fehler: " + lastError : ""}`;
       };
       try {
@@ -3116,6 +3210,7 @@
           preview.partial = cancelCheck || state.stopWrite || done < groups.size || !skipBlocked() && failures > 0 || state.data !== d || state.search !== selectedSearch;
           preview.at = Date.now();
         }
+        batch.phase = done < groups.size || cancelCheck || state.stopWrite ? "aborted" : failures ? "error" : "done";
         checking = false;
         cancelCheck = false;
         state.writing = false;
@@ -3206,9 +3301,8 @@
       state.writing = true;
       state.stopWrite = false;
       executionLog = [];
-      executionLogOpen = true;
-      executionLogScrollTop = null;
-      executionLogScrollLeft = 0;
+      executionLogGeneration++;
+      const batch = state.batchProgress = { label: "Personalzuweisung", total: activeGroups.length, changed: 0, skipped: 0, errors: 0, phase: "running", startedAt: Date.now(), unit: "Wachen" };
       let confirmed = 0, removed = 0, finished = 0, partialFinished = 0, skipped = 0, fatal = "", lastRender = 0;
       let processedBuildings = 0, currentBuilding = "", stage = "";
       const reservedPeople = /* @__PURE__ */ new Set();
@@ -3221,11 +3315,12 @@
           render();
         }
       };
-      const log = (text) => {
-        executionLog.push(text);
-        if (executionLog.length > 200) executionLog.shift();
+      const log = (text, vehicleId = null) => {
+        executionLog.push(vehicleId === null ? text : { text, vehicleId: String(vehicleId) });
       };
       const progress = () => {
+        batch.changed = processedBuildings;
+        batch.detail = fmt(confirmed) + " Personaländerungen bestätigt · " + fmt(skipped) + " Fahrzeuge übersprungen";
         executionProgress = direct ? { done: processedBuildings, total: activeGroups.length, unit: "buildings" } : { done: confirmed, total };
         const prefix = direct ? `${processedBuildings}/${activeGroups.length} Wachen bearbeitet · ${confirmed} Änderungen bestätigt (${removed} Bindungen gelöst)` : `${confirmed}/${total} Änderungen bestätigt (${removed} Bindungen gelöst)`;
         executionMessage = `${prefix} · ${finished} Fahrzeuge vollständig · ${partialFinished} teilweise · ${skipped} Fahrzeuge bei Ausführung übersprungen · ${notExecuted} nicht ausführbar (${shortageCount} mit Personalmangel, ${blockedCount} blockiert)${direct && currentBuilding ? " · " + stage + ": " + currentBuilding : ""}${fatal ? " · " + fatal : ""}`;
@@ -3269,7 +3364,7 @@
               const eligible = directBuildingTargets(plans, saved, reservedPeople);
               for (const p of plans.filter((p2) => !canExecute(p2) && ["shortage", "blocked"].includes(p2.status))) {
                 notExecuted++;
-                log(`${p.name} #${p.id}: ${p.reason} – übersprungen`);
+                log(`${p.name} #${p.id}: ${p.reason} – übersprungen`, p.id);
               }
               targetRows = rows.filter((r) => eligible.has(String(r.v.id)));
             } else if (!skipBlocked() && targetRows.some((r) => !sameApprovedPlan(approvedById.get(String(r.v.id)), fresh.get(String(r.v.id)), saved.allowPartial))) throw Object.assign(Error("Zuweisungsplan seit Vorschau geändert – neuen Plan erstellen"), { stopVerification: true });
@@ -3298,7 +3393,7 @@
             const id = String(r.v.id), p = direct ? fresh.get(id) : approvedById.get(id);
             if (!direct && !sameApprovedPlan(p, fresh.get(id), saved.allowPartial)) {
               skipped++;
-              log(`${r.v.name} #${id}: Plan geändert – übersprungen`);
+              log(`${r.v.name} #${id}: Plan geändert – übersprungen`, id);
               progress();
               renderProgress();
               continue;
@@ -3314,7 +3409,7 @@
                   confirmed++;
                   if (wasRemoved) removed++;
                   cacheCount(r, count);
-                  log(`${r.v.name} #${id}: Personal ${personId} ${wasRemoved ? "gelöst" : "zugewiesen"} (${count}/${p.target})`);
+                  log(`${r.v.name} #${id}: Personal ${personId} ${wasRemoved ? "gelöst" : "zugewiesen"} (${count}/${p.target})`, id);
                   progress();
                   renderProgress();
                 },
@@ -3335,7 +3430,7 @@
               }
               const scope2 = executionFailureScope(e, skipBlocked());
               const detail = `${r.v.name} #${id}: ${e.message}`;
-              log(detail);
+              log(detail, id);
               skipped++;
               if (scope2 === "all") {
                 fatal = detail;
@@ -3379,6 +3474,7 @@
         progress();
         executionMessage += fatal ? " · Ausführung gestoppt" : stopped ? " · Abgebrochen" : " · Fertig";
         executionMessage += " · Weitere Aktionen sind direkt möglich. Nur bei geändertem Fahrzeugbestand Daten neu laden.";
+        batch.phase = fatal ? "error" : stopped ? "aborted" : "done";
         preview = null;
         previewPage = 0;
         executing = false;
@@ -3435,25 +3531,6 @@
         const el = $("#lssstat-assignment-" + id);
         if (el) el.disabled = true;
       }
-      const logDetails = $("#lssstat-assignment-execution-log");
-      const logScroll = $("#lssstat-assignment-execution-log-scroll");
-      const restoreLogScroll = () => {
-        if (!logDetails?.open || !logScroll?.clientHeight) return;
-        logScroll.scrollTop = executionLogScrollTop ?? logScroll.scrollHeight;
-        logScroll.scrollLeft = executionLogScrollLeft;
-      };
-      logDetails?.addEventListener("toggle", (e) => {
-        if (!e.currentTarget.isConnected) return;
-        executionLogOpen = e.currentTarget.open;
-        if (executionLogOpen) restoreLogScroll();
-      });
-      logScroll?.addEventListener("scroll", () => {
-        if (!logScroll.isConnected || !logDetails?.open || !logScroll.clientHeight) return;
-        const atBottom = logScroll.scrollHeight - logScroll.clientHeight - logScroll.scrollTop <= 2;
-        executionLogScrollTop = atBottom ? null : logScroll.scrollTop;
-        executionLogScrollLeft = logScroll.scrollLeft;
-      });
-      restoreLogScroll();
       $("#lssstat-assignment-settings")?.addEventListener("toggle", (e) => {
         if (e.currentTarget.isConnected) settingsOpen = e.currentTarget.open;
       });
@@ -3638,20 +3715,20 @@
       candidates: row.allowed.flatMap((type2) => candidatePool.get(`${row.v.buildingId}:${type2}`) || [])
     }));
     requests.sort((a, b) => a.candidates.length - b.candidates.length || a.row.v.id.localeCompare(b.row.v.id, "de", { numeric: true }));
-    function match(request2, seen) {
-      for (const id of request2.candidates) {
+    function match(request3, seen) {
+      for (const id of request3.candidates) {
         if (seen.has(id)) continue;
         seen.add(id);
         const previous = assigned.get(id);
         if (!previous || match(previous, seen)) {
-          assigned.set(id, request2);
+          assigned.set(id, request3);
           return true;
         }
       }
       return false;
     }
-    for (const request2 of requests) match(request2, /* @__PURE__ */ new Set());
-    for (const [tow, request2] of assigned) request2.row.proposal = { random: false, tow };
+    for (const request3 of requests) match(request3, /* @__PURE__ */ new Set());
+    for (const [tow, request3] of assigned) request3.row.proposal = { random: false, tow };
     for (const { row } of requests) if (!row.proposal) row.noTow = true;
     return { ...catalog, rows };
   }
@@ -3820,7 +3897,7 @@
                 <div class="personnel-defaults-footer"><button id="lssstat-trailer-save" class="primary" ${lock}>Standardwerte speichern</button></div></div>
             </details>
             <div class="toolbar" style="margin:12px 0">
-                <label>Leitstelle: ${personnelSelect("lssstat-trailer-center", trailerUI.center, [["all", "Alle Leitstellen"], ...state.data.centers.map((c) => [c.id, c.name]).sort((a, b) => a[1].localeCompare(b[1], "de"))])}</label>
+                ${centerFilter("lssstat-trailer-center", trailerUI.center, state.data.centers)}
                 <label>Anhängertyp: ${personnelSelect("lssstat-trailer-type", trailerUI.type, [["all", "Alle Anhänger"], ...analysis.groups.map((g) => [g.key, `${g.org} – ${g.type}`])])}</label>
                 <label>Status: ${personnelSelect("lssstat-trailer-status", trailerUI.status, [["all", "Alle"], ...Object.entries(trailerStatus)])}</label>
             </div>
@@ -4180,7 +4257,9 @@
         changed: 0,
         skipped: 0,
         errors: 0,
-        phase: "preparing"
+        phase: "preparing",
+        startedAt: Date.now(),
+        unit: "Aktionen"
       };
       let current;
       let executing = false;
@@ -4255,6 +4334,1026 @@
     }, isBlocked, stop, runBatch, runSingle };
   }
 
+  // src/modules/expansion.js
+  var validAmount = (n) => Number.isSafeInteger(n) && n >= 0;
+  var validId2 = (id) => /^[1-9]\d*$/.test(String(id));
+  function creditAmount(value) {
+    if (typeof value === "string" && /^\d+$/.test(value)) value = Number(value);
+    if (!validAmount(value)) throw Error("Ungültiger Creditbetrag");
+    return value;
+  }
+  function normalizeTarget(value, max) {
+    return validAmount(value) && validAmount(max) && value <= max ? value : null;
+  }
+  function categoryOf(station, meta) {
+    const id = effectiveBuildingType(station);
+    const m = meta?.[id];
+    const max = station.maxLevel;
+    if (!validAmount(max) || max <= 0 || max > 100 || m?.maxLevel !== max) return null;
+    if (station.small && !["18", "19", "20"].includes(id)) return null;
+    const prices = m?.levelPrices?.credits;
+    return {
+      id,
+      name: m.caption || effectiveBuildingName(station),
+      max,
+      prices: Array.isArray(prices) && prices.length >= max && Array.from({ length: max }, (_, i) => prices[i]).every((n) => validAmount(n) && n > 0) ? prices.slice(0, max) : null
+    };
+  }
+  function expansionCost(category, from, to) {
+    if (!category || normalizeTarget(from, category.max) === null || normalizeTarget(to, category.max) === null) return null;
+    if (from >= to) return 0;
+    if (!category.prices) return null;
+    const sum = category.prices.slice(from, to).reduce((a, b) => a + b, 0);
+    return validAmount(sum) ? sum : null;
+  }
+  function expansionRow(station, meta, target) {
+    const category = categoryOf(station, meta);
+    if (!category) return null;
+    const normalized2 = normalizeTarget(target, category.max);
+    const cost = expansionCost(category, station.level, normalized2);
+    return {
+      ...station,
+      category,
+      categoryName: category.name,
+      target: normalized2,
+      cost,
+      missing: normalized2 === null || !validAmount(station.level) ? null : Math.max(0, normalized2 - station.level),
+      status: normalized2 === null ? "Ignoriert" : cost === null ? "Daten unklar" : cost === 0 ? "Soll erfüllt" : "Ausbau möglich"
+    };
+  }
+  function matchesExpansionStatus(row, status) {
+    if (status === "all") return true;
+    if (status === "ignored") return row.target === null;
+    if (normalizeTarget(row.target, row.maxLevel) === null || normalizeTarget(row.level, row.maxLevel) === null) return false;
+    return status === "fulfilled" ? row.level >= row.target : status === "abweichend" ? row.level < row.target : false;
+  }
+  function createExpansionPlan(rows) {
+    const items = [], ids = /* @__PURE__ */ new Set();
+    let total = 0;
+    for (const row of rows) {
+      if (!validId2(row.id) || ids.has(String(row.id))) throw Error("Ungültige oder doppelte Wache");
+      ids.add(String(row.id));
+      if (row.status !== "Ausbau möglich" || !row.category) continue;
+      const cost = expansionCost(row.category, row.level, row.target);
+      if (!validAmount(cost) || cost <= 0 || cost !== row.cost) throw Error("Ungültiger Ausbaupreis");
+      total += cost;
+      if (!validAmount(total)) throw Error("Kaufbudget zu groß");
+      items.push(Object.freeze({
+        id: String(row.id),
+        name: row.name,
+        center: String(row.center),
+        categoryId: row.category.id,
+        from: row.level,
+        target: row.target,
+        cost,
+        category: Object.freeze({ ...row.category, prices: Object.freeze([...row.category.prices]) })
+      }));
+    }
+    return Object.freeze({ items: Object.freeze(items), total });
+  }
+  function canAfford(balance, cost, reserve = 0) {
+    return validAmount(balance) && validAmount(cost) && validAmount(reserve) && balance >= reserve && cost <= balance - reserve;
+  }
+  function liveLevel(raw, item) {
+    if (String(raw?.id) !== item.id || raw?.building_type == null || String(raw.leitstelle_building_id ?? "ohne") !== item.center || !validAmount(raw.level)) throw Error("Wachendaten nicht eindeutig oder geändert");
+    const typeId = String(raw.building_type);
+    if (["0", "2", "6"].includes(typeId) && typeof raw.small_building !== "boolean") throw Error("Wachengröße unklar");
+    const effective = effectiveBuildingType({ typeId, small: raw.small_building === true || ["18", "19", "20"].includes(typeId) });
+    if (effective !== item.categoryId || raw.level > item.category.max) throw Error("Wachenkategorie geändert");
+    return raw.level;
+  }
+  async function executeCreditPurchase({ cost, reserve, budget, readCredits, purchase, verify, stopped = () => false }) {
+    if (!validAmount(cost) || cost <= 0 || !validAmount(reserve) || !validAmount(budget.remaining))
+      throw Error("Ungültiger Kaufplan");
+    const available = Math.min(creditAmount(await readCredits()), budget.remaining);
+    if (stopped()) return { status: "aborted" };
+    if (!canAfford(available, cost, reserve)) return { status: "insufficient", available };
+    await purchase();
+    if (await verify() !== true) throw Error("Kauf nicht eindeutig bestätigt; kein erneuter Kaufversuch");
+    budget.remaining = available - cost;
+    return { status: "confirmed", remaining: budget.remaining };
+  }
+
+  // src/modules/purchase.js
+  var vehicleAllowed = (meta, type2, category) => Array.isArray(meta?.[type2]?.possibleBuildings) && meta[type2].possibleBuildings.some((id) => String(id) === String(category)) && validAmount(meta[type2].credits) && meta[type2].credits > 0;
+  function vehicleCatalog(meta, category) {
+    return Object.entries(meta ?? {}).filter(([id]) => /^\d+$/.test(id) && vehicleAllowed(meta, id, category)).map(([id, v]) => ({ id, name: v.caption, cost: v.credits })).sort((a, b) => a.name.localeCompare(b.name, "de", { numeric: true }));
+  }
+  function validateCart(cart, meta) {
+    if (!cart || typeof cart.id !== "string" || !cart.name?.trim() || !/^\d+$/.test(cart.category) || !cart.items || typeof cart.items !== "object") return false;
+    const items = Object.entries(cart.items);
+    return items.length > 0 && items.every(([id, n]) => /^\d+$/.test(id) && Number.isSafeInteger(n) && n > 0 && n <= 100 && vehicleAllowed(meta, id, cart.category));
+  }
+  function missingVehicles(cart, vehicles, meta) {
+    if (!validateCart(cart, meta)) throw Error("Warenkorb ungültig oder inkompatibel");
+    const counts = /* @__PURE__ */ new Map();
+    for (const v of vehicles) {
+      const id = String(v.typeId ?? v.vehicle_type);
+      counts.set(id, (counts.get(id) || 0) + 1);
+    }
+    return Object.entries(cart.items).map(([id, target]) => ({ id, target, have: counts.get(id) || 0, missing: Math.max(0, target - (counts.get(id) || 0)), cost: meta[id].credits, name: meta[id].caption }));
+  }
+  function regularCapacity(station, buildingMeta, vehicles) {
+    const type2 = effectiveBuildingType(station), m = buildingMeta?.[type2];
+    if (!["0", "2", "6", "18", "19", "20"].includes(type2) || station.extBought !== 0 || !validAmount(m?.startParkingLots) || !validAmount(station.level) || (m.startParkingLotReservations?.length ?? 0) > 0 || !Array.isArray(vehicles)) return null;
+    const total = m.startParkingLots + station.level;
+    return validAmount(total) && vehicles.length <= total ? total - vehicles.length : null;
+  }
+  function purchaseRow(station, cart, data, allowExpand) {
+    const category = effectiveBuildingType(station), vehicles = data.vehiclesByBuilding.get(station.id) || [];
+    const empty = { ...station, categoryName: data.buildingMeta?.[category]?.caption ?? station.type, centerName: data.centerById.get(station.center)?.name ?? station.center, cart, missingCount: 0, free: null, total: null, items: [], status: "Ignoriert" };
+    if (!cart) return empty;
+    if (cart.category !== category || !validateCart(cart, data.vehicleMeta)) return { ...empty, status: "Warenkorb ungültig" };
+    const items = missingVehicles(cart, vehicles, data.vehicleMeta).filter((x) => x.missing > 0);
+    const missingCount = items.reduce((n, x) => n + x.missing, 0), free = regularCapacity(station, data.buildingMeta, vehicles);
+    const vehicleCost = items.reduce((n, x) => n + x.missing * x.cost, 0);
+    let status = missingCount ? "Live-Prüfung nötig" : "Soll erfüllt", target = null, extra = 0;
+    if (missingCount && free !== null) {
+      status = free >= missingCount ? "Kauf möglich" : "Ausbau nötig";
+      if (free < missingCount && allowExpand) {
+        const cat = categoryOf(station, data.buildingMeta), level = station.level + missingCount - free;
+        const special = items.some((x) => data.vehicleMeta[x.id].isTrailer === true || (data.buildingMeta?.[category]?.extensions ?? []).some((e) => e?.unlocksVehicleTypes?.some((t) => String(t) === x.id)));
+        const price = expansionCost(cat, station.level, level);
+        if (!special && price !== null && price > 0) {
+          target = level;
+          extra = price;
+          status = "Ausbau + Kauf";
+        }
+      }
+      if (free < missingCount && target === null) status = "Platzmangel – übersprungen";
+    }
+    const total = vehicleCost + extra;
+    if (!validAmount(total)) return { ...empty, status: "Kosten unklar" };
+    return { ...empty, items, missingCount, free, total, status, target, extra, vehicleCost, categoryId: category };
+  }
+  function purchaseReady(row) {
+    return ["Kauf möglich", "Live-Prüfung nötig", "Ausbau + Kauf"].includes(row.status);
+  }
+  function assertPurchaseStation(raw, station) {
+    if (String(raw?.id) !== station.id || String(raw.leitstelle_building_id ?? "ohne") !== String(station.center) || raw.building_type == null) throw Error("Wache oder Leitstellenbereich geändert");
+    const typeId = String(raw.building_type);
+    if (["0", "2", "6"].includes(typeId) && typeof raw.small_building !== "boolean") throw Error("Wachengröße unklar");
+    if (effectiveBuildingType({ typeId, small: raw.small_building === true || ["18", "19", "20"].includes(typeId) }) !== station.categoryId) throw Error("Wachenkategorie geändert");
+  }
+  function confirmedVehicle(before, after, stationId, type2) {
+    const old = new Map(before.map((v) => [String(v.id), String(v.vehicle_type)]));
+    if (before.length !== old.size || after.length !== before.length + 1 || new Set(after.map((v) => String(v.id))).size !== after.length) return null;
+    if (after.some((v) => String(v.building_id) !== stationId || old.has(String(v.id)) && old.get(String(v.id)) !== String(v.vehicle_type))) return null;
+    if (before.some((v) => !after.some((x) => String(x.id) === String(v.id)))) return null;
+    const fresh = after.filter((v) => !old.has(String(v.id)));
+    return fresh.length === 1 && String(fresh[0].vehicle_type) === type2 ? fresh[0] : null;
+  }
+
+  // src/core/purchase-api.js
+  async function request2(path, accept, method = "GET") {
+    const response = await fetch(path, {
+      method,
+      credentials: "same-origin",
+      cache: "no-store",
+      redirect: "follow",
+      signal: AbortSignal.timeout(3e4),
+      headers: { Accept: accept }
+    });
+    if (!response.ok || new URL(response.url, location.origin).origin !== location.origin || /\/(?:users\/)?sign_in(?:\/|$)/.test(new URL(response.url, location.origin).pathname))
+      throw Error("Kaufanfrage fehlgeschlagen: HTTP " + response.status);
+    return response;
+  }
+  function parsePurchaseCredits(data) {
+    if (!data || !Object.hasOwn(data, "credits_user_current"))
+      throw Error("Creditbestand fehlt in /api/userinfo (credits_user_current)");
+    return creditAmount(data.credits_user_current);
+  }
+  async function readPurchaseCredits() {
+    const data = await (await request2("/api/userinfo", "application/json")).json();
+    return parsePurchaseCredits(data);
+  }
+  var readPurchaseBuilding = personnelServerBuilding;
+  function levelPurchasePath(id, target) {
+    if (!/^[1-9]\d*$/.test(String(id)) || !Number.isSafeInteger(target) || target < 1 || target > 100)
+      throw Error("Ungültige Ausbaustufe");
+    return "/buildings/" + id + "/expand_do/credits?level=" + (target - 1);
+  }
+  function parseLevelQuote(doc, id, target, origin) {
+    const path = levelPurchasePath(id, target);
+    const links = [...doc.querySelectorAll("a[href]")].filter((a) => {
+      try {
+        const u = new URL(a.getAttribute("href"), origin);
+        return u.origin === origin && u.pathname + u.search === path && !u.hash && !a.matches('.disabled,[disabled],[aria-disabled="true"]') && (!a.getAttribute("data-method") || a.getAttribute("data-method").toLowerCase() === "get");
+      } catch {
+        return false;
+      }
+    });
+    if (links.length !== 1) throw Error("Credit-Ausbauangebot nicht eindeutig gefunden");
+    return { path, cost: parseCreditLinkText(links[0].textContent) };
+  }
+  function parseCreditLinkText(text) {
+    const label = text.trim().replace(/\s+/g, " ");
+    const amount = "(\\d{1,3}(?:\\.\\d{3})+|\\d{1,3}(?: \\d{3})+|\\d+)";
+    const match = label.match(new RegExp("^(?:Credits?\\s*:?\\s*)?" + amount + "(?:\\s+Credits?)?$", "i")) || label.match(new RegExp("^(?:Ausbauen|Ausbau|Kaufen|Erweitern)(?:\\s+für)?\\s*[:–-]?\\s*(?:\\(\\s*" + amount + "\\s+Credits?\\s*\\)|" + amount + "\\s+Credits?)$", "i"));
+    if (!match) throw Error("Creditpreis im Ausbauangebot nicht eindeutig. Linktext: " + JSON.stringify(label.slice(0, 200)));
+    return creditAmount((match[1] ?? match[2]).replace(/[. ]/g, ""));
+  }
+  async function readLevelQuote(id, target) {
+    levelPurchasePath(id, target);
+    const response = await request2("/buildings/" + id + "/expand", "text/html");
+    if (new URL(response.url, location.origin).pathname !== "/buildings/" + id + "/expand")
+      throw Error("Ausbauseite nicht eindeutig");
+    const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+    return parseLevelQuote(doc, id, target, location.origin);
+  }
+  async function requestLevelPurchase(quote, id, target) {
+    if (quote?.path !== levelPurchasePath(id, target) || !Number.isSafeInteger(quote.cost) || quote.cost <= 0)
+      throw Error("Nicht zugelassenes Credit-Kaufangebot");
+    await request2(quote.path, "text/html");
+  }
+  function vehiclePurchasePath(id, type2) {
+    if (!/^[1-9]\d*$/.test(String(id)) || !/^\d+$/.test(String(type2))) throw Error("Ungültige Fahrzeug- oder Wachen-ID");
+    return "/buildings/" + id + "/vehicle/" + id + "/" + type2 + "/credits?building=" + id;
+  }
+  function validVehiclePurchasePath(path, id, type2) {
+    const expected = vehiclePurchasePath(id, type2);
+    return path === expected || path === expected + "&return_tab=specialized_groups";
+  }
+  function vehicleOfferDiagnostic(doc, id, type2, origin) {
+    const expected = vehiclePurchasePath(id, type2);
+    const candidates = [...doc.querySelectorAll("a[href]")].filter((a) => {
+      try {
+        const u = new URL(a.getAttribute("href"), origin);
+        return u.origin === origin && u.pathname === expected.split("?")[0];
+      } catch {
+        return false;
+      }
+    });
+    if (!candidates.length) return "Kein Credit-Link für Fahrzeugtyp " + type2 + " im Markt";
+    return candidates.slice(0, 3).map((a) => {
+      const u = new URL(a.getAttribute("href"), origin);
+      const disabled = a.matches('.disabled,[disabled],[aria-disabled="true"]');
+      const ancestor = Boolean(a.closest?.('.disabled,[aria-disabled="true"]'));
+      const title = a.getAttribute("title") || a.getAttribute("data-original-title") || "";
+      return "Link " + u.pathname + u.search + " · Button " + (disabled ? "gesperrt" : "aktiv") + (ancestor ? " · übergeordnetes Element gesperrt" : "") + " · " + (a.textContent || "").trim().replace(/\s+/g, " ").slice(0, 120) + (title ? " · " + title.slice(0, 160) : "");
+    }).join(" | ");
+  }
+  function parseVehicleQuote(doc, id, type2, origin) {
+    vehiclePurchasePath(id, type2);
+    const links = [...doc.querySelectorAll("a[href]")].filter((a) => {
+      try {
+        const u2 = new URL(a.getAttribute("href"), origin);
+        return u2.origin === origin && !u2.username && !u2.password && validVehiclePurchasePath(u2.pathname + u2.search, id, type2) && !u2.hash && !a.matches('.disabled,[disabled],[aria-disabled="true"]') && !a.closest?.('.disabled,[aria-disabled="true"]') && (!a.getAttribute("data-method") || a.getAttribute("data-method").toLowerCase() === "get");
+      } catch {
+        return false;
+      }
+    });
+    if (!links.length) return null;
+    if (links.length !== 1) throw Error("Fahrzeugangebot nicht eindeutig");
+    const u = new URL(links[0].getAttribute("href"), origin);
+    return { path: u.pathname + u.search, cost: parseCreditLinkText(links[0].textContent) };
+  }
+  async function readVehicleMarket(id) {
+    if (!/^[1-9]\d*$/.test(String(id))) throw Error("Ungültige Wache");
+    const path = "/buildings/" + id + "/vehicles/new";
+    const response = await request2(path, "text/html");
+    if (new URL(response.url, location.origin).pathname !== path) throw Error("Fahrzeugmarkt nicht eindeutig erreichbar");
+    return new DOMParser().parseFromString(await response.text(), "text/html");
+  }
+  async function requestVehiclePurchase(quote, id, type2) {
+    if (!validVehiclePurchasePath(quote?.path, id, type2) || !Number.isSafeInteger(quote.cost) || quote.cost <= 0) throw Error("Nicht zugelassenes Fahrzeugangebot");
+    await request2(quote.path, "text/html");
+  }
+  function smallUpgradePath(id) {
+    if (!/^[1-9]\d*$/.test(String(id))) throw Error("Ungültige Wachen-ID");
+    return "/buildings/" + id + "/small_expand";
+  }
+  function parseSmallUpgrade(doc, id, origin, now = Date.now()) {
+    const path = smallUpgradePath(id);
+    const alerts = [...doc.querySelectorAll(".alert")].filter((a) => {
+      const text2 = (a.textContent ?? "").replace(/\s+/g, " ");
+      return /Es handelt sich um eine kleine /i.test(text2) && /Umbau dauert 24 Stunden/i.test(text2);
+    });
+    if (alerts.length !== 1) return { status: "unknown", reason: "Kleinwachen-Umbauhinweis nicht eindeutig" };
+    const alert2 = alerts[0], text = (alert2.textContent ?? "").replace(/\s+/g, " ");
+    const remaining = text.match(/Restzeit:\s*(\d{1,3}:[0-5]\d:[0-5]\d)\b/i);
+    const links = [...alert2.querySelectorAll("a[href]")].filter((a) => {
+      try {
+        const u = new URL(a.getAttribute("href"), origin);
+        return u.origin === origin && !u.username && !u.password && u.pathname === path && !u.search && !u.hash && a.getAttribute("data-method")?.toLowerCase() === "post" && !a.matches('.disabled,[disabled],[aria-disabled="true"]') && !a.closest?.('.disabled,[aria-disabled="true"]') && /^Gebäude umbauen\s*\(\s*(?:\d{1,3}(?:\.\d{3})+|\d{1,3}(?: \d{3})+|\d+)\s+Credits\s*\)$/i.test(a.textContent.trim().replace(/\s+/g, " "));
+      } catch {
+        return false;
+      }
+    });
+    const timers = [...text.matchAll(/registerExtensionTimer\s*\(\s*["']extension_countdown_-200["']\s*,\s*["']extension_countdown_-200["']\s*,\s*(\d{13})\s*\)/g)];
+    const timer = timers.length === 1 ? Number(timers[0][1]) : null;
+    const validTimer = Number.isSafeInteger(timer) && timer > 0 && Number.isFinite(now);
+    const pendingHint = /Restzeit:/i.test(text) && /Jetzt fertigstellen/i.test(text) && /Abbrechen/i.test(text);
+    if (pendingHint && !links.length && !/Gebäude umbauen\s*\(\s*[\d.\s]+\s+Credits\s*\)/i.test(text) && timers.length <= 1 && (remaining || validTimer)) {
+      if (remaining) return { status: "pending", remaining: remaining[1] };
+      const seconds = Math.max(0, Math.ceil((timer - now) / 1e3));
+      const duration = [Math.floor(seconds / 3600), Math.floor(seconds % 3600 / 60), seconds % 60].map((n) => String(n).padStart(2, "0")).join(":");
+      return { status: "pending", remaining: duration };
+    }
+    if (/Restzeit:|Jetzt fertigstellen|extension_countdown_-200/i.test(text))
+      return { status: "unknown", reason: "Umbauzustand widersprüchlich (Restzeit: " + (remaining ? "vorhanden" : "leer") + ", Umbau-Timer: " + (validTimer ? "eindeutig" : timers.length ? "mehrdeutig" : "fehlt") + ", Creditangebot: " + links.length + ")" };
+    if (links.length !== 1) return { status: "unknown", reason: "Credit-Umbauangebot nicht eindeutig" };
+    const cost = creditAmount(links[0].textContent.match(/\(\s*([\d. \u00a0\u202f]+)\s+Credits\s*\)/i)[1].replace(/[.\s]/g, ""));
+    const csrf = doc.querySelector('meta[name="csrf-token"]')?.getAttribute("content");
+    if (!cost || !csrf) return { status: "unknown", reason: "Creditpreis oder CSRF-Token fehlt" };
+    return { status: "ready", path, cost, csrf };
+  }
+  async function readSmallUpgrade(id) {
+    smallUpgradePath(id);
+    const path = "/buildings/" + id;
+    const response = await request2(path, "text/html");
+    if (new URL(response.url, location.origin).pathname !== path) throw Error("Gebäudeseite nicht eindeutig erreichbar");
+    return parseSmallUpgrade(new DOMParser().parseFromString(await response.text(), "text/html"), id, location.origin);
+  }
+  async function requestSmallUpgrade(quote, id) {
+    if (quote?.status !== "ready" || quote.path !== smallUpgradePath(id) || !Number.isSafeInteger(quote.cost) || quote.cost <= 0 || typeof quote.csrf !== "string" || !quote.csrf) throw Error("Nicht zugelassenes Credit-Umbauangebot");
+    const response = await fetch(quote.path, {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      redirect: "follow",
+      signal: AbortSignal.timeout(3e4),
+      headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded", "X-CSRF-Token": quote.csrf },
+      body: new URLSearchParams({ _method: "post", authenticity_token: quote.csrf }).toString()
+    });
+    const url = new URL(response.url, location.origin);
+    if (!response.ok || url.origin !== location.origin || /\/(?:users\/)?sign_in(?:\/|$)/.test(url.pathname))
+      throw Error("Umbau-Anfrage fehlgeschlagen: HTTP " + response.status);
+  }
+
+  // src/ui/views/purchase.js
+  var KEY2 = "vehicle_carts_v1";
+  function createPurchaseViews({ state, dataStore, actionManager, pageRows, render }) {
+    const saved = GM_getValue(KEY2, {}) || {};
+    let carts = Array.isArray(saved.carts) ? saved.carts.filter((c) => c && typeof c.id === "string" && typeof c.name === "string" && typeof c.category === "string" && c.items && typeof c.items === "object") : [];
+    let active = Object.assign(/* @__PURE__ */ Object.create(null), saved.active || {});
+    let mode = "buy", center = "all", type2 = "all", status = "all", editCategory = "", editId = "", draft = {}, name2 = "", reserve = 0, balance = null, expand = false, busy = false, message = "", snapshot = null;
+    let purchaseSummary = "";
+    const selected = /* @__PURE__ */ new Set();
+    const disabled = () => busy || actionManager.isBlocked();
+    const lock = () => disabled() ? "disabled" : "";
+    const save = () => GM_setValue(KEY2, { carts, active: { ...active } });
+    const clear = () => {
+      selected.clear();
+      state.page = 0;
+      message = "";
+    };
+    function data() {
+      if (snapshot !== state.data) {
+        snapshot = state.data;
+        clear();
+        balance = null;
+        center = "all";
+        type2 = "all";
+      }
+      return snapshot;
+    }
+    function categories(d) {
+      const ids = [...new Set(d.stations.map(effectiveBuildingType))];
+      return ids.filter((id) => vehicleCatalog(d.vehicleMeta, id).length).map((id) => [id, d.buildingMeta?.[id]?.caption ?? "Gebäudetyp " + id]).sort((a, b) => a[1].localeCompare(b[1], "de"));
+    }
+    function cartFor(id, d) {
+      return carts.find((c) => c.id === active[id] && c.category === id && validateCart(c, d.vehicleMeta)) ?? null;
+    }
+    function rows(d) {
+      const cat = new Set(categories(d).map((x) => x[0]));
+      return d.stations.filter((s) => cat.has(effectiveBuildingType(s)) && (center === "all" || s.center === center) && (type2 === "all" || effectiveBuildingType(s) === type2) && (!state.search || low(s.name).includes(low(state.search)))).map((s) => purchaseRow(s, cartFor(effectiveBuildingType(s), d), d, expand)).filter((r) => status === "all" || (status === "ignored" ? r.status === "Ignoriert" : status === "fulfilled" ? r.status === "Soll erfüllt" : status === "missing" ? r.missingCount > 0 : false));
+    }
+    function select(id, label, value, options) {
+      return filterSelect(id, label, value, options, disabled());
+    }
+    function button(id, label, extra = false) {
+      return '<button id="' + id + '" ' + (disabled() || extra ? "disabled" : "") + ">" + label + "</button>";
+    }
+    function purchaseView() {
+      const d = data(), cats = categories(d);
+      const nav = '<div class="toolbar">' + [["edit", "Warenkorbverwaltung"], ["assign", "Warenkorbzuweisung"], ["buy", "Fahrzeugkauf"]].map(([key2, label]) => '<button data-cart-mode="' + key2 + '" class="' + (mode === key2 ? "primary" : "") + '" ' + lock() + ">" + label + "</button>").join("") + "</div>";
+      const notice = message ? '<div class="notice">' + esc(message) + "</div>" : "";
+      if (mode === "edit") {
+        const catalog = vehicleCatalog(d.vehicleMeta, editCategory);
+        return nav + notice + '<div class="toolbar">' + select("cart-edit", "Warenkorb", editId, [["", "Neuer Warenkorb"], ...carts.map((c) => [c.id, c.name + " · " + (d.buildingMeta[c.category]?.caption ?? c.category)])]) + select("cart-category", "Wachenkategorie", editCategory, [["", "Bitte auswählen"], ...cats]) + '<label>Name: <input id="cart-name" value="' + esc(name2) + '" ' + lock() + "></label></div><p>Soll-Anzahl je Fahrzeugtyp (0 = nicht im Warenkorb). Nur zur Kategorie passende Credit-Fahrzeuge werden angezeigt.</p>" + table([["Fahrzeugtyp"], ["Credits", true], ["Soll", true]], catalog.map((v) => "<tr><td>" + esc(v.name) + '</td><td class="num">' + fmt(v.cost) + '</td><td><input data-cart-count="' + v.id + '" type="number" min="0" max="100" step="1" value="' + (draft[v.id] ?? 0) + '" ' + lock() + "></td></tr>").join("")) + '<div class="toolbar">' + button("cart-save", "Warenkorb speichern", !editCategory) + button("cart-delete", "Warenkorb löschen", !editId) + "</div>";
+      }
+      if (mode === "assign") return nav + notice + "<p>Maximal ein aktiver Warenkorb je Wachenkategorie. Ohne Zuordnung wird nichts gekauft.</p>" + table([["Wachenkategorie"], ["Warenkorb"]], cats.map(([id, label]) => "<tr><td>" + esc(label) + "</td><td>" + select("cart-assign-" + id, "Warenkorb", cartFor(id, d)?.id ?? "", [["", "Kein Warenkorb"], ...carts.filter((c) => c.category === id && validateCart(c, d.vehicleMeta)).map((c) => [c.id, c.name])]) + "</td></tr>").join(""));
+      const sorting = tableSorting(state, "purchase"), all = sorting.rows(rows(d)), chosen2 = all.filter((r) => selected.has(r.id) && purchaseReady(r)), total = chosen2.reduce((n, r) => n + r.total, 0);
+      const { items, pageCtl } = pageRows(all);
+      return nav + notice + '<div class="toolbar">' + centerFilter("cart-center", center, d.centers, disabled()) + select("cart-type", "Wachenkategorie", type2, [["all", "Alle Kategorien"], ...cats]) + select("cart-status", "Anzeigen", status, [["all", "Alle anzeigen"], ["fulfilled", "Soll erfüllt"], ["missing", "Soll abweichend"], ["ignored", "Ignorieren"]]) + '</div><div class="toolbar">' + button("cart-balance", "Creditbestand abrufen") + " Credits: <b>" + esc(balance === null ? "Unbekannt" : fmt(balance)) + '</b> <label>Creditreserve: <input id="cart-reserve" type="number" min="0" step="1" value="' + reserve + '" ' + lock() + '></label><label><input id="cart-expand" type="checkbox" ' + (expand ? "checked" : "") + " " + lock() + '> Fehlende reguläre Ausbaustufen nachkaufen</label></div><div class="toolbar">' + button("cart-all", "Alle gefilterten bearbeitbaren Wachen auswählen") + button("cart-none", "Auswahl aufheben") + (purchaseSummary ? '<span class="lssstat-purchase-summary" role="status">' + esc(purchaseSummary) + "</span>" : "") + '</div><div class="notice">' + fmt(chosen2.length) + " Wachen · " + fmt(chosen2.reduce((n, r) => n + r.missingCount, 0)) + " fehlende Fahrzeuge · bis zu " + fmt(total) + " Credits (davon " + fmt(chosen2.reduce((n, r) => n + (r.extra || 0), 0)) + " Ausbau). Sonderstellplätze: Live-Prüfung; unbekannte oder nicht freigegebene Angebote werden nicht gekauft. " + button("cart-buy", "Kaufplan bestätigen", !chosen2.length || !Number.isSafeInteger(total)) + "</div>" + table([[""], ["Wache"], ["Leitstellenbereich"], ["Wachenkategorie"], ["Warenkorb"], ["Fehlend", true], ["Freie Plätze", true], ["Credits", true], ["Status"]], items.map((r) => '<tr><td><input data-cart-select="' + esc(r.id) + '" type="checkbox" ' + (selected.has(r.id) && purchaseReady(r) ? "checked" : "") + " " + (disabled() || !purchaseReady(r) ? "disabled" : "") + "></td><td>" + hrefB(r) + "</td><td>" + esc(r.centerName) + "</td><td>" + esc(r.categoryName) + "</td><td>" + esc(r.cart?.name ?? "—") + '</td><td class="num">' + r.missingCount + (r.items.length ? "<details><summary>Details</summary>" + r.items.map((x) => "<div>" + esc(x.name) + ": " + x.have + " / " + x.target + "</div>").join("") + "</details>" : "") + '</td><td class="num">' + esc(r.free ?? "Live-Prüfung") + '</td><td class="num">' + (r.total === null ? "—" : fmt(r.total)) + "</td><td>" + esc(r.status) + "</td></tr>").join(""), [], "", sorting) + pageCtl;
+    }
+    function chosen() {
+      return tableSorting(state, "purchase").rows(rows(data())).filter((r) => selected.has(r.id) && purchaseReady(r));
+    }
+    async function readBalance() {
+      if (disabled()) return;
+      busy = true;
+      render();
+      try {
+        balance = await readPurchaseCredits();
+        message = "Creditbestand abgerufen.";
+      } catch (e) {
+        balance = null;
+        message = e.message;
+      } finally {
+        busy = false;
+        render();
+      }
+    }
+    async function buy() {
+      if (disabled()) return;
+      const list = chosen().map((r) => ({ ...r, cart: { ...r.cart, items: { ...r.cart.items } }, items: r.items.map((x) => ({ ...x })) }));
+      const total = list.reduce((n, r) => n + r.total, 0), fixedReserve = reserve;
+      if (!list.length || !Number.isSafeInteger(total)) return;
+      busy = true;
+      render();
+      try {
+        balance = await readPurchaseCredits();
+        if (!canAfford(balance, total, fixedReserve)) {
+          message = "Nicht genügend Credits für den gesamten Kaufplan.";
+          return;
+        }
+        if (!window.confirm(list.length + " Wachen, maximal " + fmt(total) + " Credits. Enthält ggf. " + fmt(list.reduce((n, r) => n + (r.extra || 0), 0)) + " Credits für reguläre Ausbauten. Ausbauten können auch dann bestehen bleiben, wenn ein Fahrzeug später nicht kaufbar ist. Fortfahren?")) return;
+        const budget = { remaining: balance };
+        let bought = 0, expanded = 0, spent = 0;
+        message = "";
+        const updateSummary = () => {
+          purchaseSummary = fmt(bought) + " Fahrzeuge · " + fmt(expanded) + " Ausbauten · " + fmt(spent) + " Credits";
+          if (state.batchProgress?.label === "Fahrzeugbeschaffung" && state.writing) {
+            state.batchProgress.unit = "Wachen";
+            state.batchProgress.detail = purchaseSummary;
+          }
+        };
+        updateSummary();
+        const result = await actionManager.runBatch({ items: list, label: "Fahrzeugbeschaffung", onStart: () => {
+          state.batchProgress.unit = "Wachen";
+          state.batchProgress.detail = purchaseSummary;
+        }, execute: async (r, stopped) => {
+          let changed = false;
+          const d = data();
+          const liveRaw = await readPurchaseBuilding(r.id);
+          assertPurchaseStation(liveRaw, r);
+          let live = await trailerLiveStation(r.id);
+          const local = d.vehiclesByBuilding.get(r.id) || [];
+          if (local.length !== live.length || local.some((v) => !live.some((x) => String(x.id) === v.id && String(x.vehicle_type) === v.typeId))) throw Error(r.name + ": Bestand geändert – bitte Daten neu laden.");
+          if (stopped()) return null;
+          if (r.target !== null) {
+            const st = d.byBuilding.get(r.id), cat = categoryOf(st, d.buildingMeta);
+            if (!Array.isArray(liveRaw.extensions) || liveRaw.extensions.length !== 0 || liveRaw.level !== st.level || regularCapacity(st, d.buildingMeta, live) !== r.free) throw Error("Stellplatzsituation geändert – Ausbau gesperrt");
+            const cost = expansionCost(cat, liveRaw.level, r.target), quote = await readLevelQuote(r.id, r.target);
+            if (cost !== r.extra || quote.cost !== cost) throw Error("Ausbaupreis geändert");
+            const out = await executeCreditPurchase({ cost, reserve: fixedReserve, budget, readCredits: readPurchaseCredits, stopped, purchase: () => requestLevelPurchase(quote, r.id, r.target), verify: async () => {
+              const raw = await readPurchaseBuilding(r.id);
+              assertPurchaseStation(raw, r);
+              if (raw.level !== r.target) return false;
+              dataStore.updateBuildingLevel(r.id, raw.level);
+              return true;
+            } });
+            if (out.status === "aborted") return null;
+            if (out.status === "insufficient") {
+              state.stopWrite = true;
+              return { changed: false, message: "STOPP: Nicht genügend Credits" };
+            }
+            changed = true;
+            expanded++;
+            spent += cost;
+            balance = out.remaining;
+            state.writeLog.push(r.name + ": Ausbau bestätigt · " + fmt(cost) + " Credits");
+            updateSummary();
+            render();
+            await sleep(ACTION_DELAY_MS);
+          }
+          for (const planned of r.items) {
+            for (let n = 0; n < planned.missing; n++) {
+              if (stopped()) break;
+              const raw = await readPurchaseBuilding(r.id);
+              assertPurchaseStation(raw, r);
+              const current = await trailerLiveStation(r.id);
+              const localNow = d.vehiclesByBuilding.get(r.id) || [];
+              if (current.length !== localNow.length || localNow.some((v) => !current.some((x) => String(x.id) === v.id && String(x.vehicle_type) === v.typeId))) throw Error("Wachenbestand geändert – neu laden");
+              const item = missingVehicles(r.cart, current, d.vehicleMeta).find((x) => x.id === planned.id);
+              if (!item || item.missing === 0) break;
+              const market = await readVehicleMarket(r.id), quote = parseVehicleQuote(market, r.id, item.id, location.origin);
+              if (!quote) {
+                state.writeLog.push(r.name + ": " + item.name + " nicht kaufbar – " + vehicleOfferDiagnostic(market, r.id, item.id, location.origin));
+                break;
+              }
+              if (quote.cost !== planned.cost) throw Error("Fahrzeugpreis geändert: " + item.name);
+              const out = await executeCreditPurchase({ cost: quote.cost, reserve: fixedReserve, budget, readCredits: readPurchaseCredits, stopped, purchase: () => requestVehiclePurchase(quote, r.id, item.id), verify: async () => {
+                const after = await trailerLiveStation(r.id), fresh = confirmedVehicle(current, after, r.id, item.id);
+                if (!fresh) return false;
+                dataStore.addPurchasedVehicle(fresh);
+                return true;
+              } });
+              if (out.status === "aborted") break;
+              if (out.status === "insufficient") {
+                state.stopWrite = true;
+                state.writeLog.push("STOPP: Nicht genügend Credits");
+                break;
+              }
+              changed = true;
+              bought++;
+              spent += quote.cost;
+              balance = out.remaining;
+              state.writeLog.push(r.name + ": " + item.name + " gekauft · " + fmt(quote.cost) + " Credits");
+              updateSummary();
+              render();
+              await sleep(ACTION_DELAY_MS);
+            }
+            if (stopped()) break;
+          }
+          selected.delete(r.id);
+          return { changed, message: r.name + ": Bearbeitung " + (stopped() ? "gestoppt" : "beendet") };
+        } });
+        updateSummary();
+        purchaseSummary = (result?.failed ? "Fehler – " : result?.aborted ? "Gestoppt – " : "Beendet – ") + purchaseSummary;
+        message = result?.failed ? "Kauf gestoppt. Zustand prüfen und Daten neu laden." : "";
+        if (!result || result.failed) balance = null;
+      } catch (e) {
+        balance = null;
+        message = "FEHLER: " + e.message;
+      } finally {
+        busy = false;
+        render();
+      }
+    }
+    function bindPurchase(root) {
+      const on = (id, fn) => root.querySelector("#" + id)?.addEventListener("change", (e) => {
+        if (!disabled()) fn(e.target);
+      });
+      const click = (id, fn) => root.querySelector("#" + id)?.addEventListener("click", () => {
+        if (!disabled()) fn();
+      });
+      root.querySelectorAll("[data-cart-mode]").forEach((el) => el.onclick = () => {
+        if (disabled()) return;
+        mode = el.dataset.cartMode;
+        clear();
+        render();
+      });
+      on("cart-edit", (el) => {
+        const c = carts.find((c2) => c2.id === el.value);
+        editId = c?.id ?? "";
+        editCategory = c?.category ?? "";
+        name2 = c?.name ?? "";
+        draft = { ...c?.items };
+        render();
+      });
+      on("cart-category", (el) => {
+        if (editCategory !== el.value) {
+          editCategory = el.value;
+          editId = "";
+          draft = {};
+        }
+        render();
+      });
+      const input = root.querySelector("#cart-name");
+      if (input) input.oninput = () => {
+        name2 = input.value;
+      };
+      root.querySelectorAll("[data-cart-count]").forEach((el) => el.oninput = () => {
+        if (disabled()) return;
+        const value = Number(el.value);
+        if (value === 0) delete draft[el.dataset.cartCount];
+        else draft[el.dataset.cartCount] = value;
+      });
+      click("cart-save", () => {
+        const c = { id: editId || crypto.randomUUID(), category: editCategory, name: name2.trim(), items: { ...draft } };
+        if (!validateCart(c, data().vehicleMeta)) {
+          message = "Ungültiger Warenkorb – Name und Soll-Anzahlen prüfen.";
+          render();
+          return;
+        }
+        carts = [...carts.filter((x) => x.id !== c.id), c];
+        editId = c.id;
+        save();
+        message = "Warenkorb gespeichert.";
+        render();
+      });
+      click("cart-delete", () => {
+        if (!window.confirm("Warenkorb löschen?")) return;
+        carts = carts.filter((c) => c.id !== editId);
+        for (const id of Object.keys(active)) if (active[id] === editId) delete active[id];
+        editId = "";
+        draft = {};
+        name2 = "";
+        save();
+        render();
+      });
+      for (const [id] of categories(data())) on("cart-assign-" + id, (el) => {
+        if (el.value && carts.some((c) => c.id === el.value && c.category === id)) active[id] = el.value;
+        else delete active[id];
+        save();
+        clear();
+        render();
+      });
+      on("cart-center", (el) => {
+        center = el.value;
+        clear();
+        render();
+      });
+      on("cart-type", (el) => {
+        type2 = el.value;
+        clear();
+        render();
+      });
+      on("cart-status", (el) => {
+        status = el.value;
+        clear();
+        render();
+      });
+      on("cart-expand", (el) => {
+        expand = el.checked;
+        clear();
+        render();
+      });
+      on("cart-reserve", (el) => {
+        try {
+          reserve = creditAmount(el.value);
+        } catch {
+          message = "Ungültige Creditreserve.";
+        }
+        render();
+      });
+      root.querySelectorAll("[data-cart-select]").forEach((el) => el.onchange = () => {
+        if (disabled()) return;
+        if (el.checked) selected.add(el.dataset.cartSelect);
+        else selected.delete(el.dataset.cartSelect);
+        render();
+      });
+      click("cart-all", () => {
+        for (const r of rows(data())) if (purchaseReady(r)) selected.add(r.id);
+        render();
+      });
+      click("cart-none", () => {
+        selected.clear();
+        render();
+      });
+      click("cart-balance", readBalance);
+      click("cart-buy", buy);
+    }
+    return { purchaseView, bindPurchase };
+  }
+
+  // src/ui/views/expansion.js
+  var KEY3 = "expansion_defaults_v1";
+  function createExpansionViews({ state, dataStore, actionManager, pageRows, render }) {
+    let defaults = /* @__PURE__ */ Object.create(null);
+    const saved = GM_getValue(KEY3, {});
+    for (const [id, value] of Object.entries(saved || {}))
+      if (/^\d+$/.test(id) && Number.isSafeInteger(value) && value >= 0) defaults[id] = value;
+    let reserve = 0, balance = null, mode = "plan", center = "all", type2 = "all", status = "all", message = "", busy = false;
+    const selected = /* @__PURE__ */ new Set(), manual = /* @__PURE__ */ new Map(), upgradeCache = /* @__PURE__ */ new Map();
+    let upgradePage = [];
+    let snapshot = null;
+    const disabled = () => busy || state.loading || state.writing || actionManager.isBlocked();
+    const reset = () => {
+      selected.clear();
+      manual.clear();
+      state.page = 0;
+      message = "";
+    };
+    function data() {
+      if (snapshot !== state.data) {
+        snapshot = state.data;
+        reset();
+        balance = null;
+        upgradeCache.clear();
+        if (center !== "all" && !snapshot.centers.some((c) => c.id === center)) center = "all";
+        type2 = "all";
+      }
+      return snapshot;
+    }
+    function categories(d) {
+      const map = /* @__PURE__ */ new Map();
+      for (const s of d.stations) {
+        const cat = categoryOf(s, d.buildingMeta);
+        if (cat) map.set(cat.id, cat);
+      }
+      return [...map.values()].sort((a, b) => a.name.localeCompare(b.name, "de"));
+    }
+    function filtered(d) {
+      return d.stations.filter((s) => (center === "all" || s.center === center) && (type2 === "all" || effectiveBuildingType(s) === type2) && (!state.search || low(s.name).includes(low(state.search))));
+    }
+    function rows(d) {
+      return filtered(d).map((s) => expansionRow(s, d.buildingMeta, manual.has(s.id) ? manual.get(s.id) : defaults[effectiveBuildingType(s)])).filter(Boolean).filter((r) => matchesExpansionStatus(r, status)).map((r) => ({ ...r, centerName: d.centerById.get(r.center)?.name ?? r.center }));
+    }
+    function options(max) {
+      return [["", "Ignorieren"], ...Array.from({ length: max + 1 }, (_, i) => [String(i), "Stufe " + i])];
+    }
+    function levelSelect(attr, id, value, max) {
+      return "<select " + attr + '="' + esc(id) + '" ' + (disabled() ? "disabled" : "") + ">" + options(max).map(([v, label]) => '<option value="' + esc(v) + '" ' + (String(value ?? "") === v ? "selected" : "") + ">" + esc(label) + "</option>").join("") + "</select>";
+    }
+    function filterView(d) {
+      const cats = mode === "upgrade" ? [...new Map(d.stations.filter((s) => ["18", "19", "20"].includes(effectiveBuildingType(s))).map((s) => [effectiveBuildingType(s), { id: effectiveBuildingType(s), name: effectiveBuildingName(s) }])).values()] : categories(d);
+      return '<div class="toolbar">' + centerFilter("exp-center", center, d.centers, disabled()) + filterSelect("exp-type", "Wachenkategorie", type2, [["all", "Alle Kategorien"], ...cats.slice().sort((a, b) => a.name.localeCompare(b.name, "de")).map((c) => [c.id, c.name])], disabled()) + (mode === "plan" ? filterSelect("exp-status", "Anzeigen", status, [["all", "Alle anzeigen"], ["fulfilled", "Soll erfüllt"], ["abweichend", "Soll abweichend"], ["ignored", "Ignorieren"]], disabled()) : mode === "upgrade" ? filterSelect("exp-status", "Anzeigen", status, [["all", "Alle anzeigen"], ["ready", "Kleinwache – Upgrade möglich"], ["pending", "Im Umbau"], ["unknown", "Nicht geprüft / unklar"], ["normal", "Normalwache – Daten veraltet"]], disabled()) : "") + "</div>";
+    }
+    function expansionView() {
+      const d = data(), cats = categories(d);
+      const toolbar = '<div class="toolbar">' + [["defaults", "Standardwerte"], ["plan", "Wachenausbau"], ["upgrade", "Kleinwachen-Upgrade"]].map(([key2, label]) => '<button data-exp-mode="' + key2 + '" class="' + (mode === key2 ? "primary" : "") + '" ' + (disabled() ? "disabled" : "") + ">" + label + "</button>").join("") + "</div>";
+      const notice = message ? '<div class="notice">' + esc(message) + "</div>" : "";
+      if (mode === "defaults") return toolbar + notice + "<p>Standardwerte gelten als Mindeststufe. Es erfolgt kein automatischer Kauf.</p>" + table([["Wachenkategorie"], ["Maximum", true], ["Soll-Stufe"]], cats.map((c) => "<tr><td>" + esc(c.name) + '</td><td class="num">' + c.max + "</td><td>" + levelSelect("data-exp-default", c.id, normalizeTarget(defaults[c.id], c.max), c.max) + "</td></tr>").join(""));
+      if (mode === "upgrade") {
+        const labels2 = { ready: "Kleinwache – Upgrade möglich", pending: "Im Umbau", unknown: "Nicht geprüft / unklar", normal: "Normalwache – Daten neu laden" };
+        const list = filtered(d).filter((s) => ["18", "19", "20"].includes(effectiveBuildingType(s))).map((s) => {
+          const check = upgradeCache.get(s.id) ?? { status: "unknown" };
+          return { ...s, check, categoryName: effectiveBuildingName(s), centerName: d.centerById.get(s.center)?.name ?? s.center, status: labels2[check.status], cost: check.cost ?? null };
+        }).filter((s) => status === "all" || s.check.status === status);
+        const sort2 = tableSorting(state, "expansion");
+        const { items: items2, pageCtl: pageCtl2 } = pageRows(sort2.rows(list));
+        upgradePage = items2.map((s) => s.id);
+        return toolbar + notice + filterView(d) + '<div class="toolbar"><button id="exp-balance" ' + (disabled() ? "disabled" : "") + ">Creditbestand abrufen</button> Credits: <b>" + esc(balance === null ? "Unbekannt" : fmt(balance)) + '</b> <label>Creditreserve: <input id="exp-reserve" type="number" min="0" step="1" value="' + reserve + '" ' + (disabled() ? "disabled" : "") + '></label> <button id="exp-upgrade-check-page" ' + (disabled() || !items2.length ? "disabled" : "") + ">Angezeigte Wachen prüfen</button></div><p>Nur Einzelupgrades. Preise und Umbauzustände werden beim Klick live geprüft; keine Coins. Angezeigte Restzeiten und Preise entsprechen dem letzten Prüfzeitpunkt. Nach Abschluss des Umbaus Daten neu laden.</p>" + table([["Wache"], ["Leitstellenbereich"], ["Wachenkategorie"], ["Ist", true], ["Status"], ["Credits", true], ["Aktion"]], items2.map((s) => "<tr><td>" + hrefB(s) + "</td><td>" + esc(s.centerName) + "</td><td>" + esc(s.categoryName) + '</td><td class="num">' + esc(s.level ?? "—") + "</td><td>" + esc(s.status) + (s.check.remaining ? " · " + esc(s.check.remaining) : "") + '</td><td class="num">' + (s.cost === null ? "—" : fmt(s.cost)) + '</td><td><button data-exp-upgrade-check="' + esc(s.id) + '" ' + (disabled() ? "disabled" : "") + '>Status prüfen</button> <button data-exp-upgrade="' + esc(s.id) + '" ' + (disabled() || ["pending", "normal"].includes(s.check.status) ? "disabled" : "") + ">Upgrade</button></td></tr>").join(""), [], "", sort2) + pageCtl2;
+      }
+      const sort = tableSorting(state, "expansion"), all = sort.rows(rows(d)), ready = all.filter((r) => r.status === "Ausbau möglich");
+      const plan = createExpansionPlan(ready.filter((r) => selected.has(r.id)));
+      const { items, pageCtl } = pageRows(all);
+      return toolbar + notice + filterView(d) + '<div class="toolbar"><button id="exp-balance" ' + (disabled() ? "disabled" : "") + ">Creditbestand abrufen</button> Credits: <b>" + esc(balance === null ? "Unbekannt" : fmt(balance)) + '</b> Creditreserve: <input id="exp-reserve" type="number" min="0" step="1" value="' + reserve + '" ' + (disabled() ? "disabled" : "") + '></div><div class="toolbar"><button id="exp-all" ' + (disabled() ? "disabled" : "") + '>Alle gefilterten kaufbaren Wachen auswählen</button><button id="exp-none" ' + (disabled() ? "disabled" : "") + '>Auswahl aufheben</button><button id="exp-reset" ' + (disabled() ? "disabled" : "") + '>Standardwerte übernehmen</button></div><div class="notice">' + fmt(plan.items.length) + " Wachen ausgewählt · " + fmt(plan.items.reduce((n, r) => n + r.target - r.from, 0)) + " Ausbaustufen · " + fmt(plan.total) + ' Credits (Metadaten; Live-Angebot wird geprüft). <button id="exp-execute" class="primary" ' + (disabled() || !plan.items.length ? "disabled" : "") + ">Kaufplan prüfen und bestätigen</button></div>" + table([[""], ["Wache"], ["Leitstellenbereich"], ["Wachenkategorie"], ["Ist", true], ["Maximum", true], ["Soll", true], ["Fehlend", true], ["Credits", true], ["Status"]], items.map((r) => '<tr><td><input type="checkbox" data-exp-check="' + esc(r.id) + '" ' + (selected.has(r.id) && r.status === "Ausbau möglich" ? "checked" : "") + " " + (disabled() || r.status !== "Ausbau möglich" ? "disabled" : "") + "></td><td>" + hrefB(r) + "</td><td>" + esc(r.centerName) + "</td><td>" + esc(r.categoryName) + '</td><td class="num">' + esc(r.level ?? "—") + '</td><td class="num">' + r.maxLevel + "</td><td>" + levelSelect("data-exp-target", r.id, r.target, r.maxLevel) + '</td><td class="num">' + esc(r.missing ?? "—") + '</td><td class="num">' + (r.cost === null ? "—" : fmt(r.cost)) + "</td><td>" + esc(r.status) + "</td></tr>").join(""), [], "", sort) + pageCtl;
+    }
+    async function inspectUpgrade(station) {
+      const raw = await readPurchaseBuilding(station.id);
+      const original = effectiveBuildingType(station);
+      if (String(raw.leitstelle_building_id ?? "ohne") !== String(station.center)) throw Error("Leitstellenbereich geändert");
+      const typeId = String(raw.building_type);
+      if (["0", "2", "6"].includes(typeId) && typeof raw.small_building !== "boolean") throw Error("Wachengröße unklar");
+      const effective = effectiveBuildingType({ typeId, small: raw.small_building === true || ["18", "19", "20"].includes(typeId) });
+      if (effective !== original) {
+        if ({ 18: "0", 19: "6", 20: "2" }[original] === effective) return { status: "normal" };
+        throw Error("Wachenkategorie geändert");
+      }
+      return readSmallUpgrade(station.id);
+    }
+    function rememberUpgrade(id, quote) {
+      upgradeCache.set(id, { status: quote.status, cost: quote.cost, remaining: quote.remaining, reason: quote.reason });
+    }
+    async function checkUpgrades(ids) {
+      if (disabled() || !ids.length) return;
+      busy = true;
+      render();
+      try {
+        await actionManager.runBatch({
+          items: ids,
+          label: "Kleinwachen – Statusprüfung",
+          onStart: () => {
+            state.batchProgress.unit = "Wachen";
+          },
+          execute: async (id) => {
+            const s = data().byBuilding.get(id);
+            if (!s) return { changed: false, message: "Wache nicht gefunden" };
+            try {
+              const quote = await inspectUpgrade(s);
+              rememberUpgrade(id, quote);
+              return { changed: quote.status !== "unknown", message: s.name + ": " + { ready: "Upgrade möglich", pending: "Im Umbau", normal: "Normalwache – neu laden", unknown: quote.reason ?? "Status unklar" }[quote.status] };
+            } catch (e) {
+              rememberUpgrade(id, { status: "unknown" });
+              return { changed: false, message: s.name + ": " + e.message };
+            }
+          }
+        });
+        message = "Statusprüfung beendet. Preise sind Momentaufnahmen.";
+      } finally {
+        busy = false;
+        render();
+      }
+    }
+    async function upgrade(id) {
+      if (disabled()) return;
+      const s = data().byBuilding.get(id);
+      if (!s || !["18", "19", "20"].includes(effectiveBuildingType(s))) return;
+      const fixedReserve = reserve;
+      busy = true;
+      render();
+      try {
+        const result = await actionManager.runBatch({
+          items: [id],
+          label: "Kleinwachen-Upgrade",
+          onStart: () => {
+            state.batchProgress.unit = "Wachen";
+          },
+          execute: async (_, stopped) => {
+            let quote;
+            try {
+              quote = await inspectUpgrade(s);
+              rememberUpgrade(id, quote);
+              if (quote.status !== "ready") return { changed: false, message: s.name + ": " + (quote.status === "pending" ? "Umbau läuft bereits" : quote.status === "normal" ? "Bereits Normalwache – Daten neu laden" : quote.reason ?? "Umbauzustand unklar") };
+              balance = await readPurchaseCredits();
+            } catch (e) {
+              return { changed: false, message: s.name + ": " + e.message };
+            }
+            if (stopped()) return null;
+            if (!canAfford(balance, quote.cost, fixedReserve)) return { changed: false, message: "Nicht genügend Credits oder Creditreserve unterschritten" };
+            if (!window.confirm(s.name + " zur Normalwache umbauen?\n\nKosten: " + fmt(quote.cost) + " Credits\nCreditbestand danach: " + fmt(balance - quote.cost) + " Credits\nReserve: " + fmt(fixedReserve) + " Credits\nUmbau dauert 24 Stunden.")) return { changed: false, message: "Upgrade nicht bestätigt" };
+            const approved = quote.cost, budget = { remaining: balance };
+            try {
+              quote = await inspectUpgrade(s);
+              rememberUpgrade(id, quote);
+            } catch (e) {
+              return { changed: false, message: s.name + ": " + e.message };
+            }
+            if (quote.status !== "ready" || quote.cost !== approved) return { changed: false, message: "Upgrade-Angebot geändert – bitte erneut bestätigen" };
+            const outcome = await executeCreditPurchase({
+              cost: approved,
+              reserve: fixedReserve,
+              budget,
+              readCredits: readPurchaseCredits,
+              stopped,
+              purchase: () => requestSmallUpgrade(quote, id),
+              verify: async () => {
+                const after = await inspectUpgrade(s);
+                rememberUpgrade(id, after);
+                return after.status === "pending";
+              }
+            });
+            if (outcome.status === "aborted") return null;
+            if (outcome.status === "insufficient") {
+              balance = outcome.available;
+              return { changed: false, message: "Nicht genügend Credits oder Creditreserve unterschritten" };
+            }
+            balance = outcome.remaining;
+            return { changed: true, message: s.name + ": Umbau gestartet · " + fmt(approved) + " Credits" };
+          }
+        });
+        message = result?.failed ? "Upgrade nicht eindeutig bestätigt. Zustand prüfen und Daten neu laden." : result?.changed ? "Umbau gestartet. Die Wache bleibt bis zum Abschluss eine Kleinwache." : "Kein Upgrade ausgeführt – siehe Kaufprotokoll.";
+        if (!result || result.failed) balance = null;
+      } catch (e) {
+        balance = null;
+        message = "FEHLER: " + e.message;
+      } finally {
+        busy = false;
+        render();
+      }
+    }
+    async function readBalance() {
+      if (disabled()) return;
+      busy = true;
+      render();
+      try {
+        balance = await readPurchaseCredits();
+        message = "Creditbestand abgerufen.";
+      } catch (e) {
+        balance = null;
+        message = e.message;
+      } finally {
+        busy = false;
+        render();
+      }
+    }
+    async function execute() {
+      if (disabled()) return;
+      const plan = createExpansionPlan(tableSorting(state, "expansion").rows(rows(data())).filter((r) => selected.has(r.id)));
+      if (!plan.items.length) return;
+      const fixedReserve = reserve;
+      busy = true;
+      render();
+      try {
+        balance = await readPurchaseCredits();
+        if (!canAfford(balance, plan.total, fixedReserve)) {
+          message = "Nicht genügend Credits für den gesamten Kaufplan.";
+          return;
+        }
+        if (!window.confirm(plan.items.length + " Wachen ausbauen? Maximal " + fmt(plan.total) + " Credits. Reserve: " + fmt(fixedReserve) + " Credits.")) return;
+        const budget = { remaining: balance };
+        const result = await actionManager.runBatch({
+          items: plan.items,
+          label: "Wachenausbau",
+          onStart: () => {
+            state.batchProgress.unit = "Wachen";
+          },
+          execute: async (item, stopped) => {
+            const before = liveLevel(await readPurchaseBuilding(item.id), item);
+            if (stopped()) return null;
+            if (before >= item.target) {
+              dataStore.updateBuildingLevel(item.id, before);
+              return { changed: false, message: item.name + ": Soll bereits erfüllt" };
+            }
+            if (before < item.from) throw Error("Ausbaustufe seit Planung verändert");
+            const cost = expansionCost(item.category, before, item.target);
+            if (!Number.isSafeInteger(cost) || cost <= 0 || cost > item.cost) throw Error("Ausbaupreis nicht bestätigt");
+            const quote = await readLevelQuote(item.id, item.target);
+            if (quote.cost !== cost) throw Error("Live-Preis weicht vom bestätigten Plan ab: " + item.name);
+            if (stopped()) return null;
+            const outcome = await executeCreditPurchase({
+              cost,
+              reserve: fixedReserve,
+              budget,
+              readCredits: readPurchaseCredits,
+              stopped,
+              purchase: () => requestLevelPurchase(quote, item.id, item.target),
+              verify: async () => {
+                const after = liveLevel(await readPurchaseBuilding(item.id), item);
+                if (after !== item.target) return false;
+                dataStore.updateBuildingLevel(item.id, after);
+                return true;
+              }
+            });
+            if (outcome.status === "aborted") return null;
+            if (outcome.status === "insufficient") {
+              balance = outcome.available;
+              state.stopWrite = true;
+              return { changed: false, message: "STOPP: Nicht genügend Credits für " + item.name };
+            }
+            balance = outcome.remaining;
+            selected.delete(item.id);
+            return { changed: true, message: item.name + ": Stufe " + item.target + " bestätigt · " + fmt(cost) + " Credits" };
+          }
+        });
+        message = result?.failed ? "Kauf gestoppt. Zustand prüfen und Daten neu laden." : result?.aborted ? "Kauf gestoppt." : "Kaufvorgang beendet.";
+        if (!result || result.failed) balance = null;
+      } catch (e) {
+        balance = null;
+        message = e.message;
+      } finally {
+        busy = false;
+        render();
+      }
+    }
+    function bindExpansion(root) {
+      const on = (id, fn) => root.querySelector("#" + id)?.addEventListener("change", fn);
+      const click = (id, fn) => root.querySelector("#" + id)?.addEventListener("click", fn);
+      root.querySelectorAll("[data-exp-mode]").forEach((el) => el.onclick = () => {
+        if (disabled()) return;
+        mode = el.dataset.expMode;
+        type2 = "all";
+        status = "all";
+        reset();
+        render();
+      });
+      on("exp-center", (e) => {
+        if (disabled()) return;
+        center = e.target.value;
+        selected.clear();
+        state.page = 0;
+        message = "";
+        render();
+      });
+      on("exp-type", (e) => {
+        if (disabled()) return;
+        type2 = e.target.value;
+        selected.clear();
+        state.page = 0;
+        message = "";
+        render();
+      });
+      on("exp-status", (e) => {
+        if (disabled()) return;
+        status = e.target.value;
+        selected.clear();
+        state.page = 0;
+        message = "";
+        render();
+      });
+      on("exp-reserve", (e) => {
+        if (disabled()) return;
+        try {
+          reserve = creditAmount(e.target.value);
+        } catch {
+          message = "Ungültige Creditreserve.";
+        }
+        render();
+      });
+      root.querySelectorAll("[data-exp-default]").forEach((el) => el.onchange = () => {
+        if (disabled()) return;
+        const id = el.dataset.expDefault, cat = categories(data()).find((c) => c.id === id);
+        if (!cat) return;
+        const value = el.value === "" ? null : normalizeTarget(Number(el.value), cat.max);
+        if (value === null) delete defaults[id];
+        else defaults[id] = value;
+        GM_setValue(KEY3, { ...defaults });
+        render();
+      });
+      root.querySelectorAll("[data-exp-target]").forEach((el) => el.onchange = () => {
+        if (disabled()) return;
+        const id = el.dataset.expTarget, s = data().byBuilding.get(id);
+        if (!s) return;
+        const value = el.value === "" ? null : normalizeTarget(Number(el.value), s.maxLevel);
+        manual.set(id, value);
+        selected.delete(id);
+        render();
+      });
+      root.querySelectorAll("[data-exp-check]").forEach((el) => el.onchange = () => {
+        if (disabled()) return;
+        if (el.checked) selected.add(el.dataset.expCheck);
+        else selected.delete(el.dataset.expCheck);
+        render();
+      });
+      click("exp-all", () => {
+        if (disabled()) return;
+        for (const r of rows(data())) if (r.status === "Ausbau möglich") selected.add(r.id);
+        render();
+      });
+      click("exp-none", () => {
+        if (disabled()) return;
+        selected.clear();
+        render();
+      });
+      click("exp-reset", () => {
+        if (disabled()) return;
+        reset();
+        render();
+      });
+      root.querySelectorAll("[data-exp-upgrade]").forEach((el) => el.onclick = () => void upgrade(el.dataset.expUpgrade));
+      root.querySelectorAll("[data-exp-upgrade-check]").forEach((el) => el.onclick = () => void checkUpgrades([el.dataset.expUpgradeCheck]));
+      click("exp-upgrade-check-page", () => void checkUpgrades([...upgradePage]));
+      click("exp-balance", readBalance);
+      click("exp-execute", execute);
+    }
+    return { expansionView, bindExpansion };
+  }
+
   // src/ui/views/status.js
   function createStatusViews({
     state,
@@ -4308,12 +5407,6 @@ ${options}
       const unknown = rows.length - active - inactive;
       const { items, pageCtl } = pageRows(rows);
       const blocked = state.writing || state.loading || state.pending || state.writeNeedsRefresh || actionManager.singleBusy || statusState.needsReload || state.buildingBulkPending;
-      const centerOptions = state.data.centers.slice().sort((a, b) => a.name.localeCompare(b.name, "de")).map((c) => `
-                <option value="${esc(c.id)}"
-                    ${state.buildingCenter === c.id ? "selected" : ""}>
-                    ${esc(c.name)}
-                </option>
-            `).join("");
       const option = (value, label, current) => `
             <option value="${value}"
                 ${value === current ? "selected" : ""}>
@@ -4329,17 +5422,7 @@ ${options}
             <h3>${esc(state.detail.name)} – Einzelne Wachen</h3>
 
             <div class="toolbar" style="margin:12px 0">
-                <label>
-                    Leitstellenbereich:
-                    <select id="lssstat-building-center">
-                        ${option(
-        "all",
-        "Alle Leitstellenbereiche",
-        state.buildingCenter
-      )}
-                        ${centerOptions}
-                    </select>
-                </label>
+                ${centerFilter("lssstat-building-center", state.buildingCenter, state.data.centers)}
 
                 <label>
                     Aktivstatus:
@@ -4611,12 +5694,7 @@ ${pageCtl}
         ["active", "Aktiv"],
         ["inactive", "Inaktiv"]
       ];
-      const centerOptions = [
-        ["all", "Alle Leitstellenbereiche"],
-        ...state.data.centers.slice().sort(
-          (a, b) => a.name.localeCompare(b.name, "de")
-        ).map((c) => [c.id, c.name])
-      ];
+      const centerOptions = centerFilterOptions(state.data.centers);
       const buildingTypeOptions = [
         ["all", "Alle Gebäudetypen"],
         ...new Map(
@@ -4636,7 +5714,7 @@ ${pageCtl}
       const entries = kind === "stations" ? [
         [
           "stationCenter",
-          "Leitstellenbereich",
+          CENTER_FILTER_LABEL,
           centerOptions
         ],
         [
@@ -4823,24 +5901,7 @@ ${pageCtl}
 class="toolbar"
 style="margin:10px 0"
 >
-    <label for="lssstat-center">
-        Leitstellenbereich:
-            </label>
-
-<select id="lssstat-center">
-    <option value="all">
-        Alle Leitstellenbereiche
-            </option>
-
-${state.data.centers.slice().sort(
-        (a, b) => a.name.localeCompare(b.name, "de")
-      ).map((c) => `
-             <option
-               value="${esc(c.id)}"
-               ${c.id === state.center ? "selected" : ""}
-             >${esc(c.name)}</option>
-           `).join("")}
-</select>
+    ${centerFilter("lssstat-center", state.center, state.data.centers)}
 
 <span class="muted">
     Aktiviert / Gekauft
@@ -5798,7 +6859,16 @@ ${p.ready.length ? "" : "disabled"}
   }
 
   // src/ui/shell.js
-  function batchProgressView(batch, stopping = false) {
+  function estimatedRemaining(batch, now = Date.now()) {
+    if (!batch || batch.phase !== "running") return "";
+    const done = batch.changed + batch.skipped + batch.errors;
+    if (done >= batch.total) return "Restzeit: < 1 Sek.";
+    if (!Number.isFinite(batch.startedAt) || done < 2 || now <= batch.startedAt) return "Restzeit: wird ermittelt …";
+    const seconds = Math.max(1, Math.ceil((now - batch.startedAt) / 1e3 / done * (batch.total - done)));
+    const h = Math.floor(seconds / 3600), m = Math.floor(seconds % 3600 / 60), s = seconds % 60;
+    return "Restzeit: ca. " + (h ? h + " Std. " + m + " Min." : m ? m + " Min. " + s + " Sek." : s + " Sek.");
+  }
+  function batchProgressView(batch, stopping = false, now = Date.now()) {
     if (!batch) return null;
     const processed = batch.changed + batch.skipped + batch.errors;
     const percent = batch.total ? Math.min(100, Math.floor(processed / batch.total * 100)) : 0;
@@ -5819,7 +6889,10 @@ ${p.ready.length ? "" : "disabled"}
       count: `${fmt(processed)} / ${fmt(batch.total)} (${percent} %)`,
       changed: `${fmt(batch.changed)} geändert`,
       skipped: `${fmt(batch.skipped)} übersprungen`,
-      errors: `${fmt(batch.errors)} Fehler`
+      errors: `${fmt(batch.errors)} Fehler`,
+      eta: phase === "running" ? estimatedRemaining(batch, now) : "",
+      unit: batch.unit ?? "",
+      detail: batch.detail ?? ""
     };
   }
   function createShell({ css, state, render, load, exportCSV, onSearchChange, title = "LSS Statistik-Dashboard" }) {
@@ -5886,6 +6959,9 @@ ${p.ready.length ? "" : "disabled"}
          <span id="lssstat-batch-changed"></span>
          <span id="lssstat-batch-skipped"></span>
          <span id="lssstat-batch-errors"></span>
+         <span id="lssstat-batch-unit"></span>
+         <span id="lssstat-batch-eta"></span>
+         <span id="lssstat-batch-detail"></span>
        </div>
      </div>
    </div>
@@ -5902,9 +6978,9 @@ ${p.ready.length ? "" : "disabled"}
       $("#lssstat-progress").hidden = Boolean(view);
       if (!view) return;
       panel.dataset.phase = view.phase;
-      for (const key2 of ["title", "count", "changed", "skipped", "errors"]) {
+      for (const key2 of ["title", "count", "changed", "skipped", "errors", "unit", "eta", "detail"]) {
         const el = $(`#lssstat-batch-${key2}`);
-        if (el.textContent !== view[key2]) el.textContent = view[key2];
+        if (el && el.textContent !== view[key2]) el.textContent = view[key2];
       }
       $("#lssstat-batch-bar").value = view.percent;
     }
@@ -5949,27 +7025,6 @@ ${p.ready.length ? "" : "disabled"}
       }
     );
     return { root, $, progress, clearSearch, renderBatchProgress };
-  }
-
-  // src/ui/filters.js
-  function createSearchFilter(state) {
-    function filter(rows) {
-      const q = low(state.search.trim());
-      if (!q) return rows;
-      return rows.filter(
-        (r) => [
-          r.name,
-          r.type,
-          r.small ? effectiveBuildingName(r) : null,
-          r.org,
-          r.id,
-          r.caption,
-          r.familyName,
-          r.center
-        ].some((x) => low(x).includes(q))
-      );
-    }
-    return filter;
   }
 
   // src/ui/charts.js
@@ -6424,6 +7479,7 @@ ${p.ready.length ? "" : "disabled"}
       extensions: [...extensions.values()],
       vehicleByType,
       vehicleById,
+      buildingMeta: bmeta,
       vehicleMeta: vmeta,
       compactVehicles,
       groups,
@@ -6495,6 +7551,43 @@ ${p.ready.length ? "" : "disabled"}
       },
       updateExtension(site, confirmed) {
         updateLocalExtension(data, site, confirmed);
+        revision++;
+      },
+      // Eine neue, eindeutig bestätigte Fahrzeug-ID in sämtliche Statistikindizes aufnehmen.
+      addPurchasedVehicle(raw) {
+        const id = String(raw?.id), typeId = String(raw?.vehicle_type), buildingId = String(raw?.building_id);
+        if (!/^[1-9]\d*$/.test(id) || !/^\d+$/.test(typeId) || data.vehicleById.has(id)) throw Error("Neue Fahrzeug-ID nicht eindeutig");
+        const st = building(buildingId), family = data.familyByKey.get(st.familyKey), center = data.centerById.get(st.center);
+        if (!family || !center || !data.vehicleMeta[typeId]) throw Error("Statistikindizes nicht eindeutig");
+        const type2 = data.vehicleMeta[typeId].caption;
+        const cv = {
+          id,
+          typeId,
+          type: type2,
+          buildingId,
+          name: String(raw.caption || type2 + " #" + id),
+          assignment: trailerAssignment(raw),
+          assignedPersonnel: Number.isSafeInteger(raw.assigned_personnel_count) && raw.assigned_personnel_count >= 0 ? raw.assigned_personnel_count : null,
+          maxPersonnelOverride: raw.max_personnel_override == null ? null : Number.isSafeInteger(raw.max_personnel_override) ? raw.max_personnel_override : -1,
+          status: raw.fms_real ?? raw.fms ?? raw.state ?? null
+        };
+        data.compactVehicles.push(cv);
+        data.vehicleById.set(id, cv);
+        addToIndex(data.vehiclesByBuilding, buildingId, cv);
+        addToIndex(data.vehicleByType, typeId, cv);
+        inc(data.groups.vehicle, st.org);
+        st.vehicles++;
+        inc(st.byType, type2);
+        family[st.small ? "small" : "normal"].vehicles++;
+        center.vehicles++;
+        inc(center.byVehicle, type2);
+        data.vehicles++;
+        revision++;
+      },
+      updateBuildingLevel(id, level) {
+        const st = building(id);
+        if (!Number.isSafeInteger(level) || level < 0 || !Number.isSafeInteger(st.maxLevel) || level > st.maxLevel) throw Error("Ungültige bestätigte Ausbaustufe");
+        st.level = level;
         revision++;
       },
       updateBuildingStatus(id, prop, value) {
@@ -6649,6 +7742,8 @@ ${p.ready.length ? "" : "disabled"}
     const personnelManager = management?.createPersonnelManager({ state, dataStore, actionManager, render, progress, scrollToTop });
     const { personnelView, bindPersonnel } = management?.createPersonnelViews({ state, actionManager, personnelManager, pageRows, render }) ?? {};
     const { personnelAssignmentView, bindPersonnelAssignment } = management?.createPersonnelAssignmentViews({ state, pageRows, render }) ?? {};
+    const { purchaseView, bindPurchase } = management?.createPurchaseViews?.({ state, dataStore, actionManager, pageRows, render }) ?? {};
+    const { expansionView, bindExpansion } = management?.createExpansionViews?.({ state, dataStore, actionManager, pageRows, render }) ?? {};
     const trailerManager = management?.createTrailerManager({ state, trailerUI, statusState, actionManager, dataStore, render, progress, scrollToTop });
     const { trailerView, bindTrailers } = management?.createTrailerViews({ state, trailerUI, trailerManager, pageRows, render }) ?? {};
     async function load() {
@@ -6740,13 +7835,20 @@ ${p.ready.length ? "" : "disabled"}
       ["vehicletypes", "Fahrzeugtypen"],
       ["extensions", "Erweiterungen"],
       ["stations", "Einzelne Wachen"],
-      ...management ? [["personnel", "Personalwerbung"], ["personnel-assignment", "Personalzuweisung"], ["trailers", "Anhängerzuweisung"]] : [],
+      ...management ? [["personnel", "Personalwerbung"], ["personnel-assignment", "Personalzuweisung"], ["trailers", "Anhängerzuweisung"], ["expansion", "Wachenausbau"], ["purchase", "Fahrzeugbeschaffung"]] : [],
       ["centers", "Leitstellenbereiche"]
     ];
     let lastNavigationHTML;
+    const actionLogs = createLogState();
+    let lastWriteLog = null, writeLogGeneration = 0;
     function render() {
       renderBatchProgress();
       const content = $("#lssstat-content");
+      actionLogs.capture(content);
+      if (lastWriteLog !== state.writeLog) {
+        lastWriteLog = state.writeLog;
+        writeLogGeneration++;
+      }
       const navigation = $(".tabs");
       const navigationHTML = tabs.map(
         ([id, n]) => `
@@ -6761,7 +7863,7 @@ ${p.ready.length ? "" : "disabled"}
         navigation.innerHTML = navigationHTML;
         lastNavigationHTML = navigationHTML;
       }
-      $("#lssstat-export").disabled = !state.data || state.tab === "overview" || state.tab === "personnel-assignment" || state.writing;
+      $("#lssstat-export").disabled = !state.data || state.tab === "overview" || state.tab === "personnel-assignment" || state.tab === "expansion" || state.tab === "purchase" || state.writing;
       $("#lssstat-load").disabled = state.loading || state.writing || actionManager.singleBusy;
       if (!state.data) {
         content.innerHTML = `
@@ -6789,17 +7891,13 @@ ${p.ready.length ? "" : "disabled"}
      `;
       }
       if (management && state.writeLog.length) {
-        html += `
-       <details>
-         <summary>
-           Änderungsprotokoll
-           (${state.writeLog.length})
-         </summary>
-         <pre>${esc(
-          state.writeLog.slice(-100).join("\n")
-        )}</pre>
-       </details>
-     `;
+        const purchaseLog = ["Wachenausbau", "Fahrzeugbeschaffung", "Kleinwachen-Upgrade"].includes(state.batchProgress?.label);
+        html += renderActionLog({
+          id: "lssstat-write-log",
+          generation: writeLogGeneration,
+          entries: state.writeLog,
+          label: purchaseLog ? "Kaufprotokoll" : "Änderungsprotokoll"
+        });
       }
       if (management && state.pending) {
         html += writeDialog();
@@ -6808,6 +7906,10 @@ ${p.ready.length ? "" : "disabled"}
         html += trailerView();
       } else if (management && state.tab === "personnel") {
         html += personnelView();
+      } else if (management && state.tab === "purchase") {
+        html += purchaseView?.() ?? "";
+      } else if (management && state.tab === "expansion") {
+        html += expansionView?.() ?? "";
       } else if (management && state.tab === "personnel-assignment") {
         html += personnelAssignmentView();
       } else if (state.tab === "buildingtypes" && state.detail?.kind === "building") {
@@ -6833,12 +7935,15 @@ ${p.ready.length ? "" : "disabled"}
         });
       }
       content.innerHTML = html;
+      actionLogs.restore(content);
       bind();
       decorateStatusViews();
     }
     function bind() {
       const c = $("#lssstat-content");
       if (management && state.tab === "trailers") bindTrailers(c);
+      if (management && state.tab === "purchase" && state.data) bindPurchase?.(c);
+      if (management && state.tab === "expansion" && state.data) bindExpansion?.(c);
       if (management && state.tab === "personnel") bindPersonnel(c);
       if (management && state.tab === "personnel-assignment" && state.data) bindPersonnelAssignment(c);
       $(".tabs").querySelectorAll("[data-tab]").forEach((b) => {
@@ -6952,7 +8057,7 @@ ${p.ready.length ? "" : "disabled"}
       bindCharts();
     }
     function exportCSV() {
-      if (state.tab === "personnel-assignment") return;
+      if (state.tab === "personnel-assignment" || state.tab === "expansion" || state.tab === "purchase") return;
       const csv = buildCSV({ state, stationFilters, filter, personnelManager, trailerManager, statistics });
       downloadCSV(csv, state.tab);
     }
@@ -7643,6 +8748,30 @@ ${p.ready.length ? "" : "disabled"}
     width: 100% !important;\r
     max-width: 130px !important;\r
 }\r
+\r
+/* Gemeinsame Protokolle: zehn sichtbare Einträge, ältere per Scroll erreichbar. */\r
+#lssstat-root .lssstat-action-log { margin: 6px 0; }\r
+#lssstat-root .lssstat-action-log-scroll {\r
+  box-sizing: content-box;\r
+  line-height: 1.5;\r
+  max-height: 15em;\r
+  overflow: auto;\r
+  white-space: pre;\r
+  font-family: monospace;\r
+  padding: 0 8px;\r
+}\r
+#lssstat-root .lssstat-action-log-entry {\r
+  line-height: 1.5em;\r
+  height: 1.5em;\r
+  min-width: max-content;\r
+}\r
+#lssstat-root .lssstat-purchase-summary {\r
+  margin-left: auto;\r
+  font-weight: 600;\r
+  color: var(--text, inherit);\r
+}\r
+\r
+#lssstat-root .lssstat-log-vehicle { color: var(--link) !important; text-decoration: underline !important; cursor: pointer; }\r
 `;
 
   // src/entries/management.js
@@ -7656,6 +8785,8 @@ ${p.ready.length ? "" : "disabled"}
     createBuildingManager,
     createVehicleManager,
     createExtensionManager,
+    createPurchaseViews,
+    createExpansionViews,
     createActionManager,
     loadPersonnelDefaults,
     loadTrailerPreferences

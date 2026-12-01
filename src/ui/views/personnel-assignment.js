@@ -1,4 +1,6 @@
+import { centerFilter } from '../filters.js';
 import { tableSorting } from '../sort-definitions.js';
+import { renderActionLog } from '../action-log.js';
 import { fmt, esc } from '../../core/utils.js';
 import { table, hrefB, personnelSelect } from '../tables.js';
 import { assignmentTypes, assignmentFilterTypes, assignmentRows, assignmentTarget, verificationCandidate } from '../../modules/personnel-assignment.js';
@@ -19,9 +21,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
     let preview = null, previewPage = 0, advancedOpen = false;
     const canExecute = r => executable(r, saved.allowPartial);
     const skipBlocked = () => saved.skipBlocked !== false;
-    let executing = false, activeVehicle = '', executionMessage = '', executionLog = [], executionProgress = null, executionLogOpen = false;
-    // null: dem neuesten Eintrag folgen; sonst die manuelle Scrollposition erhalten.
-    let executionLogScrollTop = null, executionLogScrollLeft = 0;
+    let executing = false, activeVehicle = '', executionMessage = '', executionLog = [], executionProgress = null, executionLogGeneration = 0;
     let settingsOpen = false, center = 'all', type = 'all', status = 'needs', message = '';
     const busy = () => state.loading || state.writing;
     const readPref = id => draft.types[id] ?? {};
@@ -109,10 +109,9 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
         const shown = rows.filter(visible);
         const sorting = tableSorting(state, 'personnel-assignment');
         const { items, pageCtl } = pageRows(sorting.rows(shown));
-        const centers = d.centers.slice().sort((a,b)=>a.name.localeCompare(b.name,'de')).map(c=>[c.id,c.name]);
-        return `<h3>Personalzuweisung</h3><div class="notice">Leitstelle und Fahrzeugtyp auswählen, dann „Personal zuweisen“. Nach Bestätigung prüft und bearbeitet das Dashboard jede Wache direkt. Für eine vollständige Vorschau „Zuweisungsplan erstellen“ wählen.</div>
+        return `<h3>Personalzuweisung</h3><div class="notice">Leitstellenbereich und Fahrzeugtyp auswählen, dann „Personal zuweisen“. Nach Bestätigung prüft und bearbeitet das Dashboard jede Wache direkt. Für eine vollständige Vorschau „Zuweisungsplan erstellen“ wählen.</div>
             ${settings(types)}${message ? `<div class="notice">${esc(message)}</div>` : ''}
-            <div class="toolbar" style="margin:12px 0"><label>Leitstellenbereich: ${personnelSelect('lssstat-assignment-center',center,[['all','Alle Leitstellen'],...centers])}</label>
+            <div class="toolbar" style="margin:12px 0">${centerFilter('lssstat-assignment-center',center,d.centers)}
             <label>Fahrzeugtyp: ${personnelSelect('lssstat-assignment-type',type,[['all','Alle Fahrzeugtypen'],...filterTypes.map(t=>[t.id,t.name])])}</label>
             <label>Anzeigen: ${personnelSelect('lssstat-assignment-status',status,[['needs','Handlungsbedarf'],['all','Alle Fahrzeuge'],...Object.entries(labels)])}</label></div>
             <div class="toolbar" style="margin:12px 0">
@@ -121,7 +120,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
                 ${checking ? `<button id="lssstat-assignment-verify-stop" ${cancelCheck || state.stopWrite ? 'disabled' : ''}>${cancelCheck || state.stopWrite ? 'Abbruch angefordert' : 'Abbrechen'}</button>` : ''}
             </div>
             ${checking && (cancelCheck || state.stopWrite) ? `<div class="notice" role="status">${executing && activeVehicle ? `Abbruch angefordert – aktuelles Fahrzeug wird noch fertiggestellt: ${esc(activeVehicle)}` : 'Abbruch angefordert – keine weiteren Fahrzeuge werden gestartet.'}</div>` : ''}
-            <div class="muted">Aktionen gelten für Leitstelle, Fahrzeugtyp und Suche, unabhängig von Tabellenstatus und Seite. ${saved.skipFull!==false?'Schnellmodus: laut API/Cache volle Fahrzeuge können übersprungen werden.':'Alle berücksichtigten Fahrzeuge werden einzeln geprüft.'}</div>
+            <div class="muted">Aktionen gelten für Leitstellenbereich, Fahrzeugtyp und Suche, unabhängig von Tabellenstatus und Seite. ${saved.skipFull!==false?'Schnellmodus: laut API/Cache volle Fahrzeuge können übersprungen werden.':'Alle berücksichtigten Fahrzeuge werden einzeln geprüft.'}</div>
             <details id="lssstat-assignment-advanced" ${advancedOpen?'open':''}><summary>Erweiterte Funktionen <span style="font-size:.9em;font-weight:400;margin-left:10px"><span aria-hidden="true" style="color:#d97706">⚠</span> <strong>Hinweis:</strong> API-bedingt sind fehlerhafte Besetzungsanzeigen möglich. Vor jeder Personalzuweisung werden die Daten automatisch überprüft.</span></summary>
                 <div class="toolbar"><button id="lssstat-assignment-verify" ${busy()?'disabled':''}>Noch nicht einzeln geprüfte Fahrzeuge prüfen</button>
                 <button id="lssstat-assignment-verify-all" ${busy()?'disabled':''}>Alle im Filter einzeln prüfen</button>
@@ -132,7 +131,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
             ${checkMessage ? `<div class="notice">${esc(checkMessage)}</div>` : ''}
             ${checkErrors.length ? `<details><summary>Prüfprotokoll (${checkErrors.length} letzte Fehler)</summary><pre>${esc(checkErrors.join('\n'))}</pre></details>` : ''}
             ${executionMessage ? `<div class="notice" role="status">${esc(executionMessage)}${executionProgress?`<div><progress aria-label="${executionProgress.unit === 'buildings' ? 'Bearbeitete Wachen' : 'Bestätigte Personalzuweisungen'}" value="${executionProgress.done}" max="${executionProgress.total}" style="width:100%"></progress></div>`:""}</div>` : ''}
-            ${executionLog.length ? `<details id="lssstat-assignment-execution-log" ${executionLogOpen ? 'open' : ''}><summary>Zuweisungsprotokoll (letzte ${executionLog.length} Einträge)</summary><pre id="lssstat-assignment-execution-log-scroll" tabindex="0" aria-label="Zuweisungsprotokoll – scrollbare Einträge" style="box-sizing:content-box;max-height:15em;line-height:1.5;overflow:auto;white-space:pre;">${esc(executionLog.join('\n'))}</pre></details>` : ''}
+            ${renderActionLog({id:'lssstat-assignment-execution-log',generation:executionLogGeneration,entries:executionLog,label:'Zuweisungsprotokoll',defaultOpen:true})}
             ${previewView()}
             <div class="notice">Fahrzeuge: <b>${fmt(rows.length)}</b> · ${Object.entries(labels).map(([k,label])=>`${label}: <b>${fmt(counts[k])}</b>`).join(' · ')}</div>
             ${table([['Fahrzeug'],['Fahrzeugtyp'],['Wache'],['Ist',true],['Soll',true],['Status']], items.map(r => `<tr>
@@ -160,8 +159,10 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
         if (planning) preview = {data:d,saved,center,type,search:state.search,rows:[],running:true,partial:false,hidden:false,at:Date.now()};
         const selectedSearch=state.search;
         checking = true; cancelCheck = false; checkErrors = []; state.writing = true; state.stopWrite = false;
+        const batch=state.batchProgress={label:planning?'Personal – Zuweisungsplan':'Personal – Prüfung',total:groups.size,changed:0,skipped:0,errors:0,phase:'running',startedAt:Date.now(),unit:'Wachen'};
         let done = 0, resolved = 0, ambiguous = 0, failures = 0, lastError = '', lastRender = 0;
         const report = () => {
+            batch.changed=done-failures;batch.errors=failures;batch.detail=fmt(resolved)+' Fahrzeuge verifiziert · '+fmt(ambiguous)+' nicht eindeutig';
             checkMessage = `${done}/${groups.size} Wachen · ${resolved} Fahrzeuge verifiziert · ${ambiguous} nicht eindeutig · ${failures} Wachen fehlgeschlagen${lastError ? ' · Letzter Fehler: ' + lastError : ''}`;
         };
         try {
@@ -212,6 +213,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
             try { saveVerificationCache(cache); } catch (e) { lastError = `Cache nicht gespeichert: ${e.message}`; }
             report(); checkMessage += done < groups.size || cancelCheck || state.stopWrite ? ' · Abgebrochen' : ' · Fertig';
             if (planning && preview) { preview.running=false; preview.partial=cancelCheck || state.stopWrite || done<groups.size || (!skipBlocked() && failures>0) || state.data!==d || state.search!==selectedSearch; preview.at=Date.now(); }
+            batch.phase=done<groups.size||cancelCheck||state.stopWrite?'aborted':failures?'error':'done';
             checking = false; cancelCheck = false; state.writing = false; state.stopWrite = false; render();
         }
     }
@@ -254,7 +256,8 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
             : `${fmt(total)} Personaländerungen an ${fmt(targets.length)} Fahrzeugen in ${fmt(activeGroups.length)} Wachen ausführen? ${fmt(partialCount)} davon werden teilweise besetzt. ${fmt(notExecuted)} Fahrzeuge mit Mangel/Blockierung bleiben unverändert. Es werden ausschließlich die geplanten Änderungen ausgeführt. ${saved.removeExcess?'Der Plan kann auch das Lösen überschüssiger Bindungen enthalten.':'Keine Bindungen werden gelöst.'} Bei Änderungen oder Fehlern werden betroffene Fahrzeuge bzw. Wachen sicher übersprungen oder die Aktion gestoppt. Änderungen werden sofort im Spiel gespeichert; bei manuellem Abbruch wird das laufende Fahrzeug soweit sicher möglich fertiggestellt.`;
         if (!window.confirm(confirmation)) { if(approved) approved.hidden=false; render(); return; }
         if (direct) { preview=null; previewPage=0; checkMessage=''; checkErrors=[]; }
-        executing=true; checking=true; cancelCheck=false; state.writing=true; state.stopWrite=false; executionLog=[]; executionLogOpen=true; executionLogScrollTop=null; executionLogScrollLeft=0;
+        executing=true; checking=true; cancelCheck=false; state.writing=true; state.stopWrite=false; executionLog=[]; executionLogGeneration++;
+        const batch=state.batchProgress={label:'Personalzuweisung',total:activeGroups.length,changed:0,skipped:0,errors:0,phase:'running',startedAt:Date.now(),unit:'Wachen'};
         let confirmed=0, removed=0, finished=0, partialFinished=0, skipped=0, fatal='', lastRender=0;
         let processedBuildings=0, currentBuilding='', stage='';
         const reservedPeople=new Set();
@@ -263,8 +266,9 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
         // Full render includes filtering, sorting and pagination of the entire fleet.
         // Keep confirmation and cache writes immediate; batch only visual updates.
         const renderProgress=()=>{const now=Date.now(); if(now-lastRender>=750){lastRender=now;render();}};
-        const log=text=>{executionLog.push(text); if(executionLog.length>200) executionLog.shift();};
+        const log=(text,vehicleId=null)=>{executionLog.push(vehicleId===null?text:{text,vehicleId:String(vehicleId)});};
         const progress=()=>{
+            batch.changed=processedBuildings;batch.detail=fmt(confirmed)+' Personaländerungen bestätigt · '+fmt(skipped)+' Fahrzeuge übersprungen';
             executionProgress=direct?{done:processedBuildings,total:activeGroups.length,unit:'buildings'}:{done:confirmed,total};
             const prefix=direct?`${processedBuildings}/${activeGroups.length} Wachen bearbeitet · ${confirmed} Änderungen bestätigt (${removed} Bindungen gelöst)`:`${confirmed}/${total} Änderungen bestätigt (${removed} Bindungen gelöst)`;
             executionMessage=`${prefix} · ${finished} Fahrzeuge vollständig · ${partialFinished} teilweise · ${skipped} Fahrzeuge bei Ausführung übersprungen · ${notExecuted} nicht ausführbar (${shortageCount} mit Personalmangel, ${blockedCount} blockiert)${direct&&currentBuilding?' · '+stage+': '+currentBuilding:''}${fatal?' · '+fatal:''}`;
@@ -297,7 +301,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
                         blockedCount+=plans.filter(p=>p.status==='blocked').length;
                         const eligible=directBuildingTargets(plans,saved,reservedPeople);
                         for(const p of plans.filter(p=>!canExecute(p)&&['shortage','blocked'].includes(p.status))) {
-                            notExecuted++; log(`${p.name} #${p.id}: ${p.reason} – übersprungen`);
+                            notExecuted++; log(`${p.name} #${p.id}: ${p.reason} – übersprungen`,p.id);
                         }
                         targetRows=rows.filter(r=>eligible.has(String(r.v.id)));
                     } else if (!skipBlocked() && targetRows.some(r=>!sameApprovedPlan(approvedById.get(String(r.v.id)),fresh.get(String(r.v.id)),saved.allowPartial))) throw Object.assign(Error('Zuweisungsplan seit Vorschau geändert – neuen Plan erstellen'),{stopVerification:true});
@@ -313,7 +317,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
                     if (stop()) break;
                     const id=String(r.v.id), p=direct?fresh.get(id):approvedById.get(id);
                     if (!direct && !sameApprovedPlan(p,fresh.get(id),saved.allowPartial)) {
-                        skipped++; log(`${r.v.name} #${id}: Plan geändert – übersprungen`); progress(); renderProgress(); continue;
+                        skipped++; log(`${r.v.name} #${id}: Plan geändert – übersprungen`,id); progress(); renderProgress(); continue;
                     }
                     try {
                         activeVehicle=r.v.name;
@@ -321,7 +325,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
                         const result=await executeVehiclePlan(p,snapshot.crew.get(id),io,{
                             shouldStop:stop, shouldAbort:hardStop, allowPartial:saved.allowPartial===true,
                             onConfirmed:({id:personId,count,removed:wasRemoved})=>{
-                                confirmed++; if(wasRemoved) removed++; cacheCount(r,count); log(`${r.v.name} #${id}: Personal ${personId} ${wasRemoved?'gelöst':'zugewiesen'} (${count}/${p.target})`);
+                                confirmed++; if(wasRemoved) removed++; cacheCount(r,count); log(`${r.v.name} #${id}: Personal ${personId} ${wasRemoved?'gelöst':'zugewiesen'} (${count}/${p.target})`,id);
                                 progress();
                                 // Die Übersicht verwendet den verifizierten Cache; die API-Werte bleiben unverändert.
                                 renderProgress();
@@ -339,7 +343,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
                         }
                         const scope=executionFailureScope(e,skipBlocked());
                         const detail=`${r.v.name} #${id}: ${e.message}`;
-                        log(detail); skipped++;
+                        log(detail,id); skipped++;
                         if(scope==='all'){fatal=detail;break;}
                         if(scope==='building'){skipped+=targetRows.length-index-1;log(`Wache ${buildingId}: übrige Fahrzeuge aus Sicherheitsgründen übersprungen`);break;}
                         progress(); renderProgress();
@@ -355,6 +359,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
             try{saveVerificationCache(cache);}catch(e){log(`Cache nicht gespeichert: ${e.message}`);}
             const stopped=stop(); activeVehicle=''; currentBuilding=''; progress(); executionMessage+=fatal?' · Ausführung gestoppt':stopped?' · Abgebrochen':' · Fertig';
             executionMessage+=' · Weitere Aktionen sind direkt möglich. Nur bei geändertem Fahrzeugbestand Daten neu laden.';
+            batch.phase=fatal?'error':stopped?'aborted':'done';
             preview=null; previewPage=0; executing=false; checking=false; cancelCheck=false; state.writing=false; state.stopWrite=false; render();
         }
     }
@@ -381,25 +386,6 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
         $('#lssstat-assignment-verify-all')?.addEventListener('click', () => void runVerification(true));
         $('#lssstat-assignment-verify-stop')?.addEventListener('click', e => { cancelCheck = true; e.currentTarget.disabled = true; render(); });
         if (checking) for (const id of ['center','type','status']) { const el = $('#lssstat-assignment-' + id); if (el) el.disabled = true; }
-        const logDetails = $('#lssstat-assignment-execution-log');
-        const logScroll = $('#lssstat-assignment-execution-log-scroll');
-        const restoreLogScroll = () => {
-            if (!logDetails?.open || !logScroll?.clientHeight) return;
-            logScroll.scrollTop = executionLogScrollTop ?? logScroll.scrollHeight;
-            logScroll.scrollLeft = executionLogScrollLeft;
-        };
-        logDetails?.addEventListener('toggle', e => {
-            if (!e.currentTarget.isConnected) return;
-            executionLogOpen = e.currentTarget.open;
-            if (executionLogOpen) restoreLogScroll();
-        });
-        logScroll?.addEventListener('scroll', () => {
-            if (!logScroll.isConnected || !logDetails?.open || !logScroll.clientHeight) return;
-            const atBottom = logScroll.scrollHeight - logScroll.clientHeight - logScroll.scrollTop <= 2;
-            executionLogScrollTop = atBottom ? null : logScroll.scrollTop;
-            executionLogScrollLeft = logScroll.scrollLeft;
-        });
-        restoreLogScroll();
         $('#lssstat-assignment-settings')?.addEventListener('toggle', e => {
             if (e.currentTarget.isConnected) settingsOpen = e.currentTarget.open;
         });
