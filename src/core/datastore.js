@@ -23,6 +23,9 @@ buildings,
     const vehicleById = new Map();
     const vehiclesByBuilding = new Map();
     const extensionsByBuilding = new Map();
+    // Raw inventory for purchase planning, including known-empty arrays.
+    // Do not infer empty inventory from the statistics index (which deduplicates).
+    const rawExtensionsByBuilding = new Map();
 
     const groups = {
         building: {},
@@ -131,6 +134,7 @@ buildings,
 
         stations.push(st);
         byBuilding.set(st.id, st);
+        if (Array.isArray(b.extensions)) rawExtensionsByBuilding.set(st.id,b.extensions);
 
         inc(groups.building, org);
 
@@ -352,6 +356,7 @@ buildings,
         centerById: new Map(centerRows.map(c => [c.id, c])),
         vehiclesByBuilding,
         extensionsByBuilding,
+        rawExtensionsByBuilding,
         extensions: [...extensions.values()],
         vehicleByType,
         vehicleById,
