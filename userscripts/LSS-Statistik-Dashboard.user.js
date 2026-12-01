@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Statistik-Dashboard
 // @license      MIT
-// @version      3.2.0
+// @version      3.3.0
 // @author       cpu99 x ChatGPT
 // @description  Nur lesende Gebäude- und Fahrzeugstatistiken, Erweiterungsübersicht, Filter, Diagramme und CSV-Export
 // @namespace    local.lss.statistics.readonly
@@ -531,6 +531,20 @@
           "Gebäudetyp": (r) => r.st ? type(r.st) : null,
           "Status": (r) => extStatus(r)
         }, "Wache", "asc", (r) => r.st?.name ?? r.buildingId);
+      case "purchase":
+        return named({ "Wache": name, "Wachenkategorie": (r) => r.categoryName, "Leitstellenbereich": (r) => r.centerName, "Warenkorb": (r) => r.cart?.name, "Fehlend": (r) => r.missingCount, "Freie Plätze": (r) => r.free, "Credits": (r) => r.total, "Status": (r) => r.status }, "Wache");
+      case "expansion":
+        return named({
+          "Wache": name,
+          "Wachenkategorie": (r) => r.categoryName,
+          "Leitstellenbereich": (r) => r.centerName,
+          "Ist": (r) => r.level,
+          "Maximum": (r) => r.maxLevel,
+          "Soll": (r) => r.target,
+          "Fehlend": (r) => r.missing,
+          "Credits": (r) => r.cost,
+          "Status": (r) => r.status
+        }, "Wache");
       case "personnel":
         return named({ "Wache": name, "Gebäudetyp": type, "Werbung": hiring }, "Wache");
       case "personnel-assignment":
@@ -579,6 +593,37 @@
     state.tableSort[id] = nextSort(state.tableSort[id], key);
     state.page = 0;
     return true;
+  }
+
+  // src/ui/filters.js
+  function createSearchFilter(state) {
+    function filter(rows) {
+      const q = low(state.search.trim());
+      if (!q) return rows;
+      return rows.filter(
+        (r) => [
+          r.name,
+          r.type,
+          r.small ? effectiveBuildingName(r) : null,
+          r.org,
+          r.id,
+          r.caption,
+          r.familyName,
+          r.center
+        ].some((x) => low(x).includes(q))
+      );
+    }
+    return filter;
+  }
+  var CENTER_FILTER_LABEL = "Leitstellenbereich";
+  function centerFilterOptions(centers = []) {
+    return [["all", "Alle Leitstellenbereiche"], ...centers.map((c) => [String(c.id), String(c.name)]).sort((a, b) => a[1].localeCompare(b[1], "de", { numeric: true }) || a[0].localeCompare(b[0], "de"))];
+  }
+  function filterSelect(id, label, value, options, disabled = false) {
+    return '<label for="' + esc(id) + '">' + esc(label) + ': <select id="' + esc(id) + '" ' + (disabled ? "disabled" : "") + ">" + options.map(([key, name2]) => '<option value="' + esc(key) + '" ' + (String(key) === String(value) ? "selected" : "") + ">" + esc(name2) + "</option>").join("") + "</select></label>";
+  }
+  function centerFilter(id, value, centers, disabled = false) {
+    return filterSelect(id, CENTER_FILTER_LABEL, value, centerFilterOptions(centers), disabled);
   }
 
   // src/ui/tables.js
@@ -801,12 +846,6 @@ ${options}
       const unknown = rows.length - active - inactive;
       const { items, pageCtl } = pageRows(rows);
       const blocked = state.writing || state.loading || state.pending || state.writeNeedsRefresh || actionManager.singleBusy || statusState.needsReload || state.buildingBulkPending;
-      const centerOptions = state.data.centers.slice().sort((a, b) => a.name.localeCompare(b.name, "de")).map((c) => `
-                <option value="${esc(c.id)}"
-                    ${state.buildingCenter === c.id ? "selected" : ""}>
-                    ${esc(c.name)}
-                </option>
-            `).join("");
       const option = (value, label, current) => `
             <option value="${value}"
                 ${value === current ? "selected" : ""}>
@@ -822,17 +861,7 @@ ${options}
             <h3>${esc(state.detail.name)} – Einzelne Wachen</h3>
 
             <div class="toolbar" style="margin:12px 0">
-                <label>
-                    Leitstellenbereich:
-                    <select id="lssstat-building-center">
-                        ${option(
-        "all",
-        "Alle Leitstellenbereiche",
-        state.buildingCenter
-      )}
-                        ${centerOptions}
-                    </select>
-                </label>
+                ${centerFilter("lssstat-building-center", state.buildingCenter, state.data.centers)}
 
                 <label>
                     Aktivstatus:
@@ -1104,12 +1133,7 @@ ${pageCtl}
         ["active", "Aktiv"],
         ["inactive", "Inaktiv"]
       ];
-      const centerOptions = [
-        ["all", "Alle Leitstellenbereiche"],
-        ...state.data.centers.slice().sort(
-          (a, b) => a.name.localeCompare(b.name, "de")
-        ).map((c) => [c.id, c.name])
-      ];
+      const centerOptions = centerFilterOptions(state.data.centers);
       const buildingTypeOptions = [
         ["all", "Alle Gebäudetypen"],
         ...new Map(
@@ -1129,7 +1153,7 @@ ${pageCtl}
       const entries = kind === "stations" ? [
         [
           "stationCenter",
-          "Leitstellenbereich",
+          CENTER_FILTER_LABEL,
           centerOptions
         ],
         [
@@ -1316,24 +1340,7 @@ ${pageCtl}
 class="toolbar"
 style="margin:10px 0"
 >
-    <label for="lssstat-center">
-        Leitstellenbereich:
-            </label>
-
-<select id="lssstat-center">
-    <option value="all">
-        Alle Leitstellenbereiche
-            </option>
-
-${state.data.centers.slice().sort(
-        (a, b) => a.name.localeCompare(b.name, "de")
-      ).map((c) => `
-             <option
-               value="${esc(c.id)}"
-               ${c.id === state.center ? "selected" : ""}
-             >${esc(c.name)}</option>
-           `).join("")}
-</select>
+    ${centerFilter("lssstat-center", state.center, state.data.centers)}
 
 <span class="muted">
     Aktiviert / Gekauft
@@ -2291,7 +2298,16 @@ ${p.ready.length ? "" : "disabled"}
   }
 
   // src/ui/shell.js
-  function batchProgressView(batch, stopping = false) {
+  function estimatedRemaining(batch, now = Date.now()) {
+    if (!batch || batch.phase !== "running") return "";
+    const done = batch.changed + batch.skipped + batch.errors;
+    if (done >= batch.total) return "Restzeit: < 1 Sek.";
+    if (!Number.isFinite(batch.startedAt) || done < 2 || now <= batch.startedAt) return "Restzeit: wird ermittelt …";
+    const seconds = Math.max(1, Math.ceil((now - batch.startedAt) / 1e3 / done * (batch.total - done)));
+    const h = Math.floor(seconds / 3600), m = Math.floor(seconds % 3600 / 60), s = seconds % 60;
+    return "Restzeit: ca. " + (h ? h + " Std. " + m + " Min." : m ? m + " Min. " + s + " Sek." : s + " Sek.");
+  }
+  function batchProgressView(batch, stopping = false, now = Date.now()) {
     if (!batch) return null;
     const processed = batch.changed + batch.skipped + batch.errors;
     const percent = batch.total ? Math.min(100, Math.floor(processed / batch.total * 100)) : 0;
@@ -2312,7 +2328,10 @@ ${p.ready.length ? "" : "disabled"}
       count: `${fmt(processed)} / ${fmt(batch.total)} (${percent} %)`,
       changed: `${fmt(batch.changed)} geändert`,
       skipped: `${fmt(batch.skipped)} übersprungen`,
-      errors: `${fmt(batch.errors)} Fehler`
+      errors: `${fmt(batch.errors)} Fehler`,
+      eta: phase === "running" ? estimatedRemaining(batch, now) : "",
+      unit: batch.unit ?? "",
+      detail: batch.detail ?? ""
     };
   }
   function createShell({ css, state, render, load, exportCSV, onSearchChange, title = "LSS Statistik-Dashboard" }) {
@@ -2379,6 +2398,9 @@ ${p.ready.length ? "" : "disabled"}
          <span id="lssstat-batch-changed"></span>
          <span id="lssstat-batch-skipped"></span>
          <span id="lssstat-batch-errors"></span>
+         <span id="lssstat-batch-unit"></span>
+         <span id="lssstat-batch-eta"></span>
+         <span id="lssstat-batch-detail"></span>
        </div>
      </div>
    </div>
@@ -2395,9 +2417,9 @@ ${p.ready.length ? "" : "disabled"}
       $("#lssstat-progress").hidden = Boolean(view);
       if (!view) return;
       panel.dataset.phase = view.phase;
-      for (const key of ["title", "count", "changed", "skipped", "errors"]) {
+      for (const key of ["title", "count", "changed", "skipped", "errors", "unit", "eta", "detail"]) {
         const el = $(`#lssstat-batch-${key}`);
-        if (el.textContent !== view[key]) el.textContent = view[key];
+        if (el && el.textContent !== view[key]) el.textContent = view[key];
       }
       $("#lssstat-batch-bar").value = view.percent;
     }
@@ -2444,25 +2466,61 @@ ${p.ready.length ? "" : "disabled"}
     return { root, $, progress, clearSearch, renderBatchProgress };
   }
 
-  // src/ui/filters.js
-  function createSearchFilter(state) {
-    function filter(rows) {
-      const q = low(state.search.trim());
-      if (!q) return rows;
-      return rows.filter(
-        (r) => [
-          r.name,
-          r.type,
-          r.small ? effectiveBuildingName(r) : null,
-          r.org,
-          r.id,
-          r.caption,
-          r.familyName,
-          r.center
-        ].some((x) => low(x).includes(q))
-      );
+  // src/ui/action-log.js
+  function renderLogEntry(entry) {
+    const text = String(typeof entry === "object" && entry !== null ? entry.text ?? "" : entry).replace(/\r?\n/g, " ");
+    const vehicleId = typeof entry === "object" && entry !== null ? String(entry.vehicleId ?? "") : "";
+    if (!/^[1-9]\d*$/.test(vehicleId)) return esc(text);
+    const token = "#" + vehicleId + ":", index = text.indexOf(token);
+    if (index < 0) return esc(text);
+    return esc(text.slice(0, index)) + '<a class="lssstat-log-vehicle" href="/vehicles/' + vehicleId + '/zuweisung" target="_blank" rel="noopener noreferrer" title="Personalzuweisung öffnen">#' + vehicleId + "</a>" + esc(text.slice(index + token.length - 1));
+  }
+  function renderActionLog({ id, generation = 0, entries, label = "Änderungsprotokoll", defaultOpen = false }) {
+    if (!entries?.length) return "";
+    return '<details id="' + esc(id) + '" class="lssstat-action-log" data-log-generation="' + esc(generation) + '" ' + (defaultOpen ? "open" : "") + "><summary>" + esc(label) + " (" + fmt(entries.length) + ')</summary><div id="' + esc(id) + '-scroll" class="lssstat-action-log-scroll" tabindex="0" aria-label="' + esc(label) + ' – scrollbare Einträge">' + entries.map((entry) => '<div class="lssstat-action-log-entry">' + renderLogEntry(entry) + "</div>").join("") + "</div></details>";
+  }
+  function createLogState() {
+    const saved = /* @__PURE__ */ new Map();
+    function capture(root) {
+      for (const details of root.querySelectorAll(".lssstat-action-log")) {
+        const scroll = details.querySelector(".lssstat-action-log-scroll");
+        const generation = details.dataset.logGeneration;
+        const prev = saved.get(details.id);
+        const same = prev?.generation === generation;
+        let top = same ? prev.top : null, left = same ? prev.left : 0;
+        if (details.open && scroll?.clientHeight) {
+          const atBottom = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 2;
+          top = atBottom ? null : scroll.scrollTop;
+          left = scroll.scrollLeft;
+        }
+        saved.set(details.id, { generation, open: details.open, top, left });
+      }
     }
-    return filter;
+    function restore(root) {
+      for (const details of root.querySelectorAll(".lssstat-action-log")) {
+        const scroll = details.querySelector(".lssstat-action-log-scroll");
+        const prev = saved.get(details.id);
+        const same = prev?.generation === details.dataset.logGeneration;
+        if (same) details.open = prev.open;
+        let top = same ? prev.top : null, left = same ? prev.left : 0;
+        const apply = () => {
+          if (details.open && scroll?.clientHeight) {
+            scroll.scrollTop = top ?? scroll.scrollHeight;
+            scroll.scrollLeft = left;
+          }
+        };
+        details.addEventListener("toggle", () => {
+          if (details.isConnected && details.open) apply();
+        });
+        scroll?.addEventListener("scroll", () => {
+          if (!details.open || !scroll.clientHeight) return;
+          top = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 2 ? null : scroll.scrollTop;
+          left = scroll.scrollLeft;
+        });
+        apply();
+      }
+    }
+    return { capture, restore };
   }
 
   // src/ui/charts.js
@@ -3031,6 +3089,7 @@ ${p.ready.length ? "" : "disabled"}
       extensions: [...extensions.values()],
       vehicleByType,
       vehicleById,
+      buildingMeta: bmeta,
       vehicleMeta: vmeta,
       compactVehicles,
       groups,
@@ -3102,6 +3161,43 @@ ${p.ready.length ? "" : "disabled"}
       },
       updateExtension(site, confirmed) {
         updateLocalExtension(data, site, confirmed);
+        revision++;
+      },
+      // Eine neue, eindeutig bestätigte Fahrzeug-ID in sämtliche Statistikindizes aufnehmen.
+      addPurchasedVehicle(raw) {
+        const id = String(raw?.id), typeId = String(raw?.vehicle_type), buildingId = String(raw?.building_id);
+        if (!/^[1-9]\d*$/.test(id) || !/^\d+$/.test(typeId) || data.vehicleById.has(id)) throw Error("Neue Fahrzeug-ID nicht eindeutig");
+        const st = building(buildingId), family = data.familyByKey.get(st.familyKey), center = data.centerById.get(st.center);
+        if (!family || !center || !data.vehicleMeta[typeId]) throw Error("Statistikindizes nicht eindeutig");
+        const type2 = data.vehicleMeta[typeId].caption;
+        const cv = {
+          id,
+          typeId,
+          type: type2,
+          buildingId,
+          name: String(raw.caption || type2 + " #" + id),
+          assignment: trailerAssignment(raw),
+          assignedPersonnel: Number.isSafeInteger(raw.assigned_personnel_count) && raw.assigned_personnel_count >= 0 ? raw.assigned_personnel_count : null,
+          maxPersonnelOverride: raw.max_personnel_override == null ? null : Number.isSafeInteger(raw.max_personnel_override) ? raw.max_personnel_override : -1,
+          status: raw.fms_real ?? raw.fms ?? raw.state ?? null
+        };
+        data.compactVehicles.push(cv);
+        data.vehicleById.set(id, cv);
+        addToIndex(data.vehiclesByBuilding, buildingId, cv);
+        addToIndex(data.vehicleByType, typeId, cv);
+        inc(data.groups.vehicle, st.org);
+        st.vehicles++;
+        inc(st.byType, type2);
+        family[st.small ? "small" : "normal"].vehicles++;
+        center.vehicles++;
+        inc(center.byVehicle, type2);
+        data.vehicles++;
+        revision++;
+      },
+      updateBuildingLevel(id, level) {
+        const st = building(id);
+        if (!Number.isSafeInteger(level) || level < 0 || !Number.isSafeInteger(st.maxLevel) || level > st.maxLevel) throw Error("Ungültige bestätigte Ausbaustufe");
+        st.level = level;
         revision++;
       },
       updateBuildingStatus(id, prop, value) {
@@ -3256,6 +3352,8 @@ ${p.ready.length ? "" : "disabled"}
     const personnelManager = management?.createPersonnelManager({ state, dataStore, actionManager, render, progress, scrollToTop });
     const { personnelView, bindPersonnel } = management?.createPersonnelViews({ state, actionManager, personnelManager, pageRows, render }) ?? {};
     const { personnelAssignmentView, bindPersonnelAssignment } = management?.createPersonnelAssignmentViews({ state, pageRows, render }) ?? {};
+    const { purchaseView, bindPurchase } = management?.createPurchaseViews?.({ state, dataStore, actionManager, pageRows, render }) ?? {};
+    const { expansionView, bindExpansion } = management?.createExpansionViews?.({ state, dataStore, actionManager, pageRows, render }) ?? {};
     const trailerManager = management?.createTrailerManager({ state, trailerUI, statusState, actionManager, dataStore, render, progress, scrollToTop });
     const { trailerView, bindTrailers } = management?.createTrailerViews({ state, trailerUI, trailerManager, pageRows, render }) ?? {};
     async function load() {
@@ -3347,13 +3445,20 @@ ${p.ready.length ? "" : "disabled"}
       ["vehicletypes", "Fahrzeugtypen"],
       ["extensions", "Erweiterungen"],
       ["stations", "Einzelne Wachen"],
-      ...management ? [["personnel", "Personalwerbung"], ["personnel-assignment", "Personalzuweisung"], ["trailers", "Anhängerzuweisung"]] : [],
+      ...management ? [["personnel", "Personalwerbung"], ["personnel-assignment", "Personalzuweisung"], ["trailers", "Anhängerzuweisung"], ["expansion", "Wachenausbau"], ["purchase", "Fahrzeugbeschaffung"]] : [],
       ["centers", "Leitstellenbereiche"]
     ];
     let lastNavigationHTML;
+    const actionLogs = createLogState();
+    let lastWriteLog = null, writeLogGeneration = 0;
     function render() {
       renderBatchProgress();
       const content = $("#lssstat-content");
+      actionLogs.capture(content);
+      if (lastWriteLog !== state.writeLog) {
+        lastWriteLog = state.writeLog;
+        writeLogGeneration++;
+      }
       const navigation = $(".tabs");
       const navigationHTML = tabs.map(
         ([id, n]) => `
@@ -3368,7 +3473,7 @@ ${p.ready.length ? "" : "disabled"}
         navigation.innerHTML = navigationHTML;
         lastNavigationHTML = navigationHTML;
       }
-      $("#lssstat-export").disabled = !state.data || state.tab === "overview" || state.tab === "personnel-assignment" || state.writing;
+      $("#lssstat-export").disabled = !state.data || state.tab === "overview" || state.tab === "personnel-assignment" || state.tab === "expansion" || state.tab === "purchase" || state.writing;
       $("#lssstat-load").disabled = state.loading || state.writing || actionManager.singleBusy;
       if (!state.data) {
         content.innerHTML = `
@@ -3396,17 +3501,13 @@ ${p.ready.length ? "" : "disabled"}
      `;
       }
       if (management && state.writeLog.length) {
-        html += `
-       <details>
-         <summary>
-           Änderungsprotokoll
-           (${state.writeLog.length})
-         </summary>
-         <pre>${esc(
-          state.writeLog.slice(-100).join("\n")
-        )}</pre>
-       </details>
-     `;
+        const purchaseLog = ["Wachenausbau", "Fahrzeugbeschaffung", "Kleinwachen-Upgrade"].includes(state.batchProgress?.label);
+        html += renderActionLog({
+          id: "lssstat-write-log",
+          generation: writeLogGeneration,
+          entries: state.writeLog,
+          label: purchaseLog ? "Kaufprotokoll" : "Änderungsprotokoll"
+        });
       }
       if (management && state.pending) {
         html += writeDialog();
@@ -3415,6 +3516,10 @@ ${p.ready.length ? "" : "disabled"}
         html += trailerView();
       } else if (management && state.tab === "personnel") {
         html += personnelView();
+      } else if (management && state.tab === "purchase") {
+        html += purchaseView?.() ?? "";
+      } else if (management && state.tab === "expansion") {
+        html += expansionView?.() ?? "";
       } else if (management && state.tab === "personnel-assignment") {
         html += personnelAssignmentView();
       } else if (state.tab === "buildingtypes" && state.detail?.kind === "building") {
@@ -3440,12 +3545,15 @@ ${p.ready.length ? "" : "disabled"}
         });
       }
       content.innerHTML = html;
+      actionLogs.restore(content);
       bind();
       decorateStatusViews();
     }
     function bind() {
       const c = $("#lssstat-content");
       if (management && state.tab === "trailers") bindTrailers(c);
+      if (management && state.tab === "purchase" && state.data) bindPurchase?.(c);
+      if (management && state.tab === "expansion" && state.data) bindExpansion?.(c);
       if (management && state.tab === "personnel") bindPersonnel(c);
       if (management && state.tab === "personnel-assignment" && state.data) bindPersonnelAssignment(c);
       $(".tabs").querySelectorAll("[data-tab]").forEach((b) => {
@@ -3559,7 +3667,7 @@ ${p.ready.length ? "" : "disabled"}
       bindCharts();
     }
     function exportCSV() {
-      if (state.tab === "personnel-assignment") return;
+      if (state.tab === "personnel-assignment" || state.tab === "expansion" || state.tab === "purchase") return;
       const csv = buildCSV({ state, stationFilters, filter, personnelManager, trailerManager, statistics });
       downloadCSV(csv, state.tab);
     }
@@ -4250,6 +4358,30 @@ ${p.ready.length ? "" : "disabled"}
     width: 100% !important;\r
     max-width: 130px !important;\r
 }\r
+\r
+/* Gemeinsame Protokolle: zehn sichtbare Einträge, ältere per Scroll erreichbar. */\r
+#lssstat-root .lssstat-action-log { margin: 6px 0; }\r
+#lssstat-root .lssstat-action-log-scroll {\r
+  box-sizing: content-box;\r
+  line-height: 1.5;\r
+  max-height: 15em;\r
+  overflow: auto;\r
+  white-space: pre;\r
+  font-family: monospace;\r
+  padding: 0 8px;\r
+}\r
+#lssstat-root .lssstat-action-log-entry {\r
+  line-height: 1.5em;\r
+  height: 1.5em;\r
+  min-width: max-content;\r
+}\r
+#lssstat-root .lssstat-purchase-summary {\r
+  margin-left: auto;\r
+  font-weight: 600;\r
+  color: var(--text, inherit);\r
+}\r
+\r
+#lssstat-root .lssstat-log-vehicle { color: var(--link) !important; text-decoration: underline !important; cursor: pointer; }\r
 `;
 
   // src/entries/statistics.js
