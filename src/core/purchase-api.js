@@ -9,9 +9,16 @@ async function request(path, accept, method='GET') {
         throw Error('Kaufanfrage fehlgeschlagen: HTTP '+response.status);
     return response;
 }
+export function parsePurchaseCredits(data) {
+    // Ausschließlich den aktuell verfügbaren persönlichen Creditbestand lesen.
+    // Gesamtverdienst, Verbandscredits und Coins sind kein Kaufbudget.
+    if (!data || !Object.hasOwn(data,'credits_user_current'))
+        throw Error('Creditbestand fehlt in /api/userinfo (credits_user_current)');
+    return creditAmount(data.credits_user_current);
+}
 export async function readPurchaseCredits() {
     const data=await (await request('/api/userinfo','application/json')).json();
-    return creditAmount(data?.credits);
+    return parsePurchaseCredits(data);
 }
 export const readPurchaseBuilding = personnelServerBuilding;
 export function levelPurchasePath(id,target) {

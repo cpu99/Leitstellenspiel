@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {categoryOf,normalizeTarget,expansionRow,createExpansionPlan,canAfford,liveLevel,executeCreditPurchase,creditAmount} from '../src/modules/expansion.js';
-import {levelPurchasePath,parseLevelQuote} from '../src/core/purchase-api.js';
+import {levelPurchasePath,parseLevelQuote,parsePurchaseCredits} from '../src/core/purchase-api.js';
 
 const prices=n=>Array.from({length:n},(_,i)=>i===0?10000:50000);
 const meta={0:{caption:'Feuerwache',maxLevel:19,levelPrices:{credits:prices(19)}},18:{caption:'Feuerwache (Kleinwache)',maxLevel:5,levelPrices:{credits:prices(5)}}};
@@ -61,4 +61,13 @@ test('Live-Angebot akzeptiert nur passende Credit-URL und eindeutigen Preis',()=
     assert.throws(()=>parseLevelQuote(doc(link('https://example.com'+path)),'123',5,origin));
     assert.throws(()=>parseLevelQuote(doc(link(path,'Stufe 5: 150.000 Credits')),'123',5,origin));
     assert.throws(()=>parseLevelQuote(doc(link(path),link(path)),'123',5,origin));
+});
+
+test('Nur aktueller persönlicher Creditbestand ist als Kaufbudget zulässig',()=>{
+    assert.equal(parsePurchaseCredits({credits_user_current:12345,credits_user_total:999999,credits_alliance_current:50000,coins:99}),12345);
+    assert.equal(parsePurchaseCredits({credits_user_current:0}),0);
+    assert.equal(parsePurchaseCredits({credits_user_current:'12345'}),12345);
+    for (const data of [{credits:999999},{credits_user_total:999999},{credits_alliance_current:999999},{coins:999999},{credits_user_current:null},{credits_user_current:-1},{credits_user_current:1.5},{credits_user_current:''},null]) {
+        assert.throws(()=>parsePurchaseCredits(data));
+    }
 });
