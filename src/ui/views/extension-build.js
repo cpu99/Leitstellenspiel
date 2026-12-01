@@ -5,24 +5,25 @@ import { hrefB, table } from '../tables.js';
 import { extensionCatalog, extensionInventory, extensionStatus, matchesExtensionStatus, mergeExtensionCart } from '../../modules/extension-build.js';
 import { readPurchaseCredits } from '../../core/purchase-api.js';
 import { canAfford, creditAmount } from '../../modules/expansion.js';
-import { checkExtensionLine, readExtensionPage, readExtensionStation } from '../../core/extension-build-api.js';
+import { checkExtensionLine, readExtensionPage, readExtensionStation, requestExtensionPurchase } from '../../core/extension-build-api.js';
+import { executeExtensionLine } from '../../modules/extension-purchase.js';
 import { sleep } from '../../core/utils.js';
 import { ACTION_DELAY_MS } from '../../core/config.js';
 
-// Development: live offer inspection and budget check. No purchase requests.
-export function createExtensionBuildViews({state,actionManager,pageRows,render}) {
+// Extension cart: live credit-only purchases after explicit confirmation.
+export function createExtensionBuildViews({state,dataStore,actionManager,pageRows,render}) {
     let category='',center='all',kind='all',status='all',cart=[],cartPage=0;
     let selected=new Set(), targets=new Map(), currentData=null, message='', rejected=[];
-    let balance=null,reserve=0,reading=false,preview=null;
+    let balance=null,reserve=0,reading=false,preview=null,purchaseSummary='';
     const invalidate=()=>{preview=null;};
-    const locked=()=>state.loading||state.writing||state.writeNeedsRefresh||state.pending||actionManager.singleBusy||reading;
+    const locked=()=>state.loading||state.writing||state.writeNeedsRefresh||state.pending||actionManager.singleBusy||reading||actionManager.isBlocked?.();
     const search=createSearchFilter(state);
     const disabled=()=>locked()?' disabled':'';
     const button=(id,label,off=false)=>'<button id="'+id+'" '+(locked()||off?'disabled':'')+'>'+esc(label)+'</button>';
     function sync(){
         if(currentData===state.data)return;
         if(currentData&&cart.length)message='Daten aktualisiert – der bisherige Warenkorb wurde aus Sicherheitsgründen geleert.';
-        currentData=state.data;selected.clear();targets.clear();cart=[];cartPage=0;rejected=[];balance=null;invalidate();
+        currentData=state.data;selected.clear();targets.clear();cart=[];cartPage=0;rejected=[];balance=null;purchaseSummary='';invalidate();
     }
     function availableCategories(d){
         return [...new Set(d.stations.map(effectiveBuildingType))].filter(id=>extensionCatalog(d.buildingMeta,id).length)
@@ -58,7 +59,7 @@ export function createExtensionBuildViews({state,actionManager,pageRows,render})
         const pages=Math.max(1,Math.ceil(cart.length/100));
         cartPage=Math.max(0,Math.min(cartPage,pages-1));
         const opts=category?c.map(e=>[e.name,e.name]):[];
-        return '<div class="notice">Entwicklungsstand: Warenkorb, Live-Angebotsprüfung und Creditprüfung. Die Live-Prüfung verändert nichts im Spiel. Kaufaktionen sind noch nicht freigegeben.</div>'+
+        return '<div class="notice">Entwicklungsstand: Credit-Bauaufträge mit automatischer Live-Prüfung. Nur bestätigte Käufe werden übernommen. Nicht verfügbare Angebote werden übersprungen; bei unklarem Kaufzustand wird gestoppt.</div>'+
             '<div class="toolbar">'+centerFilter('extbuild-center',center,d.centers,!!locked())+
             filterSelect('extbuild-category','Wachenkategorie',category,[['','Bitte auswählen'],...categories],!!locked())+
             filterSelect('extbuild-kind','Erweiterungstyp',kind,[['all','Alle'],...opts],!!locked())+
@@ -66,7 +67,7 @@ export function createExtensionBuildViews({state,actionManager,pageRows,render})
             (message?'<div class="notice">'+esc(message)+'</div>':'')+
             '<div class="toolbar">'+button('extbuild-balance','Creditbestand abrufen')+' Credits: <b>'+esc(balance===null?'Unbekannt':fmt(balance))+'</b> <label>Creditreserve: <input id="extbuild-reserve" type="number" min="0" step="1" value="'+reserve+'" '+disabled()+'></label></div>'+
             (balance!==null?'<div class="notice">'+(canAfford(balance,total,reserve)?'Creditbestand reicht für den geschätzten Warenkorb.':'Nicht genügend Credits einschließlich Reserve.')+'</div>':'')+
-            '<div class="toolbar">'+button('extbuild-check','Bauaufträge live prüfen',!cart.length)+'</div>'+previewView()+
+            '<div class="toolbar">'+button('extbuild-buy','Bauaufträge starten',!cart.length)+button('extbuild-check','Bauaufträge live prüfen',!cart.length)+(purchaseSummary?' <span class="lssstat-purchase-summary" role="status">'+esc(purchaseSummary)+'</span>':'')+'</div>'+previewView()+
             '<h3>Warenkorb ('+fmt(count)+' Bauaufträge)</h3>'+
             '<div class="toolbar">'+button('extbuild-clear','Warenkorb leeren',!cart.length)+'</div>'+
             table([['Wachenkategorie'],['Erweiterung'],['Wachen',true],['Aufträge',true],['Bis zu Credits',true],['Aktion']],groups.map(g=>'<tr><td>'+esc(d.buildingMeta[g.category]?.caption??g.category)+'</td><td>'+esc(g.name)+'</td><td class="num">'+fmt(g.stations)+'</td><td class="num">'+fmt(g.count)+'</td><td class="num">'+fmt(g.cost)+'</td><td><button data-extbuild-remove-group="'+esc(g.key)+'" '+disabled()+'>Entfernen</button></td></tr>').join(''))+
@@ -104,6 +105,67 @@ export function createExtensionBuildViews({state,actionManager,pageRows,render})
                 (result.offers??[]).map(o=>esc('ID '+o.typeId+' · '+fmt(o.cost)+' Credits · '+o.method+(o.counter?' · Gebaut '+o.counter.built+' / '+o.counter.limit:''))).join('<br>')+
                 (result.status==='blocked'&&result.diagnostics?.length?'<details><summary>Linkdiagnose</summary>'+result.diagnostics.map(o=>'<div>'+esc('ID '+o.typeId+' · '+o.label+' · '+(o.disabled?'gesperrt':'aktiv')+' · '+o.method+' · Namenszuordnung: '+(o.captionMatch?'ja':'nein')+' · '+(o.source??'')+' · Link: '+(o.href??'')+' · Kontext: '+o.row+(o.priceError?' · '+o.priceError:''))+'</div>').join('')+'</details>':'')+'</td></tr>').join(''))+
             (p.rows.length>100?'<p>Erste 100 Positionen; alle Ergebnisse stehen im globalen Protokoll.</p>':'')+'</details>';
+    }
+    async function buyCart(){
+        if(locked()||!cart.length||!dataStore)return;
+        const d=state.data,lines=cart.map(x=>({...x})),fixedReserve=reserve;
+        const total=lines.reduce((n,x)=>n+x.cost,0),count=lines.reduce((n,x)=>n+x.missing,0);
+        if(!Number.isSafeInteger(total)||total<=0||!Number.isSafeInteger(count)||count<=0)return;
+        const stationCount=new Set(lines.map(x=>x.buildingId)).size;
+        if(!window.confirm(fmt(count)+' Bauaufträge an '+fmt(stationCount)+' Wachen starten? Maximal '+fmt(total)+' Credits, Reserve '+fmt(fixedReserve)+' Credits. Nur fehlende Erweiterungen werden mit Credits gekauft. Nicht verfügbare Angebote bleiben im Warenkorb. Folgeaufträge werden einzeln neu geprüft. Fortfahren?'))return;
+        const budget={remaining:0};
+        let initialized=false,bought=0,spent=0;
+        function summary(){
+            purchaseSummary=fmt(bought)+' / '+fmt(count)+' Bauaufträge bestätigt · '+fmt(spent)+' Credits';
+            if(state.batchProgress?.label==='Erweiterungen bauen')state.batchProgress.detail=purchaseSummary;
+        }
+        function removeConfirmed(line){
+            const unit=line.cost/line.missing;
+            cart=cart.flatMap(x=>{
+                if(x.buildingId!==line.buildingId||x.name!==line.name)return [x];
+                return x.missing<=1?[]:[{...x,missing:x.missing-1,cost:(x.missing-1)*unit}];
+            });
+        }
+        const result=await actionManager.runBatch({
+            items:lines,label:'Erweiterungen bauen',
+            onStart:()=>{invalidate();message='';state.batchProgress.unit='Warenkorbpositionen';summary();},
+            execute:async(line,stopped)=>{
+                if(!initialized){
+                    balance=await readPurchaseCredits();budget.remaining=balance;initialized=true;
+                    if(stopped())return null;
+                    if(!canAfford(balance,total,fixedReserve)){
+                        state.stopWrite=true;
+                        return {changed:false,message:'STOPP: Nicht genügend Credits für den gesamten Warenkorb einschließlich Reserve'};
+                    }
+                }
+                if(stopped())return null;
+                if(state.data!==d)throw Error('Datenstand geändert – neu laden');
+                const station=d.byBuilding.get(line.buildingId);
+                if(!station)throw Error('Wache nicht mehr vorhanden');
+                const out=await executeExtensionLine({line,station,meta:d.buildingMeta,budget,reserve:fixedReserve,stopped,
+                    readStation:readExtensionStation,readPage:readExtensionPage,checkLine:checkExtensionLine,
+                    readCredits:readPurchaseCredits,purchase:requestExtensionPurchase,
+                    localStock:()=>d.rawExtensionsByBuilding.get(line.buildingId),
+                    onConfirmed:({offer,after,fresh,remaining})=>{
+                        dataStore.addPurchasedExtension(line.buildingId,fresh,after);
+                        bought++;spent+=offer.cost;balance=remaining;removeConfirmed(line);summary();
+                        state.writeLog.push(line.buildingName+': '+line.name+' – Bau gestartet und bestätigt · '+fmt(offer.cost)+' Credits');
+                        render();
+                    },wait:sleep,origin:location.origin});
+                if(out.insufficient){balance=out.available;state.stopWrite=true;}
+                if(out.fulfilled)cart=cart.filter(x=>x.buildingId!==line.buildingId||x.name!==line.name);
+                if(stopped()&&!out.confirmed&&!out.insufficient)return null;
+                summary();
+                return {changed:out.confirmed>0,message:line.buildingName+': '+line.name+' – '+out.reason};
+            },
+            onError:(e,line)=>{balance=null;state.writeLog.push('FEHLER '+(line?.buildingName??'Ausführung')+': '+e.message);},
+            onFinish:({failed,aborted})=>{
+                summary();purchaseSummary=(failed?'Fehler – ':aborted?'Abgebrochen – ':'Fertig – ')+purchaseSummary;
+                message=failed?'Kauf gestoppt. Zustand prüfen und Daten neu laden.':aborted?'Kauf gestoppt. Nicht bestätigte Positionen bleiben im Warenkorb.':'Bearbeitung abgeschlossen. Nicht ausführbare Bauaufträge bleiben im Warenkorb.';
+                state.writeLog.push(purchaseSummary);
+            }
+        });
+        if(!result){message='Andere Aktion läuft oder Daten müssen aktualisiert werden.';render();}
     }
     async function checkCart(){
         if(locked()||actionManager.isBlocked?.()||!cart.length)return;
@@ -175,6 +237,7 @@ export function createExtensionBuildViews({state,actionManager,pageRows,render})
         on('extbuild-prev',()=>{cartPage--;render();});
         on('extbuild-next',()=>{cartPage++;render();});
         on('extbuild-reserve',el=>{try{reserve=creditAmount(el.value);}catch{message='Ungültige Creditreserve.';}render();},'change');
+        on('extbuild-buy',()=>void buyCart());
         on('extbuild-check',()=>void checkCart());
         on('extbuild-balance',async()=>{
             reading=true;render();
