@@ -67,7 +67,7 @@ export function startApp(options) {
         personnelTarget: null,
         personnelDefaults: management?.loadPersonnelDefaults() ?? {},
         personnelDefaultsOpen: false,
-        personnelPhase: 3,
+        personnelPhase: null, // Default follows confirmed premium status until explicitly chosen.
         personnelPending: null,
         personnelMessage: '',
         buildingBulkPending: null
@@ -111,6 +111,8 @@ export function startApp(options) {
     const { personnelAssignmentView, bindPersonnelAssignment } = management?.createPersonnelAssignmentViews({ state, pageRows, render }) ?? {};
     const { purchaseView, bindPurchase } = management?.createPurchaseViews?.({ state, dataStore, actionManager, pageRows, render }) ?? {};
     const { expansionView, bindExpansion } = management?.createExpansionViews?.({ state, dataStore, actionManager, pageRows, render }) ?? {};
+    const { extensionBuildView, bindExtensionBuild } = management?.createExtensionBuildViews?.({ state, dataStore, actionManager, pageRows, render }) ?? {};
+    let extensionBuildMode = false;
     const trailerManager = management?.createTrailerManager({ state, trailerUI, statusState, actionManager, dataStore, render, progress, scrollToTop });
     const { trailerView, bindTrailers } = management?.createTrailerViews({ state, trailerUI, trailerManager, pageRows, render }) ?? {};
 
@@ -284,7 +286,7 @@ export function startApp(options) {
             !state.data ||
             state.tab === 'overview' ||
             state.tab === 'personnel-assignment' || state.tab === 'expansion' || state.tab === 'purchase' ||
-            state.writing;
+            (state.tab === 'extensions' && extensionBuildMode) || state.writing;
 
         $('#lssstat-load').disabled =
             state.loading || state.writing || actionManager.singleBusy;
@@ -320,16 +322,21 @@ export function startApp(options) {
         }
 
         if (management && state.writeLog.length) {
-            const purchaseLog = ['Wachenausbau','Fahrzeugbeschaffung','Kleinwachen-Upgrade'].includes(state.batchProgress?.label);
             html += renderActionLog({ id:'lssstat-write-log', generation:writeLogGeneration,
-                entries:state.writeLog, label:purchaseLog?'Kaufprotokoll':'Änderungsprotokoll' });
+                entries:state.writeLog, label:'Ereignisprotokoll', defaultOpen:state.batchProgress?.label?.startsWith('Personal') || state.batchProgress?.label==='Erweiterungen bauen' });
         }
 
         if (management && state.pending) {
             html += writeDialog();
         }
+        if (extensionBuildView && state.tab === 'extensions') {
+            const lock = state.loading || state.writing || state.pending || actionManager.singleBusy ? 'disabled' : '';
+            html += '<div class="toolbar"><button data-ext-mode="manage" '+lock+' class="'+(!extensionBuildMode?'primary':'')+'">Aktivieren / Deaktivieren</button><button data-ext-mode="build" '+lock+' class="'+(extensionBuildMode?'primary':'')+'">Erweiterungen bauen</button></div>';
+        }
         // Personal- und Anhängerverwaltung
-        if (management && state.tab === 'trailers') {
+        if (extensionBuildView && state.tab === 'extensions' && extensionBuildMode) {
+            html += extensionBuildView();
+        } else if (management && state.tab === 'trailers') {
             html += trailerView();
         } else if (management && state.tab === 'personnel') {
             html += personnelView();
@@ -390,6 +397,13 @@ export function startApp(options) {
         if (management && state.tab === 'trailers') bindTrailers(c);
         if (management && state.tab === 'purchase' && state.data) bindPurchase?.(c);
         if (management && state.tab === 'expansion' && state.data) bindExpansion?.(c);
+        if (extensionBuildView && state.tab === 'extensions' && state.data) {
+            if (extensionBuildMode) bindExtensionBuild(c);
+            c.querySelectorAll('[data-ext-mode]').forEach(b=>b.onclick=()=>{
+                if(state.loading||state.writing||state.pending||actionManager.singleBusy)return;
+                extensionBuildMode=b.dataset.extMode==='build';state.detail=null;state.page=0;render();
+            });
+        }
 
         if (management && state.tab === 'personnel') bindPersonnel(c);
         if (management && state.tab === 'personnel-assignment' && state.data) bindPersonnelAssignment(c);
@@ -546,7 +560,7 @@ export function startApp(options) {
     // ==========================================
 
     function exportCSV() {
-        if (state.tab === 'personnel-assignment' || state.tab === 'expansion' || state.tab === 'purchase') return;
+        if (state.tab === 'personnel-assignment' || state.tab === 'expansion' || state.tab === 'purchase' || (state.tab === 'extensions' && extensionBuildMode)) return;
         const csv = buildCSV({ state, stationFilters, filter, personnelManager, trailerManager, statistics });
         downloadCSV(csv, state.tab);
     }

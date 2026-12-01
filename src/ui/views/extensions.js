@@ -180,6 +180,7 @@ ${readOnly ? '' : `
         <div class="actions">
             <button
 data-row-bulk="activate"
+class="lssstat-bulk-action"
 data-row-extension="${esc(x.key)}"
 ${locked || !canActivate
                             ? 'disabled' : ''}
@@ -191,7 +192,7 @@ ${locked || !canActivate
 <button
 data-row-bulk="deactivate"
 data-row-extension="${esc(x.key)}"
-class="danger"
+class="lssstat-bulk-action"
 ${locked || !canDeactivate
                             ? 'disabled' : ''}
 >
@@ -306,6 +307,7 @@ style="margin:10px 0"
 
 <button
 data-bulk="activate"
+class="lssstat-bulk-action"
 ${inactive &&
               !state.writing &&
               !state.writeNeedsRefresh
@@ -317,7 +319,7 @@ ${inactive &&
 
 <button
 data-bulk="deactivate"
-class="danger"
+class="lssstat-bulk-action"
 ${active &&
               !state.writing &&
               !state.writeNeedsRefresh
@@ -354,6 +356,7 @@ ${readOnly ? '' : `
              <button
                data-single="${esc(x.buildingId)}"
                data-target="${x.enabled ? 'off' : 'on'}"
+               class="lssstat-bulk-action"
                ${x.metaIndex === null ||
                                state.writing ||
                                state.writeNeedsRefresh
@@ -438,7 +441,8 @@ ${p.blocked ? `
 
 <button
 id="lssstat-write-confirm"
-class="primary"
+class="lssstat-bulk-action"
+data-action-direction="${p.target ? 'activate' : 'deactivate'}"
 ${p.ready.length ? '' : 'disabled'}
 >
     ${fmt(p.ready.length)}

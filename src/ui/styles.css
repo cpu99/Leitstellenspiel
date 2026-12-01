@@ -705,3 +705,84 @@
 }
 
 #lssstat-root .lssstat-log-vehicle { color: var(--link) !important; text-decoration: underline !important; cursor: pointer; }
+
+/* Einheitliche Auswahlkästchen in Erweiterungsbau, Fahrzeugkauf und Wachenausbau. */
+#lssstat-root input[type="checkbox"][data-extbuild-station],
+#lssstat-root input[type="checkbox"][data-extbuild-target],
+#lssstat-root input[type="checkbox"][data-cart-select],
+#lssstat-root input[type="checkbox"][data-exp-check],
+#lssstat-root input[type="checkbox"]#cart-expand {
+  box-sizing: border-box !important;
+  width: 20px !important;
+  height: 20px !important;
+  min-width: 20px !important;
+  min-height: 20px !important;
+  margin: 3px 4px !important;
+  vertical-align: middle !important;
+  cursor: pointer;
+}
+#lssstat-root input[type="checkbox"]:disabled {
+  cursor: not-allowed;
+}
+
+/* Collapsible extension cart and catalog: keep section headings visibly clickable. */
+#lssstat-root .extbuild-section { margin: 8px 0; }
+#lssstat-root .extbuild-section > summary {
+    cursor: pointer;
+    font-size: 15px;
+    font-weight: 600;
+    padding: 8px 10px;
+    background: var(--surface, transparent);
+}
+
+/* Primary batch actions: independent of theme and the action's direction. */
+#lssstat-root button.lssstat-bulk-action {
+  background: var(--red) !important;
+  color: #fff !important;
+  border-color: #e45760 !important;
+  min-height: 34px !important;
+  font-weight: 600 !important;
+}
+#lssstat-root button.lssstat-bulk-action:hover:not(:disabled) {
+  background: #991c25 !important;
+  border-color: #e45760 !important;
+  color: #fff !important;
+}
+#lssstat-root button.lssstat-bulk-action:disabled {
+  opacity: .60 !important;
+  cursor: default !important;
+}
+#lssstat-root button.lssstat-bulk-action:focus-visible {
+  outline: 2px solid var(--link) !important;
+  outline-offset: 2px !important;
+}
+#lssstat-root .lssstat-extension-purchase-bar .lssstat-purchase-summary {
+  margin-left: auto;
+  overflow-wrap: anywhere;
+}
+
+/* Activation and deactivation commands share geometry, but use semantic colors. */
+#lssstat-root button.lssstat-bulk-action[data-building-bulk="on"],
+#lssstat-root button.lssstat-bulk-action[data-row-bulk="activate"],
+#lssstat-root button.lssstat-bulk-action[data-bulk="activate"],
+#lssstat-root button.lssstat-bulk-action[data-single][data-target="on"],
+#lssstat-root button.lssstat-bulk-action[data-action-direction="activate"] {
+  background: #237b48 !important;
+  color: #fff !important;
+  border-color: #42a76b !important;
+}
+#lssstat-root button.lssstat-bulk-action[data-building-bulk="on"]:hover:not(:disabled),
+#lssstat-root button.lssstat-bulk-action[data-row-bulk="activate"]:hover:not(:disabled),
+#lssstat-root button.lssstat-bulk-action[data-bulk="activate"]:hover:not(:disabled),
+#lssstat-root button.lssstat-bulk-action[data-single][data-target="on"]:hover:not(:disabled),
+#lssstat-root button.lssstat-bulk-action[data-action-direction="activate"]:hover:not(:disabled) {
+  background: #186038 !important;
+  color: #fff !important;
+  border-color: #42a76b !important;
+}
+
+/* Shared purchase toolbars: compact option, summary and consistent wrapping. */
+#lssstat-root .lssstat-inline-check { display:inline-flex !important; align-items:center !important; gap:5px !important; cursor:pointer; }
+#lssstat-root .lssstat-inline-check input[type="checkbox"] { padding:0 !important; flex:none; }
+#lssstat-root .lssstat-plan-summary { margin-left:auto; font-weight:600; overflow-wrap:anywhere; min-width:0; }
+#lssstat-root .lssstat-purchase-summary { min-width:0; overflow-wrap:anywhere; }

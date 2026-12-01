@@ -1,4 +1,4 @@
-import { centerFilter, centerFilterOptions, CENTER_FILTER_LABEL } from '../filters.js';
+import { centerFilter, centerFilterOptions, CENTER_FILTER_LABEL, BUILDING_TYPE_FILTER_LABEL } from '../filters.js';
 import { tableSorting } from '../sort-definitions.js';
 import { fmt, low, esc } from '../../core/utils.js';
 import { hrefB, table } from '../tables.js';
@@ -111,12 +111,12 @@ ${options}
 
                 ${readOnly ? '' : `
                 <div class="actions" style="margin-top:10px">
-                    <button data-building-bulk="on"
+                    <button class="lssstat-bulk-action" data-building-bulk="on"
                         ${blocked || inactive === 0 ? 'disabled' : ''}>
                         Alle ${fmt(inactive)} aktivieren
                     </button>
 
-                    <button data-building-bulk="off"
+                    <button class="lssstat-bulk-action" data-building-bulk="off"
                         ${blocked || active === 0 ? 'disabled' : ''}>
                         Alle ${fmt(active)} deaktivieren
                     </button>
@@ -155,8 +155,8 @@ ${options}
                             Abbrechen
                         </button>
 
-                        <button class="primary"
-                            id="lssstat-building-confirm">
+                        <button class="lssstat-bulk-action"
+                            id="lssstat-building-confirm" data-action-direction="${pending.target ? 'activate' : 'deactivate'}">
                             ${fmt(pending.ids.length)}
                             Änderungen bestätigen
                         </button>
@@ -450,14 +450,14 @@ ${pageCtl}
                 centerOptions
             ],
             [
+                'stationType',
+                BUILDING_TYPE_FILTER_LABEL,
+                buildingTypeOptions
+            ],
+            [
                 'station',
                 'Aktivstatus',
                 statusOptions
-            ],
-            [
-                'stationType',
-                'Gebäudetyp',
-                buildingTypeOptions
             ]
         ]
         : [

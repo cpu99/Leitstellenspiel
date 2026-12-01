@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Statistik-Dashboard
 // @license      MIT
-// @version      3.3.1
+// @version      3.4.0
 // @author       cpu99 x ChatGPT
 // @description  Nur lesende Gebäude- und Fahrzeugstatistiken, Erweiterungsübersicht, Filter, Diagramme und CSV-Export
 // @namespace    local.lss.statistics.readonly
@@ -532,11 +532,11 @@
           "Status": (r) => extStatus(r)
         }, "Wache", "asc", (r) => r.st?.name ?? r.buildingId);
       case "purchase":
-        return named({ "Wache": name, "Wachenkategorie": (r) => r.categoryName, "Leitstellenbereich": (r) => r.centerName, "Warenkorb": (r) => r.cart?.name, "Fehlend": (r) => r.missingCount, "Freie Plätze": (r) => r.free, "Credits": (r) => r.total, "Status": (r) => r.status }, "Wache");
+        return named({ "Wache": name, "Gebäudetyp": (r) => r.categoryName, "Leitstellenbereich": (r) => r.centerName, "Warenkorb": (r) => r.cart?.name, "Fehlend": (r) => r.missingCount, "Freie Plätze": (r) => r.free, "Credits": (r) => r.total, "Status": (r) => r.status }, "Wache");
       case "expansion":
         return named({
           "Wache": name,
-          "Wachenkategorie": (r) => r.categoryName,
+          "Gebäudetyp": (r) => r.categoryName,
           "Leitstellenbereich": (r) => r.centerName,
           "Ist": (r) => r.level,
           "Maximum": (r) => r.maxLevel,
@@ -616,6 +616,7 @@
     return filter;
   }
   var CENTER_FILTER_LABEL = "Leitstellenbereich";
+  var BUILDING_TYPE_FILTER_LABEL = "Gebäudetyp";
   function centerFilterOptions(centers = []) {
     return [["all", "Alle Leitstellenbereiche"], ...centers.map((c) => [String(c.id), String(c.name)]).sort((a, b) => a[1].localeCompare(b[1], "de", { numeric: true }) || a[0].localeCompare(b[0], "de"))];
   }
@@ -893,12 +894,12 @@ ${options}
 
                 ${readOnly ? "" : `
                 <div class="actions" style="margin-top:10px">
-                    <button data-building-bulk="on"
+                    <button class="lssstat-bulk-action" data-building-bulk="on"
                         ${blocked || inactive === 0 ? "disabled" : ""}>
                         Alle ${fmt(inactive)} aktivieren
                     </button>
 
-                    <button data-building-bulk="off"
+                    <button class="lssstat-bulk-action" data-building-bulk="off"
                         ${blocked || active === 0 ? "disabled" : ""}>
                         Alle ${fmt(active)} deaktivieren
                     </button>
@@ -936,8 +937,8 @@ ${options}
                             Abbrechen
                         </button>
 
-                        <button class="primary"
-                            id="lssstat-building-confirm">
+                        <button class="lssstat-bulk-action"
+                            id="lssstat-building-confirm" data-action-direction="${pending.target ? "activate" : "deactivate"}">
                             ${fmt(pending.ids.length)}
                             Änderungen bestätigen
                         </button>
@@ -1157,14 +1158,14 @@ ${pageCtl}
           centerOptions
         ],
         [
+          "stationType",
+          BUILDING_TYPE_FILTER_LABEL,
+          buildingTypeOptions
+        ],
+        [
           "station",
           "Aktivstatus",
           statusOptions
-        ],
-        [
-          "stationType",
-          "Gebäudetyp",
-          buildingTypeOptions
         ]
       ] : [
         [
@@ -1460,6 +1461,7 @@ ${readOnly ? "" : `
         <div class="actions">
             <button
 data-row-bulk="activate"
+class="lssstat-bulk-action"
 data-row-extension="${esc(x.key)}"
 ${locked || !canActivate ? "disabled" : ""}
 >
@@ -1470,7 +1472,7 @@ ${locked || !canActivate ? "disabled" : ""}
 <button
 data-row-bulk="deactivate"
 data-row-extension="${esc(x.key)}"
-class="danger"
+class="lssstat-bulk-action"
 ${locked || !canDeactivate ? "disabled" : ""}
 >
     Alle deaktivieren
@@ -1552,6 +1554,7 @@ style="margin:10px 0"
 
 <button
 data-bulk="activate"
+class="lssstat-bulk-action"
 ${inactive && !state.writing && !state.writeNeedsRefresh ? "" : "disabled"}
 >
     Alle deaktivierten aktivieren
@@ -1560,7 +1563,7 @@ ${inactive && !state.writing && !state.writeNeedsRefresh ? "" : "disabled"}
 
 <button
 data-bulk="deactivate"
-class="danger"
+class="lssstat-bulk-action"
 ${active && !state.writing && !state.writeNeedsRefresh ? "" : "disabled"}
 >
     Alle aktiven deaktivieren
@@ -1591,6 +1594,7 @@ ${readOnly ? "" : `
              <button
                data-single="${esc(x.buildingId)}"
                data-target="${x.enabled ? "off" : "on"}"
+               class="lssstat-bulk-action"
                ${x.metaIndex === null || state.writing || state.writeNeedsRefresh ? "disabled" : ""}
              >
                ${x.enabled ? "Deaktivieren" : "Aktivieren"}
@@ -1667,7 +1671,8 @@ ${p.blocked ? `
 
 <button
 id="lssstat-write-confirm"
-class="primary"
+class="lssstat-bulk-action"
+data-action-direction="${p.target ? "activate" : "deactivate"}"
 ${p.ready.length ? "" : "disabled"}
 >
     ${fmt(p.ready.length)}
@@ -2882,6 +2887,7 @@ ${p.ready.length ? "" : "disabled"}
     const vehicleById = /* @__PURE__ */ new Map();
     const vehiclesByBuilding = /* @__PURE__ */ new Map();
     const extensionsByBuilding = /* @__PURE__ */ new Map();
+    const rawExtensionsByBuilding = /* @__PURE__ */ new Map();
     const groups = {
       building: {},
       vehicle: {}
@@ -2935,6 +2941,7 @@ ${p.ready.length ? "" : "disabled"}
       };
       stations.push(st);
       byBuilding.set(st.id, st);
+      if (Array.isArray(b.extensions)) rawExtensionsByBuilding.set(st.id, b.extensions.map((e) => e && typeof e === "object" ? { ...e } : e));
       inc(groups.building, org);
       if (!families.has(familyKey)) {
         families.set(familyKey, {
@@ -3086,6 +3093,7 @@ ${p.ready.length ? "" : "disabled"}
       centerById: new Map(centerRows.map((c) => [c.id, c])),
       vehiclesByBuilding,
       extensionsByBuilding,
+      rawExtensionsByBuilding,
       extensions: [...extensions.values()],
       vehicleByType,
       vehicleById,
@@ -3161,6 +3169,67 @@ ${p.ready.length ? "" : "disabled"}
       },
       updateExtension(site, confirmed) {
         updateLocalExtension(data, site, confirmed);
+        const raw = data.rawExtensionsByBuilding.get(String(site.buildingId))?.find((e) => String(e.type_id) === String(site.typeKey) && e.caption === site.caption);
+        if (raw) {
+          raw.available = confirmed.available === true;
+          raw.enabled = confirmed.enabled === true;
+        }
+        revision++;
+      },
+      // Nur den serverseitig bestätigten neuen Erweiterungseintrag übernehmen.
+      addPurchasedExtension(id, fresh, after) {
+        const st = building(id), buildingId = st.id;
+        const keyId = (e) => String(e?.type_id ?? "");
+        const typeKey = keyId(fresh), caption = String(fresh?.caption ?? "");
+        const rawBefore = data.rawExtensionsByBuilding.get(buildingId);
+        const sites = data.extensionsByBuilding.get(buildingId) ?? [];
+        const family = data.familyByKey.get(st.familyKey);
+        const part = family?.[st.small ? "small" : "normal"];
+        if (!Array.isArray(rawBefore) || !Array.isArray(after) || !part || !/^\d+$/.test(typeKey) || !caption || after.length !== rawBefore.length + 1 || sites.length !== rawBefore.length || new Set(after.map(keyId)).size !== after.length || rawBefore.some((e) => keyId(e) === typeKey) || !after.some((e) => keyId(e) === typeKey && e.caption === caption) || rawBefore.some((e) => !after.some((x) => keyId(x) === keyId(e) && x.caption === e.caption)) || sites.some((e) => !rawBefore.some((x) => keyId(x) === e.typeKey && x.caption === e.caption)))
+          throw Error("Bestätigte Erweiterung nicht eindeutig in Statistik übernehmbar");
+        const current = after.find((e) => keyId(e) === typeKey);
+        const key = st.familyKey + "::" + st.typeId + "::" + typeKey;
+        let ex = data.extensions.find((e) => e.key === key);
+        if (ex && (ex.caption !== caption || ex.sites.some((e) => e.buildingId === buildingId)))
+          throw Error("Erweiterungsindex widersprüchlich");
+        const defs = data.buildingMeta[st.typeId]?.extensions;
+        const matches = Array.isArray(defs) ? defs.map((m, i) => ({ m, i })).filter(({ m }) => m && String(m.caption) === caption) : [];
+        const site = {
+          buildingId,
+          center: st.center,
+          available: current.available === true,
+          enabled: current.enabled === true,
+          metaIndex: matches.length === 1 ? matches[0].i : null,
+          caption,
+          typeKey
+        };
+        for (const previous of sites) {
+          const live = after.find((e) => keyId(e) === previous.typeKey);
+          if (previous.available !== (live.available === true) || previous.enabled !== (live.enabled === true))
+            updateLocalExtension(data, previous, live);
+        }
+        if (!ex) {
+          ex = {
+            key,
+            caption,
+            org: st.org,
+            familyKey: st.familyKey,
+            familyName: st.familyName,
+            typeId: st.typeId,
+            typeKey,
+            sites: []
+          };
+          data.extensions.push(ex);
+        }
+        ex.sites.push(site);
+        addToIndex(data.extensionsByBuilding, buildingId, site);
+        st.extBought++;
+        part.bought++;
+        if (site.available && site.enabled) {
+          st.extActive++;
+          part.active++;
+        }
+        data.rawExtensionsByBuilding.set(buildingId, after.map((e) => ({ ...e })));
         revision++;
       },
       // Eine neue, eindeutig bestätigte Fahrzeug-ID in sämtliche Statistikindizes aufnehmen.
@@ -3281,7 +3350,8 @@ ${p.ready.length ? "" : "disabled"}
       personnelTarget: null,
       personnelDefaults: management?.loadPersonnelDefaults() ?? {},
       personnelDefaultsOpen: false,
-      personnelPhase: 3,
+      personnelPhase: null,
+      // Default follows confirmed premium status until explicitly chosen.
       personnelPending: null,
       personnelMessage: "",
       buildingBulkPending: null
@@ -3354,6 +3424,8 @@ ${p.ready.length ? "" : "disabled"}
     const { personnelAssignmentView, bindPersonnelAssignment } = management?.createPersonnelAssignmentViews({ state, pageRows, render }) ?? {};
     const { purchaseView, bindPurchase } = management?.createPurchaseViews?.({ state, dataStore, actionManager, pageRows, render }) ?? {};
     const { expansionView, bindExpansion } = management?.createExpansionViews?.({ state, dataStore, actionManager, pageRows, render }) ?? {};
+    const { extensionBuildView, bindExtensionBuild } = management?.createExtensionBuildViews?.({ state, dataStore, actionManager, pageRows, render }) ?? {};
+    let extensionBuildMode = false;
     const trailerManager = management?.createTrailerManager({ state, trailerUI, statusState, actionManager, dataStore, render, progress, scrollToTop });
     const { trailerView, bindTrailers } = management?.createTrailerViews({ state, trailerUI, trailerManager, pageRows, render }) ?? {};
     async function load() {
@@ -3473,7 +3545,7 @@ ${p.ready.length ? "" : "disabled"}
         navigation.innerHTML = navigationHTML;
         lastNavigationHTML = navigationHTML;
       }
-      $("#lssstat-export").disabled = !state.data || state.tab === "overview" || state.tab === "personnel-assignment" || state.tab === "expansion" || state.tab === "purchase" || state.writing;
+      $("#lssstat-export").disabled = !state.data || state.tab === "overview" || state.tab === "personnel-assignment" || state.tab === "expansion" || state.tab === "purchase" || state.tab === "extensions" && extensionBuildMode || state.writing;
       $("#lssstat-load").disabled = state.loading || state.writing || actionManager.singleBusy;
       if (!state.data) {
         content.innerHTML = `
@@ -3501,18 +3573,24 @@ ${p.ready.length ? "" : "disabled"}
      `;
       }
       if (management && state.writeLog.length) {
-        const purchaseLog = ["Wachenausbau", "Fahrzeugbeschaffung", "Kleinwachen-Upgrade"].includes(state.batchProgress?.label);
         html += renderActionLog({
           id: "lssstat-write-log",
           generation: writeLogGeneration,
           entries: state.writeLog,
-          label: purchaseLog ? "Kaufprotokoll" : "Änderungsprotokoll"
+          label: "Ereignisprotokoll",
+          defaultOpen: state.batchProgress?.label?.startsWith("Personal") || state.batchProgress?.label === "Erweiterungen bauen"
         });
       }
       if (management && state.pending) {
         html += writeDialog();
       }
-      if (management && state.tab === "trailers") {
+      if (extensionBuildView && state.tab === "extensions") {
+        const lock = state.loading || state.writing || state.pending || actionManager.singleBusy ? "disabled" : "";
+        html += '<div class="toolbar"><button data-ext-mode="manage" ' + lock + ' class="' + (!extensionBuildMode ? "primary" : "") + '">Aktivieren / Deaktivieren</button><button data-ext-mode="build" ' + lock + ' class="' + (extensionBuildMode ? "primary" : "") + '">Erweiterungen bauen</button></div>';
+      }
+      if (extensionBuildView && state.tab === "extensions" && extensionBuildMode) {
+        html += extensionBuildView();
+      } else if (management && state.tab === "trailers") {
         html += trailerView();
       } else if (management && state.tab === "personnel") {
         html += personnelView();
@@ -3554,6 +3632,16 @@ ${p.ready.length ? "" : "disabled"}
       if (management && state.tab === "trailers") bindTrailers(c);
       if (management && state.tab === "purchase" && state.data) bindPurchase?.(c);
       if (management && state.tab === "expansion" && state.data) bindExpansion?.(c);
+      if (extensionBuildView && state.tab === "extensions" && state.data) {
+        if (extensionBuildMode) bindExtensionBuild(c);
+        c.querySelectorAll("[data-ext-mode]").forEach((b) => b.onclick = () => {
+          if (state.loading || state.writing || state.pending || actionManager.singleBusy) return;
+          extensionBuildMode = b.dataset.extMode === "build";
+          state.detail = null;
+          state.page = 0;
+          render();
+        });
+      }
       if (management && state.tab === "personnel") bindPersonnel(c);
       if (management && state.tab === "personnel-assignment" && state.data) bindPersonnelAssignment(c);
       $(".tabs").querySelectorAll("[data-tab]").forEach((b) => {
@@ -3667,7 +3755,7 @@ ${p.ready.length ? "" : "disabled"}
       bindCharts();
     }
     function exportCSV() {
-      if (state.tab === "personnel-assignment" || state.tab === "expansion" || state.tab === "purchase") return;
+      if (state.tab === "personnel-assignment" || state.tab === "expansion" || state.tab === "purchase" || state.tab === "extensions" && extensionBuildMode) return;
       const csv = buildCSV({ state, stationFilters, filter, personnelManager, trailerManager, statistics });
       downloadCSV(csv, state.tab);
     }
@@ -4382,6 +4470,87 @@ ${p.ready.length ? "" : "disabled"}
 }\r
 \r
 #lssstat-root .lssstat-log-vehicle { color: var(--link) !important; text-decoration: underline !important; cursor: pointer; }\r
+\r
+/* Einheitliche Auswahlkästchen in Erweiterungsbau, Fahrzeugkauf und Wachenausbau. */\r
+#lssstat-root input[type="checkbox"][data-extbuild-station],\r
+#lssstat-root input[type="checkbox"][data-extbuild-target],\r
+#lssstat-root input[type="checkbox"][data-cart-select],\r
+#lssstat-root input[type="checkbox"][data-exp-check],\r
+#lssstat-root input[type="checkbox"]#cart-expand {\r
+  box-sizing: border-box !important;\r
+  width: 20px !important;\r
+  height: 20px !important;\r
+  min-width: 20px !important;\r
+  min-height: 20px !important;\r
+  margin: 3px 4px !important;\r
+  vertical-align: middle !important;\r
+  cursor: pointer;\r
+}\r
+#lssstat-root input[type="checkbox"]:disabled {\r
+  cursor: not-allowed;\r
+}\r
+\r
+/* Collapsible extension cart and catalog: keep section headings visibly clickable. */\r
+#lssstat-root .extbuild-section { margin: 8px 0; }\r
+#lssstat-root .extbuild-section > summary {\r
+    cursor: pointer;\r
+    font-size: 15px;\r
+    font-weight: 600;\r
+    padding: 8px 10px;\r
+    background: var(--surface, transparent);\r
+}\r
+\r
+/* Primary batch actions: independent of theme and the action's direction. */\r
+#lssstat-root button.lssstat-bulk-action {\r
+  background: var(--red) !important;\r
+  color: #fff !important;\r
+  border-color: #e45760 !important;\r
+  min-height: 34px !important;\r
+  font-weight: 600 !important;\r
+}\r
+#lssstat-root button.lssstat-bulk-action:hover:not(:disabled) {\r
+  background: #991c25 !important;\r
+  border-color: #e45760 !important;\r
+  color: #fff !important;\r
+}\r
+#lssstat-root button.lssstat-bulk-action:disabled {\r
+  opacity: .60 !important;\r
+  cursor: default !important;\r
+}\r
+#lssstat-root button.lssstat-bulk-action:focus-visible {\r
+  outline: 2px solid var(--link) !important;\r
+  outline-offset: 2px !important;\r
+}\r
+#lssstat-root .lssstat-extension-purchase-bar .lssstat-purchase-summary {\r
+  margin-left: auto;\r
+  overflow-wrap: anywhere;\r
+}\r
+\r
+/* Activation and deactivation commands share geometry, but use semantic colors. */\r
+#lssstat-root button.lssstat-bulk-action[data-building-bulk="on"],\r
+#lssstat-root button.lssstat-bulk-action[data-row-bulk="activate"],\r
+#lssstat-root button.lssstat-bulk-action[data-bulk="activate"],\r
+#lssstat-root button.lssstat-bulk-action[data-single][data-target="on"],\r
+#lssstat-root button.lssstat-bulk-action[data-action-direction="activate"] {\r
+  background: #237b48 !important;\r
+  color: #fff !important;\r
+  border-color: #42a76b !important;\r
+}\r
+#lssstat-root button.lssstat-bulk-action[data-building-bulk="on"]:hover:not(:disabled),\r
+#lssstat-root button.lssstat-bulk-action[data-row-bulk="activate"]:hover:not(:disabled),\r
+#lssstat-root button.lssstat-bulk-action[data-bulk="activate"]:hover:not(:disabled),\r
+#lssstat-root button.lssstat-bulk-action[data-single][data-target="on"]:hover:not(:disabled),\r
+#lssstat-root button.lssstat-bulk-action[data-action-direction="activate"]:hover:not(:disabled) {\r
+  background: #186038 !important;\r
+  color: #fff !important;\r
+  border-color: #42a76b !important;\r
+}\r
+\r
+/* Shared purchase toolbars: compact option, summary and consistent wrapping. */\r
+#lssstat-root .lssstat-inline-check { display:inline-flex !important; align-items:center !important; gap:5px !important; cursor:pointer; }\r
+#lssstat-root .lssstat-inline-check input[type="checkbox"] { padding:0 !important; flex:none; }\r
+#lssstat-root .lssstat-plan-summary { margin-left:auto; font-weight:600; overflow-wrap:anywhere; min-width:0; }\r
+#lssstat-root .lssstat-purchase-summary { min-width:0; overflow-wrap:anywhere; }\r
 `;
 
   // src/entries/statistics.js
