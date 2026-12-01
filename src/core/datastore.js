@@ -455,6 +455,52 @@ export function createDataStore() {
         replace(snapshot) { data = snapshot; revision++; },
         updateExtension(site, confirmed) {
             updateLocalExtension(data, site, confirmed);
+            const raw=data.rawExtensionsByBuilding.get(String(site.buildingId))?.find(e=>String(e.type_id)===String(site.typeKey)&&e.caption===site.caption);
+            if(raw){raw.available=confirmed.available===true;raw.enabled=confirmed.enabled===true;}
+            revision++;
+        },
+        // Nur den serverseitig bestätigten neuen Erweiterungseintrag übernehmen.
+        addPurchasedExtension(id, fresh, after) {
+            const st=building(id), buildingId=st.id;
+            const keyId=e=>String(e?.type_id??'');
+            const typeKey=keyId(fresh),caption=String(fresh?.caption??'');
+            const rawBefore=data.rawExtensionsByBuilding.get(buildingId);
+            const sites=data.extensionsByBuilding.get(buildingId)??[];
+            const family=data.familyByKey.get(st.familyKey);
+            const part=family?.[st.small?'small':'normal'];
+            if(!Array.isArray(rawBefore)||!Array.isArray(after)||!part||!/^\d+$/.test(typeKey)||!caption||
+                after.length!==rawBefore.length+1||sites.length!==rawBefore.length||
+                new Set(after.map(keyId)).size!==after.length||rawBefore.some(e=>keyId(e)===typeKey)||
+                !after.some(e=>keyId(e)===typeKey&&e.caption===caption)||
+                rawBefore.some(e=>!after.some(x=>keyId(x)===keyId(e)&&x.caption===e.caption))||
+                sites.some(e=>!rawBefore.some(x=>keyId(x)===e.typeKey&&x.caption===e.caption)))
+                throw Error('Bestätigte Erweiterung nicht eindeutig in Statistik übernehmbar');
+            const current=after.find(e=>keyId(e)===typeKey);
+            const key=st.familyKey+'::'+st.typeId+'::'+typeKey;
+            let ex=data.extensions.find(e=>e.key===key);
+            if(ex&&(ex.caption!==caption||ex.sites.some(e=>e.buildingId===buildingId)))
+                throw Error('Erweiterungsindex widersprüchlich');
+            // Dieselbe Zuordnung wie bei der Kompilierung; mehrdeutige Einträge
+            // bleiben für Aktivieren/Deaktivieren gesperrt.
+            const defs=data.buildingMeta[st.typeId]?.extensions;
+            const matches=Array.isArray(defs)?defs.map((m,i)=>({m,i})).filter(({m})=>m&&String(m.caption)===caption):[];
+            const site={buildingId,center:st.center,available:current.available===true,
+                enabled:current.enabled===true,metaIndex:matches.length===1?matches[0].i:null,caption,typeKey};
+            for(const previous of sites){
+                const live=after.find(e=>keyId(e)===previous.typeKey);
+                if(previous.available!==(live.available===true)||previous.enabled!==(live.enabled===true))
+                    updateLocalExtension(data,previous,live);
+            }
+            if(!ex){
+                ex={key,caption,org:st.org,familyKey:st.familyKey,familyName:st.familyName,
+                    typeId:st.typeId,typeKey,sites:[]};
+                data.extensions.push(ex);
+            }
+            ex.sites.push(site);
+            addToIndex(data.extensionsByBuilding,buildingId,site);
+            st.extBought++;part.bought++;
+            if(site.available&&site.enabled){st.extActive++;part.active++;}
+            data.rawExtensionsByBuilding.set(buildingId,after.map(e=>({...e})));
             revision++;
         },
         // Eine neue, eindeutig bestätigte Fahrzeug-ID in sämtliche Statistikindizes aufnehmen.
