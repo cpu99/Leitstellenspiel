@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { BUILDING_TYPE_FILTER_LABEL, STATUS_FILTER_LABEL, filterSelect, filterInteractionLocked } from '../src/ui/filters.js';
 import { sortingDefinition } from '../src/ui/sort-definitions.js';
+import { createExtensionBuildViews } from '../src/ui/views/extension-build.js';
+import { createPersonnelViews } from '../src/ui/views/personnel.js';
 
 const source=path=>readFileSync(new URL('../src/'+path,import.meta.url),'utf8');
 
@@ -26,7 +28,7 @@ test('UI: Massenaktionen verwenden gemeinsame Klasse; Kaufleiste enthält Start 
     const cases={
         'extensions':['data-row-bulk="activate"','data-row-bulk="deactivate"','data-bulk="activate"','data-bulk="deactivate"','id="lssstat-write-confirm"'],
         'status':['data-building-bulk="on"','data-building-bulk="off"','id="lssstat-building-confirm"'],
-        'personnel':['id="lssstat-personnel-bulk-target"','id="lssstat-personnel-bulk-auto"','id="lssstat-personnel-bulk-phase"','id="lssstat-personnel-confirm"'],
+        'personnel':['id="lssstat-personnel-bulk-target"','id="lssstat-personnel-bulk-phase"','id="lssstat-personnel-confirm"'],
         'personnel-assignment':['id="lssstat-assignment-direct"','id="lssstat-assignment-execute-plan"'],
         'trailers':['id="lssstat-trailer-bulk"','id="lssstat-trailer-confirm"'],
         'expansion':['id="exp-execute"']
@@ -90,4 +92,51 @@ test('UI: produktive Kaufleisten enthalten Start, Reserve und Rückmeldung; kein
     const expansion=source('ui/views/expansion.js');
     assert.ok(expansion.split('\n').some(l=>l.includes('exp-reset')&&l.includes('lssstat-plan-summary')));
     assert.ok(expansion.includes('expanded+=item.target-before;spent+=cost'));
+});
+
+test('UI: Erweiterungsbau liefert tatsächlich HTML und nicht undefined',()=>{
+    const station={id:'42',name:'SEG',typeId:'12',center:'ohne',extBought:0};
+    const state={search:'',data:{stations:[station],centers:[],buildingMeta:{12:{caption:'SEG',extensions:[{caption:'Führung',credits:25000}]}},rawExtensionsByBuilding:new Map([['42',[]]]),centerById:new Map()}};
+    const pageRows=rows=>({items:rows,pageCtl:''});
+    const {extensionBuildView}=createExtensionBuildViews({state,actionManager:{isBlocked:()=>false},pageRows,render:()=>{}});
+    const html=extensionBuildView();
+    assert.equal(typeof html,'string');
+    assert.match(html,/id="extbuild-buy"/);
+    assert.match(html,/Warenkorb \(0 Bauaufträge\)/);
+    assert.match(html,/Erweiterungen auswählen/);
+    assert.match(html,/Wachen auswählen/);
+    assert.match(html,/option value="12"/);
+});
+test('UI: gemeinsame Werbeauswahl mit Premiumstandard, manueller Alternative und korrekter Ausführung',()=>{
+    const make=(premium,phase=null)=>{
+        const state={data:{centers:[]},personnelPhase:phase,personnelTarget:null,personnelCenter:'all',personnelType:'all',personnelFilter:'all'};
+        const calls=[],rows=[
+            {id:'1',name:'A',type:'Feuerwache',personal:10,personalTarget:20,hiringAutomatic:false,hiringPhase:0},
+            {id:'2',name:'B',type:'Feuerwache',personal:10,personalTarget:20,hiringAutomatic:false,hiringPhase:2},
+            {id:'3',name:'C',type:'Feuerwache',personal:10,personalTarget:0,hiringAutomatic:false,hiringPhase:0},
+            {id:'4',name:'D',type:'Feuerwache',personal:10,personalTarget:20,hiringAutomatic:true,hiringPhase:0}
+        ];
+        const view=createPersonnelViews({state,actionManager:{},personnelManager:{
+            personnelDefault:()=>20,personnelDesiredTarget:()=>20,personnelTargetInputValue:()=>'',personnelAvailableTypes:()=>[],
+            personnelRows:()=>rows,personnelPremium:()=>premium,personnelPrepare:(action,ids)=>calls.push({action,ids,phase:state.personnelPhase}),personnelConfirm:()=>{}
+        },pageRows:rows=>({items:rows,pageCtl:''}),render:()=>{}});
+        const handlers=new Map(),button={dataset:{personPhase:'1'}};
+        view.bindPersonnel({querySelector:selector=>({addEventListener:(event,fn)=>handlers.set(selector+':'+event,fn)}),
+            querySelectorAll:selector=>selector==='[data-person-phase]'?[button]:[]});
+        return {state,view,handlers,calls,button};
+    };
+    for(const premium of [true,false,null]){
+        const f=make(premium),html=f.view.personnelView();
+        assert.ok(!html.includes('lssstat-personnel-bulk-auto')&&!html.includes('data-person-auto'));
+        assert.equal(html.includes('option value="auto"'),premium===true);
+        assert.match(html,premium===true?/option value="auto"\s+selected/:/option value="3"\s+selected/);
+        assert.match(html,/Werbung bei 2 Wachen starten/);
+        f.handlers.get('#lssstat-personnel-bulk-phase:click')();
+        assert.equal(f.calls[0].action,premium===true?'auto':'phase');
+        if(premium!==true)assert.equal(f.calls[0].phase,3);
+        f.handlers.get('#lssstat-personnel-phase:change')({target:{value:'1'}});
+        assert.match(f.view.personnelView(),/option value="1"\s+selected/);
+        f.button.onclick();
+        assert.deepEqual(f.calls[1],{action:'phase',ids:['1'],phase:1});
+    }
 });

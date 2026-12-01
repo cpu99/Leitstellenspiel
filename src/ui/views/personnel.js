@@ -9,6 +9,13 @@ export function createPersonnelViews({ state, actionManager, personnelManager, p
     const { personnelDefault, personnelDesiredTarget, personnelTargetInputValue, personnelAvailableTypes,
         personnelRows, personnelPremium, personnelPrepare, personnelConfirm } = personnelManager;
 
+    let renderedMode = '3';
+    const advertisingAction = () => renderedMode === 'auto' ? 'auto' : 'phase';
+    function prepareAdvertising(ids) {
+        if (renderedMode !== 'auto') state.personnelPhase = Number(renderedMode);
+        personnelPrepare(advertisingAction(), ids);
+    }
+
     function personnelDefaultsView() {
         const types = personnelAvailableTypes();
 
@@ -163,6 +170,14 @@ export function createPersonnelViews({ state, actionManager, personnelManager, p
                                     );
 
         const premium = personnelPremium();
+        const options = [ ...(premium === true ? [['auto', 'Automatisch']] : []), ['1', '1 Tag'], ['2', '2 Tage'], ['3', '3 Tage'] ];
+        renderedMode = options.some(([value]) => value === String(state.personnelPhase))
+            ? String(state.personnelPhase) : premium === true && state.personnelPhase == null ? 'auto' : '3';
+        const automatic = renderedMode === 'auto';
+        const canAdvertise = s => automatic
+            ? premium === true && s.hiringAutomatic === false && Number(s.personalTarget) > 0
+            : s.hiringAutomatic === false && s.hiringPhase === 0;
+        const needAdvertising = automatic ? needAuto.length : rows.filter(canAdvertise).length;
 
         const disabled =
               state.writing ||
@@ -252,42 +267,18 @@ export function createPersonnelViews({ state, actionManager, personnelManager, p
                     Personalziele anpassen
                 </button>
 
+                <label>
+                    Werbedauer:
+                    ${personnelSelect('lssstat-personnel-phase', renderedMode, options)}
+                </label>
+
                 <button
-                    id="lssstat-personnel-bulk-auto"
+                    id="lssstat-personnel-bulk-phase"
                     class="lssstat-bulk-action"
-                    ${disabled || premium !== true ||
-            !needAuto.length ? 'disabled' : ''}
+                    ${disabled || !needAdvertising ? 'disabled' : ''}
                 >
-                    ${fmt(needAuto.length)}
-                    automatische Werbungen starten
+                    Werbung bei ${fmt(needAdvertising)} Wachen starten
                 </button>
-
-<label>
-    Werbedauer:
-    ${personnelSelect(
-            'lssstat-personnel-phase',
-            state.personnelPhase,
-            [
-                ['1', '1 Tag'],
-                ['2', '2 Tage'],
-                ['3', '3 Tage']
-            ]
-        )}
-</label>
-
-<button
-    id="lssstat-personnel-bulk-phase"
-                    class="lssstat-bulk-action"
-    ${disabled || !rows.some(s =>
-                             s.hiringAutomatic === false &&
-                             s.hiringPhase === 0
-                            ) ? 'disabled' : ''}
->
-    Werbephase bei ${fmt(rows.filter(s =>
-                                     s.hiringAutomatic === false &&
-                                     s.hiringPhase === 0
-                                    ).length)} Wachen starten
-</button>
 
             </div>
 
@@ -419,25 +410,11 @@ export function createPersonnelViews({ state, actionManager, personnelManager, p
 </button>
 
                                     <button
-                                        data-person-auto="${esc(s.id)}"
-                                        ${disabled ||
-                    premium !== true ||
-                    s.hiringAutomatic !== false ||
-                    !(Number(s.personalTarget) > 0)
-                    ? 'disabled' : ''}
+                                        data-person-phase="${esc(s.id)}"
+                                        ${disabled || !canAdvertise(s) ? 'disabled' : ''}
                                     >
-                                        Automatik starten
+                                        ${automatic ? 'Automatik starten' : renderedMode === '1' ? '1 Tag werben' : renderedMode + ' Tage werben'}
                                     </button>
-
-<button
-    data-person-phase="${esc(s.id)}"
-    ${disabled ||
-                    s.hiringAutomatic !== false ||
-                    s.hiringPhase !== 0
-                    ? 'disabled' : ''}
->
-    ${state.personnelPhase} Tage werben
-</button>
 
                                 </div>
                             </td>
@@ -622,31 +599,27 @@ export function createPersonnelViews({ state, actionManager, personnelManager, p
         // Gewünschte Werbedauer ändern
         c.querySelector('#lssstat-personnel-phase')
             ?.addEventListener('change', event => {
-            state.personnelPhase =
-                Number(event.target.value);
+            if (state.writing || state.loading || state.personnelPending || actionManager.singleBusy) return;
+            const value = event.target.value;
+            if (value === 'auto' && personnelPremium() === true) state.personnelPhase = 'auto';
+            else if (['1', '2', '3'].includes(value)) state.personnelPhase = Number(value);
+            else return;
 
             state.personnelPending = null;
             render();
         });
 
-        // Manuelle Werbephase für alle gefilterten
-        // geeigneten Wachen vorbereiten
+        // Gewählte Werbeart für alle gefilterten geeigneten Wachen vorbereiten
         c.querySelector('#lssstat-personnel-bulk-phase')
             ?.addEventListener('click', () => {
-            personnelPrepare(
-                'phase',
-                personnelRows().map(s => s.id)
-            );
+            prepareAdvertising(personnelRows().map(s => s.id));
         });
 
-        // Einzelne manuelle Werbephase starten
+        // Gewählte Werbeart für eine einzelne Wache starten
         c.querySelectorAll('[data-person-phase]')
             .forEach(button => {
             button.onclick = () => {
-                personnelPrepare(
-                    'phase',
-                    [button.dataset.personPhase]
-                );
+                prepareAdvertising([button.dataset.personPhase]);
             };
         });
 
@@ -659,14 +632,6 @@ export function createPersonnelViews({ state, actionManager, personnelManager, p
             );
         });
 
-        c.querySelector('#lssstat-personnel-bulk-auto')
-            ?.addEventListener('click', () => {
-            personnelPrepare(
-                'auto',
-                personnelRows().map(s => s.id)
-            );
-        });
-
         // Einzelaktionen pro Wache
         c.querySelectorAll('[data-person-target]')
             .forEach(button => {
@@ -674,16 +639,6 @@ export function createPersonnelViews({ state, actionManager, personnelManager, p
                 personnelPrepare(
                     'target',
                     [button.dataset.personTarget]
-                );
-            };
-        });
-
-        c.querySelectorAll('[data-person-auto]')
-            .forEach(button => {
-            button.onclick = () => {
-                personnelPrepare(
-                    'auto',
-                    [button.dataset.personAuto]
                 );
             };
         });

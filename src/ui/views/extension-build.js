@@ -64,8 +64,7 @@ export function createExtensionBuildViews({state,dataStore,actionManager,pageRow
         const pages=Math.max(1,Math.ceil(cart.length/100));
         cartPage=Math.max(0,Math.min(cartPage,pages-1));
         const opts=category?c.map(e=>[e.name,e.name]):[];
-        return 
-            '<div class="toolbar">'+centerFilter('extbuild-center',center,d.centers,filterLocked())+
+        return '<div class="toolbar">'+centerFilter('extbuild-center',center,d.centers,filterLocked())+
             filterSelect('extbuild-category',BUILDING_TYPE_FILTER_LABEL,category,[['','Bitte auswählen'],...categories],filterLocked())+
             filterSelect('extbuild-kind','Erweiterungstyp',kind,[['all','Alle'],...opts],filterLocked())+
             filterSelect('extbuild-status','Erweiterungsstatus',status,[['all','Alle'],['missing','Nicht gebaut'],['pending','Im Bau'],['built','Fertiggestellt']],filterLocked())+'</div>'+

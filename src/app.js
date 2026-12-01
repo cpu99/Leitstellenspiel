@@ -67,7 +67,7 @@ export function startApp(options) {
         personnelTarget: null,
         personnelDefaults: management?.loadPersonnelDefaults() ?? {},
         personnelDefaultsOpen: false,
-        personnelPhase: 3,
+        personnelPhase: null, // Default follows confirmed premium status until explicitly chosen.
         personnelPending: null,
         personnelMessage: '',
         buildingBulkPending: null
