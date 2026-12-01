@@ -723,3 +723,13 @@
 #lssstat-root input[type="checkbox"]:disabled {
   cursor: not-allowed;
 }
+
+/* Collapsible extension cart and catalog: keep section headings visibly clickable. */
+#lssstat-root .extbuild-section { margin: 8px 0; }
+#lssstat-root .extbuild-section > summary {
+    cursor: pointer;
+    font-size: 15px;
+    font-weight: 600;
+    padding: 8px 10px;
+    background: var(--surface, transparent);
+}
