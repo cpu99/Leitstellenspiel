@@ -111,7 +111,7 @@ export function startApp(options) {
     const { personnelAssignmentView, bindPersonnelAssignment } = management?.createPersonnelAssignmentViews({ state, pageRows, render }) ?? {};
     const { purchaseView, bindPurchase } = management?.createPurchaseViews?.({ state, dataStore, actionManager, pageRows, render }) ?? {};
     const { expansionView, bindExpansion } = management?.createExpansionViews?.({ state, dataStore, actionManager, pageRows, render }) ?? {};
-    const { extensionBuildView, bindExtensionBuild } = management?.createExtensionBuildViews?.({ state, actionManager, pageRows, render }) ?? {};
+    const { extensionBuildView, bindExtensionBuild } = management?.createExtensionBuildViews?.({ state, dataStore, actionManager, pageRows, render }) ?? {};
     let extensionBuildMode = false;
     const trailerManager = management?.createTrailerManager({ state, trailerUI, statusState, actionManager, dataStore, render, progress, scrollToTop });
     const { trailerView, bindTrailers } = management?.createTrailerViews({ state, trailerUI, trailerManager, pageRows, render }) ?? {};
@@ -323,7 +323,7 @@ export function startApp(options) {
 
         if (management && state.writeLog.length) {
             html += renderActionLog({ id:'lssstat-write-log', generation:writeLogGeneration,
-                entries:state.writeLog, label:'Ereignisprotokoll', defaultOpen:state.batchProgress?.label?.startsWith('Personal') });
+                entries:state.writeLog, label:'Ereignisprotokoll', defaultOpen:state.batchProgress?.label?.startsWith('Personal') || state.batchProgress?.label==='Erweiterungen bauen' });
         }
 
         if (management && state.pending) {
