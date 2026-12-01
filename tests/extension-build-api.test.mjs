@@ -97,10 +97,40 @@ test('Mehrfachbau: ein sichtbares POST-Angebot mit bestätigtem Zähler erlaubt 
         const raw={extensions:[{caption:'Zelle',type_id:0,available:false}]};
         const next=checkExtensionLine(line,station,meta,raw,doc(link(1,limit,1)),origin);
         assert.equal(next.status,'ready');assert.equal(next.cost,25000);assert.equal(next.offers[0].typeId,'1');
-        assert.equal(checkExtensionLine(line,station,meta,raw,doc(link(0,limit,1)),origin).status,'blocked');
+        assert.equal(checkExtensionLine(line,station,meta,raw,doc(link(0,limit,1)),origin).status,'ready');
+        assert.equal(checkExtensionLine(line,station,meta,raw,doc(link(2,limit,1)),origin).status,'blocked');
         assert.equal(checkExtensionLine(line,station,meta,{extensions:[]},doc(link(0,1)),origin).status,'blocked');
         assert.equal(checkExtensionLine(line,station,meta,{extensions:[]},doc(link(0,limit,0,'30.000 Credits')),origin).status,'blocked');
         const noCounter=a('/buildings/'+buildingId+'/extension/credits/0?redirect_building_id='+buildingId,'Zelle',{label:'25.000 Credits'});
-        assert.equal(checkExtensionLine(line,station,meta,{extensions:[]},doc(noCounter),origin).status,'blocked');
+        assert.equal(checkExtensionLine(line,station,meta,{extensions:[]},doc(noCounter),origin).status,'partial');
     }
+});
+
+test('Mehrfachbau: weniger oder mehr sichtbare Angebote als Zielbestand bleiben auf das Soll begrenzt',()=>{
+    const buildingId='42',station={id:buildingId,typeId:'6',small:false,center:'10',name:'Polizei'};
+    const meta={6:{extensions:Array.from({length:10},()=>({caption:'Zelle',credits:25000}))}};
+    const line={buildingId,category:'6',center:'10',name:'Zelle',target:3,missing:3,cost:75000};
+    const raw={extensions:[{caption:'Zelle',type_id:0,available:false}]};
+    const link=(i)=>a(path(i),'Zelle',{label:'25.000 Credits'});
+    const many=checkExtensionLine(line,station,meta,raw,doc(link(1),link(2),link(3),link(4)),origin);
+    assert.equal(many.status,'ready');assert.equal(many.cost,50000);
+    assert.deepEqual(many.offers.map(o=>o.typeId),['1','2']);
+    const few=checkExtensionLine(line,station,meta,raw,doc(link(1)),origin);
+    assert.equal(few.status,'partial');assert.equal(few.deferred,1);assert.equal(few.cost,50000);
+});
+test('Gruppenroute darf nur mit passendem aktuellen Gesamtzähler erneut verwendet werden',()=>{
+    const buildingId='42',station={id:buildingId,typeId:'6',small:true,center:'10',name:'Polizei'};
+    const meta={19:{extensions:[{caption:'Zelle',credits:25000},{caption:'Zelle',credits:25000}]}};
+    const line={buildingId,category:'19',center:'10',name:'Zelle',target:2,missing:1,cost:25000};
+    const raw={extensions:[{caption:'Zelle',type_id:0,available:false}]};
+    const link=(built,i=0)=>{
+        const offer=a(path(i),'Zelle',{label:'25.000 Credits'});
+        const row={textContent:'Zelle Gebaut '+built+' / 2 7 Tage 25.000 Credits',querySelectorAll:()=>[{textContent:'Zelle'}]};
+        return {...offer,closest:s=>s==='tr'?row:null};
+    };
+    const reused=checkExtensionLine(line,station,meta,raw,doc(link(1)),origin);
+    assert.equal(reused.status,'ready');assert.equal(reused.offers[0].reusedGroupRoute,true);
+    assert.equal(checkExtensionLine(line,station,meta,raw,doc(link(0)),origin).status,'blocked');
+    assert.equal(checkExtensionLine(line,station,meta,raw,doc(link(0,1)),origin).status,'ready');
+    assert.equal(checkExtensionLine(line,station,meta,raw,doc(a(path(0),'Zelle',{label:'25.000 Credits'})),origin).status,'blocked');
 });
