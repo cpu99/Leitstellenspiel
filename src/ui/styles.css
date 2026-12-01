@@ -705,3 +705,21 @@
 }
 
 #lssstat-root .lssstat-log-vehicle { color: var(--link) !important; text-decoration: underline !important; cursor: pointer; }
+
+/* Einheitliche Auswahlkästchen in Erweiterungsbau, Fahrzeugkauf und Wachenausbau. */
+#lssstat-root input[type="checkbox"][data-extbuild-station],
+#lssstat-root input[type="checkbox"][data-extbuild-target],
+#lssstat-root input[type="checkbox"][data-cart-select],
+#lssstat-root input[type="checkbox"][data-exp-check] {
+  box-sizing: border-box !important;
+  width: 20px !important;
+  height: 20px !important;
+  min-width: 20px !important;
+  min-height: 20px !important;
+  margin: 3px 4px !important;
+  vertical-align: middle !important;
+  cursor: pointer;
+}
+#lssstat-root input[type="checkbox"]:disabled {
+  cursor: not-allowed;
+}
