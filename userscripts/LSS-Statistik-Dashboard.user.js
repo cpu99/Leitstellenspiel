@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Statistik-Dashboard
 // @license      MIT
-// @version      3.3.0
+// @version      3.3.1
 // @author       cpu99 x ChatGPT
 // @description  Nur lesende Gebäude- und Fahrzeugstatistiken, Erweiterungsübersicht, Filter, Diagramme und CSV-Export
 // @namespace    local.lss.statistics.readonly

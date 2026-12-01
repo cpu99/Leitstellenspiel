@@ -1,3 +1,10 @@
+## [3.3.1] – 2026-12-01
+
+Behoben
+- Fehler bei der Fahrzeugbeschaffung bestimmter Fahrzeugkategorien behoben.
+- Dynamische Unterstützung unterschiedlicher Fahrzeugmarkt-Tabs bei Credit-Käufen.
+- Bestehende Sicherheits- und Kaufprüfungen bleiben unverändert.
+
 ## [3.3.0] – 2026-12-01
 
 ### Neu (Verwaltungs-Dashboard)

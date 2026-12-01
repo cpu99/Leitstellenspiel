@@ -69,10 +69,15 @@ export function vehiclePurchasePath(id,type) {
     if(!/^[1-9]\d*$/.test(String(id))||!/^\d+$/.test(String(type)))throw Error('Ungültige Fahrzeug- oder Wachen-ID');
     return '/buildings/'+id+'/vehicle/'+id+'/'+type+'/credits?building='+id;
 }
-// Der Fahrzeugmarkt benutzt return_tab=specialized_groups für THW-Fachgruppen.
+// return_tab ist ein optionaler Rücksprung-Tab, keine Fahrzeugkennung.
+// Nur einen einfachen Tab-Bezeichner erlauben; alle anderen Parameter bleiben gesperrt.
 export function validVehiclePurchasePath(path,id,type) {
     const expected=vehiclePurchasePath(id,type);
-    return path===expected || path===expected+'&return_tab=specialized_groups';
+    if(path===expected)return true;
+    const prefix=expected+'&return_tab=';
+    if(typeof path!=='string'||!path.startsWith(prefix))return false;
+    const tab=path.slice(prefix.length);
+    return tab.length>0&&!/[^A-Za-z0-9_-]/.test(tab);
 }
 export function vehicleOfferDiagnostic(doc,id,type,origin) {
     const expected=vehiclePurchasePath(id,type);

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Verwaltungs-Dashboard
 // @license      MIT
-// @version      3.3.0
+// @version      3.3.1
 // @author       cpu99 x ChatGPT
 // @description  Statistik-Dashboard und Fahrzeug- & Gebäudemanager mit Statusverwaltung und Personalverwalter, Anhängerzuweisung, Filtern und Diagrammen
 // @namespace    local.lss.statistics
@@ -4572,7 +4572,11 @@
   }
   function validVehiclePurchasePath(path, id, type2) {
     const expected = vehiclePurchasePath(id, type2);
-    return path === expected || path === expected + "&return_tab=specialized_groups";
+    if (path === expected) return true;
+    const prefix = expected + "&return_tab=";
+    if (typeof path !== "string" || !path.startsWith(prefix)) return false;
+    const tab = path.slice(prefix.length);
+    return tab.length > 0 && !/[^A-Za-z0-9_-]/.test(tab);
   }
   function vehicleOfferDiagnostic(doc, id, type2, origin) {
     const expected = vehiclePurchasePath(id, type2);
