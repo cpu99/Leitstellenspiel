@@ -66,7 +66,7 @@ test('THW-Fachgruppen: bestätigter return_tab erlaubt, unbekannte Parameter ble
     const doc=(...links)=>({querySelectorAll:()=>links});
     assert.deepEqual(parseVehicleQuote(doc(a(specialized)),id,type,origin),{path:specialized,cost:15000});
     assert.equal(validVehiclePurchasePath(specialized,id,type),true);
-    for(const bad of [specialized+'&extra=1',path+'&return_tab=other',path+'&building=2',specialized.replace('/credits','/coins'),specialized.replace('/42/','/43/')]){
+    for(const bad of [specialized+'&extra=1',path+'&return_tab=',path+'&building=2',specialized.replace('/credits','/coins'),specialized.replace('/42/','/43/')]){
         assert.equal(validVehiclePurchasePath(bad,id,type),false);
         assert.equal(parseVehicleQuote(doc(a(bad)),id,type,origin),null);
     }
@@ -94,7 +94,7 @@ test('Werkfeuerwehr und ELW 2: gemeldete aktive Credit-Kaufangebote werden erkan
         const doc=(...links)=>({querySelectorAll:()=>links});
         assert.equal(validVehiclePurchasePath(path,id,type),true);
         assert.deepEqual(parseVehicleQuote(doc(a(path)),id,type,origin),{path,cost});
-        for(const bad of [path+'&extra=1',path+'&return_tab='+tab,path.replace('building='+id,'building=2'),path.replace('/credits','/coins'),path.replace('/'+type+'/credits','/999/credits'),path.replace('return_tab='+tab,'return_tab=unknown')]){
+        for(const bad of [path+'&extra=1',path+'&return_tab='+tab,path.replace('building='+id,'building=2'),path.replace('/credits','/coins'),path.replace('/'+type+'/credits','/999/credits'),path.replace('return_tab='+tab,'return_tab=')]){
             assert.equal(validVehiclePurchasePath(bad,id,type),false);
             assert.equal(parseVehicleQuote(doc(a(bad)),id,type,origin),null);
         }
@@ -104,5 +104,26 @@ test('Werkfeuerwehr und ELW 2: gemeldete aktive Credit-Kaufangebote werden erkan
         assert.equal(parseVehicleQuote(doc(a('https://example.com'+path)),id,type,origin),null);
         assert.equal(parseVehicleQuote(doc(a(path+'#fragment')),id,type,origin),null);
         assert.throws(()=>parseVehicleQuote(doc(a(path),a(path)),id,type,origin),/nicht eindeutig/);
+    }
+});
+
+test('Fahrzeugmarkt: auch zukünftige Tab-Bezeichner, aber keine weiteren Parameter zulassen',()=>{
+    const origin='https://www.leitstellenspiel.de',id='28810826',type='34',base=vehiclePurchasePath(id,type);
+    const a=href=>({getAttribute:k=>k==='href'?href:null,matches:()=>false,closest:()=>null,textContent:'25.500 Credits'});
+    const doc=href=>({querySelectorAll:()=>[a(href)]});
+    for(const tab of ['specialized_groups','firefighting_other','factory_fire_brigade','future_category_42','Police-2','unknown']){
+        const path=base+'&return_tab='+tab;
+        assert.equal(validVehiclePurchasePath(path,id,type),true);
+        assert.deepEqual(parseVehicleQuote(doc(path),id,type,origin),{path,cost:25500});
+    }
+    for(const suffix of ['','../other','https://example.com','x&extra=1','x&return_tab=y','x&building=2','x#fragment','%26extra%3D1','x%20y','x/y','x=y','x\n']){
+        const path=base+'&return_tab='+suffix;
+        assert.equal(validVehiclePurchasePath(path,id,type),false);
+        // URL parsing normalizes literal line breaks; the raw validator still rejects them.
+        if(!suffix.includes('\n'))assert.equal(parseVehicleQuote(doc(path),id,type,origin),null);
+    }
+    for(const path of [base+'&extra=1',base.replace('/credits','/coins')+'&return_tab=future',base.replace('building='+id,'building=2')+'&return_tab=future']){
+        assert.equal(validVehiclePurchasePath(path,id,type),false);
+        assert.equal(parseVehicleQuote(doc(path),id,type,origin),null);
     }
 });
