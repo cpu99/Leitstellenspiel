@@ -2,7 +2,7 @@ import {effectiveBuildingType} from '../../core/building-data.js';
 import {esc,fmt,low,sleep} from '../../core/utils.js';
 import {ACTION_DELAY_MS} from '../../core/config.js';
 import {trailerLiveStation} from '../../core/api.js';
-import {centerFilter,filterSelect} from '../filters.js';
+import {centerFilter,filterSelect,BUILDING_TYPE_FILTER_LABEL,STATUS_FILTER_LABEL} from '../filters.js';
 import {table,hrefB} from '../tables.js';
 import {tableSorting} from '../sort-definitions.js';
 import {creditAmount,canAfford,executeCreditPurchase,categoryOf,expansionCost} from '../../modules/expansion.js';
@@ -39,26 +39,26 @@ export function createPurchaseViews({state,dataStore,actionManager,pageRows,rend
             .filter(r=>status==='all'||(status==='ignored'?r.status==='Ignoriert':status==='fulfilled'?r.status==='Soll erfüllt':status==='missing'?r.missingCount>0:false));
     }
     function select(id,label,value,options){return filterSelect(id,label,value,options,disabled());}
-    function button(id,label,extra=false){return '<button id="'+id+'" '+(disabled()||extra?'disabled':'')+'>'+label+'</button>';}
+    function button(id,label,extra=false){return '<button id="'+id+'" '+(id==='cart-buy'?'class="lssstat-bulk-action" ':'')+(disabled()||extra?'disabled':'')+'>'+label+'</button>';}
     function purchaseView(){
         const d=data(),cats=categories(d);
         const nav='<div class="toolbar">'+[['edit','Warenkorbverwaltung'],['assign','Warenkorbzuweisung'],['buy','Fahrzeugkauf']].map(([key,label])=>'<button data-cart-mode="'+key+'" class="'+(mode===key?'primary':'')+'" '+lock()+'>'+label+'</button>').join('')+'</div>';
         const notice=message?'<div class="notice">'+esc(message)+'</div>':'';
         if(mode==='edit'){
             const catalog=vehicleCatalog(d.vehicleMeta,editCategory);
-            return nav+notice+'<div class="toolbar">'+select('cart-edit','Warenkorb',editId,[['','Neuer Warenkorb'],...carts.map(c=>[c.id,c.name+' · '+(d.buildingMeta[c.category]?.caption??c.category)])])+select('cart-category','Wachenkategorie',editCategory,[['','Bitte auswählen'],...cats])+'<label>Name: <input id="cart-name" value="'+esc(name)+'" '+lock()+'></label></div>'+
+            return nav+notice+'<div class="toolbar">'+select('cart-edit','Warenkorb',editId,[['','Neuer Warenkorb'],...carts.map(c=>[c.id,c.name+' · '+(d.buildingMeta[c.category]?.caption??c.category)])])+select('cart-category',BUILDING_TYPE_FILTER_LABEL,editCategory,[['','Bitte auswählen'],...cats])+'<label>Name: <input id="cart-name" value="'+esc(name)+'" '+lock()+'></label></div>'+
                 '<p>Soll-Anzahl je Fahrzeugtyp (0 = nicht im Warenkorb). Nur zur Kategorie passende Credit-Fahrzeuge werden angezeigt.</p>'+
                 table([['Fahrzeugtyp'],['Credits',true],['Soll',true]],catalog.map(v=>'<tr><td>'+esc(v.name)+'</td><td class="num">'+fmt(v.cost)+'</td><td><input data-cart-count="'+v.id+'" type="number" min="0" max="100" step="1" value="'+(draft[v.id]??0)+'" '+lock()+'></td></tr>').join(''))+
                 '<div class="toolbar">'+button('cart-save','Warenkorb speichern',!editCategory)+button('cart-delete','Warenkorb löschen',!editId)+'</div>';
         }
-        if(mode==='assign')return nav+notice+'<p>Maximal ein aktiver Warenkorb je Wachenkategorie. Ohne Zuordnung wird nichts gekauft.</p>'+table([['Wachenkategorie'],['Warenkorb']],cats.map(([id,label])=>'<tr><td>'+esc(label)+'</td><td>'+select('cart-assign-'+id,'Warenkorb',cartFor(id,d)?.id??'',[['','Kein Warenkorb'],...carts.filter(c=>c.category===id&&validateCart(c,d.vehicleMeta)).map(c=>[c.id,c.name])])+'</td></tr>').join(''));
+        if(mode==='assign')return nav+notice+'<p>Maximal ein aktiver Warenkorb je Gebäudetyp. Ohne Zuordnung wird nichts gekauft.</p>'+table([['Gebäudetyp'],['Warenkorb']],cats.map(([id,label])=>'<tr><td>'+esc(label)+'</td><td>'+select('cart-assign-'+id,'Warenkorb',cartFor(id,d)?.id??'',[['','Kein Warenkorb'],...carts.filter(c=>c.category===id&&validateCart(c,d.vehicleMeta)).map(c=>[c.id,c.name])])+'</td></tr>').join(''));
         const sorting=tableSorting(state,'purchase'),all=sorting.rows(rows(d)),chosen=all.filter(r=>selected.has(r.id)&&purchaseReady(r)),total=chosen.reduce((n,r)=>n+r.total,0);
         const {items,pageCtl}=pageRows(all);
-        return nav+notice+'<div class="toolbar">'+centerFilter('cart-center',center,d.centers,disabled())+select('cart-type','Wachenkategorie',type,[['all','Alle Kategorien'],...cats])+select('cart-status','Anzeigen',status,[['all','Alle anzeigen'],['fulfilled','Soll erfüllt'],['missing','Soll abweichend'],['ignored','Ignorieren']])+'</div>'+
+        return nav+notice+'<div class="toolbar">'+centerFilter('cart-center',center,d.centers,disabled())+select('cart-type',BUILDING_TYPE_FILTER_LABEL,type,[['all','Alle Gebäudetypen'],...cats])+select('cart-status',STATUS_FILTER_LABEL,status,[['all','Alle anzeigen'],['fulfilled','Soll erfüllt'],['missing','Soll abweichend'],['ignored','Ignorieren']])+'</div>'+
             '<div class="toolbar">'+button('cart-balance','Creditbestand abrufen')+' Credits: <b>'+esc(balance===null?'Unbekannt':fmt(balance))+'</b> <label>Creditreserve: <input id="cart-reserve" type="number" min="0" step="1" value="'+reserve+'" '+lock()+'></label><label><input id="cart-expand" type="checkbox" '+(expand?'checked':'')+' '+lock()+'> Fehlende reguläre Ausbaustufen nachkaufen</label></div>'+
             '<div class="toolbar">'+button('cart-all','Alle gefilterten bearbeitbaren Wachen auswählen')+button('cart-none','Auswahl aufheben')+(purchaseSummary?'<span class="lssstat-purchase-summary" role="status">'+esc(purchaseSummary)+'</span>':'')+'</div>'+
             '<div class="notice">'+fmt(chosen.length)+' Wachen · '+fmt(chosen.reduce((n,r)=>n+r.missingCount,0))+' fehlende Fahrzeuge · bis zu '+fmt(total)+' Credits (davon '+fmt(chosen.reduce((n,r)=>n+(r.extra||0),0))+' Ausbau). Sonderstellplätze: Live-Prüfung; unbekannte oder nicht freigegebene Angebote werden nicht gekauft. '+button('cart-buy','Kaufplan bestätigen',!chosen.length||!Number.isSafeInteger(total))+'</div>'+
-            table([[''],['Wache'],['Leitstellenbereich'],['Wachenkategorie'],['Warenkorb'],['Fehlend',true],['Freie Plätze',true],['Credits',true],['Status']],items.map(r=>'<tr><td><input data-cart-select="'+esc(r.id)+'" type="checkbox" '+(selected.has(r.id)&&purchaseReady(r)?'checked':'')+' '+(disabled()||!purchaseReady(r)?'disabled':'')+'></td><td>'+hrefB(r)+'</td><td>'+esc(r.centerName)+'</td><td>'+esc(r.categoryName)+'</td><td>'+esc(r.cart?.name??'—')+'</td><td class="num">'+r.missingCount+(r.items.length?'<details><summary>Details</summary>'+r.items.map(x=>'<div>'+esc(x.name)+': '+x.have+' / '+x.target+'</div>').join('')+'</details>':'')+'</td><td class="num">'+esc(r.free??'Live-Prüfung')+'</td><td class="num">'+(r.total===null?'—':fmt(r.total))+'</td><td>'+esc(r.status)+'</td></tr>').join(''),[],'',sorting)+pageCtl;
+            table([[''],['Wache'],['Leitstellenbereich'],['Gebäudetyp'],['Warenkorb'],['Fehlend',true],['Freie Plätze',true],['Credits',true],['Status']],items.map(r=>'<tr><td><input data-cart-select="'+esc(r.id)+'" type="checkbox" '+(selected.has(r.id)&&purchaseReady(r)?'checked':'')+' '+(disabled()||!purchaseReady(r)?'disabled':'')+'></td><td>'+hrefB(r)+'</td><td>'+esc(r.centerName)+'</td><td>'+esc(r.categoryName)+'</td><td>'+esc(r.cart?.name??'—')+'</td><td class="num">'+r.missingCount+(r.items.length?'<details><summary>Details</summary>'+r.items.map(x=>'<div>'+esc(x.name)+': '+x.have+' / '+x.target+'</div>').join('')+'</details>':'')+'</td><td class="num">'+esc(r.free??'Live-Prüfung')+'</td><td class="num">'+(r.total===null?'—':fmt(r.total))+'</td><td>'+esc(r.status)+'</td></tr>').join(''),[],'',sorting)+pageCtl;
     }
     function chosen(){return tableSorting(state,'purchase').rows(rows(data())).filter(r=>selected.has(r.id)&&purchaseReady(r));}
     async function readBalance(){
