@@ -2,7 +2,7 @@ import {effectiveBuildingType} from '../../core/building-data.js';
 import {esc,fmt,low,sleep} from '../../core/utils.js';
 import {ACTION_DELAY_MS} from '../../core/config.js';
 import {trailerLiveStation} from '../../core/api.js';
-import {centerFilter,filterSelect,BUILDING_TYPE_FILTER_LABEL,STATUS_FILTER_LABEL} from '../filters.js';
+import {centerFilter,filterSelect,BUILDING_TYPE_FILTER_LABEL,STATUS_FILTER_LABEL,filterInteractionLocked} from '../filters.js';
 import {table,hrefB} from '../tables.js';
 import {tableSorting} from '../sort-definitions.js';
 import {creditAmount,canAfford,executeCreditPurchase,categoryOf,expansionCost} from '../../modules/expansion.js';
@@ -18,6 +18,7 @@ export function createPurchaseViews({state,dataStore,actionManager,pageRows,rend
     let purchaseSummary='';
     const selected=new Set();
     const disabled=()=>busy||actionManager.isBlocked();
+    const filterLocked=()=>filterInteractionLocked(state,actionManager,busy);
     const lock=()=>disabled()?'disabled':'';
     const save=()=>GM_setValue(KEY,{carts,active:{...active}});
     const clear=()=>{selected.clear();state.page=0;message='';};
@@ -54,7 +55,7 @@ export function createPurchaseViews({state,dataStore,actionManager,pageRows,rend
         if(mode==='assign')return nav+notice+'<p>Maximal ein aktiver Warenkorb je Gebäudetyp. Ohne Zuordnung wird nichts gekauft.</p>'+table([['Gebäudetyp'],['Warenkorb']],cats.map(([id,label])=>'<tr><td>'+esc(label)+'</td><td>'+select('cart-assign-'+id,'Warenkorb',cartFor(id,d)?.id??'',[['','Kein Warenkorb'],...carts.filter(c=>c.category===id&&validateCart(c,d.vehicleMeta)).map(c=>[c.id,c.name])])+'</td></tr>').join(''));
         const sorting=tableSorting(state,'purchase'),all=sorting.rows(rows(d)),chosen=all.filter(r=>selected.has(r.id)&&purchaseReady(r)),total=chosen.reduce((n,r)=>n+r.total,0);
         const {items,pageCtl}=pageRows(all);
-        return nav+notice+'<div class="toolbar">'+centerFilter('cart-center',center,d.centers,disabled())+select('cart-type',BUILDING_TYPE_FILTER_LABEL,type,[['all','Alle Gebäudetypen'],...cats])+select('cart-status',STATUS_FILTER_LABEL,status,[['all','Alle anzeigen'],['fulfilled','Soll erfüllt'],['missing','Soll abweichend'],['ignored','Ignorieren']])+'</div>'+
+        return nav+notice+'<div class="toolbar">'+centerFilter('cart-center',center,d.centers,filterLocked())+filterSelect('cart-type',BUILDING_TYPE_FILTER_LABEL,type,[['all','Alle Gebäudetypen'],...cats],filterLocked())+filterSelect('cart-status',STATUS_FILTER_LABEL,status,[['all','Alle anzeigen'],['fulfilled','Soll erfüllt'],['missing','Soll abweichend'],['ignored','Ignorieren']],filterLocked())+'</div>'+
             '<div class="toolbar">'+button('cart-balance','Creditbestand abrufen')+' Credits: <b>'+esc(balance===null?'Unbekannt':fmt(balance))+'</b> <label>Creditreserve: <input id="cart-reserve" type="number" min="0" step="1" value="'+reserve+'" '+lock()+'></label><label><input id="cart-expand" type="checkbox" '+(expand?'checked':'')+' '+lock()+'> Fehlende reguläre Ausbaustufen nachkaufen</label></div>'+
             '<div class="toolbar">'+button('cart-all','Alle gefilterten bearbeitbaren Wachen auswählen')+button('cart-none','Auswahl aufheben')+(purchaseSummary?'<span class="lssstat-purchase-summary" role="status">'+esc(purchaseSummary)+'</span>':'')+'</div>'+
             '<div class="notice">'+fmt(chosen.length)+' Wachen · '+fmt(chosen.reduce((n,r)=>n+r.missingCount,0))+' fehlende Fahrzeuge · bis zu '+fmt(total)+' Credits (davon '+fmt(chosen.reduce((n,r)=>n+(r.extra||0),0))+' Ausbau). Sonderstellplätze: Live-Prüfung; unbekannte oder nicht freigegebene Angebote werden nicht gekauft. '+button('cart-buy','Kaufplan bestätigen',!chosen.length||!Number.isSafeInteger(total))+'</div>'+
@@ -130,6 +131,7 @@ export function createPurchaseViews({state,dataStore,actionManager,pageRows,rend
     }
     function bindPurchase(root){
         const on=(id,fn)=>root.querySelector('#'+id)?.addEventListener('change',e=>{if(!disabled())fn(e.target);});
+        const onFilter=(id,fn)=>root.querySelector('#'+id)?.addEventListener('change',e=>{if(!filterLocked())fn(e.target);});
         const click=(id,fn)=>root.querySelector('#'+id)?.addEventListener('click',()=>{if(!disabled())fn();});
         root.querySelectorAll('[data-cart-mode]').forEach(el=>el.onclick=()=>{if(disabled())return;mode=el.dataset.cartMode;clear();render();});
         on('cart-edit',el=>{const c=carts.find(c=>c.id===el.value);editId=c?.id??'';editCategory=c?.category??'';name=c?.name??'';draft={...c?.items};render();});
@@ -139,9 +141,9 @@ export function createPurchaseViews({state,dataStore,actionManager,pageRows,rend
         click('cart-save',()=>{const c={id:editId||crypto.randomUUID(),category:editCategory,name:name.trim(),items:{...draft}};if(!validateCart(c,data().vehicleMeta)){message='Ungültiger Warenkorb – Name und Soll-Anzahlen prüfen.';render();return;}carts=[...carts.filter(x=>x.id!==c.id),c];editId=c.id;save();message='Warenkorb gespeichert.';render();});
         click('cart-delete',()=>{if(!window.confirm('Warenkorb löschen?'))return;carts=carts.filter(c=>c.id!==editId);for(const id of Object.keys(active))if(active[id]===editId)delete active[id];editId='';draft={};name='';save();render();});
         for(const [id] of categories(data()))on('cart-assign-'+id,el=>{if(el.value&&carts.some(c=>c.id===el.value&&c.category===id))active[id]=el.value;else delete active[id];save();clear();render();});
-        on('cart-center',el=>{center=el.value;clear();render();});
-        on('cart-type',el=>{type=el.value;clear();render();});
-        on('cart-status',el=>{status=el.value;clear();render();});
+        onFilter('cart-center',el=>{center=el.value;clear();render();});
+        onFilter('cart-type',el=>{type=el.value;clear();render();});
+        onFilter('cart-status',el=>{status=el.value;clear();render();});
         on('cart-expand',el=>{expand=el.checked;clear();render();});
         on('cart-reserve',el=>{try{reserve=creditAmount(el.value);}catch{message='Ungültige Creditreserve.';}render();});
         root.querySelectorAll('[data-cart-select]').forEach(el=>el.onchange=()=>{if(disabled())return;if(el.checked)selected.add(el.dataset.cartSelect);else selected.delete(el.dataset.cartSelect);render();});
