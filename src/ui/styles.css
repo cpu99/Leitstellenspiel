@@ -759,3 +759,23 @@
   margin-left: auto;
   overflow-wrap: anywhere;
 }
+
+/* Activation and deactivation commands share geometry, but use semantic colors. */
+#lssstat-root button.lssstat-bulk-action[data-building-bulk="on"],
+#lssstat-root button.lssstat-bulk-action[data-row-bulk="activate"],
+#lssstat-root button.lssstat-bulk-action[data-bulk="activate"],
+#lssstat-root button.lssstat-bulk-action[data-single][data-target="on"],
+#lssstat-root button.lssstat-bulk-action[data-action-direction="activate"] {
+  background: #237b48 !important;
+  color: #fff !important;
+  border-color: #42a76b !important;
+}
+#lssstat-root button.lssstat-bulk-action[data-building-bulk="on"]:hover:not(:disabled),
+#lssstat-root button.lssstat-bulk-action[data-row-bulk="activate"]:hover:not(:disabled),
+#lssstat-root button.lssstat-bulk-action[data-bulk="activate"]:hover:not(:disabled),
+#lssstat-root button.lssstat-bulk-action[data-single][data-target="on"]:hover:not(:disabled),
+#lssstat-root button.lssstat-bulk-action[data-action-direction="activate"]:hover:not(:disabled) {
+  background: #186038 !important;
+  color: #fff !important;
+  border-color: #42a76b !important;
+}
