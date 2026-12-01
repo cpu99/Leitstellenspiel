@@ -80,3 +80,10 @@ test('Bestätigter Kauf aktualisiert Rohdaten, Wache, Familie und Erweiterungsü
     assert.equal(d.extensions.length,2);
     assert.throws(()=>ds.addPurchasedExtension(id,cell(1),[cell(0,true),cell(1)]),/nicht eindeutig/);
 });
+
+test('Wiederverwendete Gruppenroute bestätigt exakt einen neuen Eintrag gleichen Namens',()=>{
+    const group={...offer(0),reusedGroupRoute:true,counter:{built:1,limit:2}};
+    assert.equal(confirmedExtension([cell(0)],[cell(0),cell(1)],group,'Zelle').type_id,1);
+    assert.equal(confirmedExtension([cell(0)],[cell(0),{...cell(1),caption:'Andere'}],group,'Zelle'),null);
+    assert.equal(confirmedExtension([cell(0)],[cell(0),cell(1)],{...group,counter:{built:0,limit:2}},'Zelle'),null);
+});
