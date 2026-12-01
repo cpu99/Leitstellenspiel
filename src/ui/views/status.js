@@ -156,7 +156,7 @@ ${options}
                         </button>
 
                         <button class="lssstat-bulk-action"
-                            id="lssstat-building-confirm">
+                            id="lssstat-building-confirm" data-action-direction="${pending.target ? 'activate' : 'deactivate'}">
                             ${fmt(pending.ids.length)}
                             Änderungen bestätigen
                         </button>
