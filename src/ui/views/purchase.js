@@ -7,7 +7,7 @@ import {table,hrefB} from '../tables.js';
 import {tableSorting} from '../sort-definitions.js';
 import {creditAmount,canAfford,executeCreditPurchase,categoryOf,expansionCost} from '../../modules/expansion.js';
 import {vehicleCatalog,validateCart,purchaseRow,purchaseReady,missingVehicles,assertPurchaseStation,confirmedVehicle,regularCapacity} from '../../modules/purchase.js';
-import {readPurchaseCredits,readPurchaseBuilding,readVehicleMarket,parseVehicleQuote,requestVehiclePurchase,readLevelQuote,requestLevelPurchase} from '../../core/purchase-api.js';
+import {readPurchaseCredits,readPurchaseBuilding,readVehicleMarket,parseVehicleQuote,vehicleOfferDiagnostic,requestVehiclePurchase,readLevelQuote,requestLevelPurchase} from '../../core/purchase-api.js';
 
 const KEY='vehicle_carts_v1';
 export function createPurchaseViews({state,dataStore,actionManager,pageRows,render}){
@@ -57,21 +57,13 @@ export function createPurchaseViews({state,dataStore,actionManager,pageRows,rend
         return nav+notice+'<div class="toolbar">'+centerFilter('cart-center',center,d.centers,disabled())+select('cart-type','Wachenkategorie',type,[['all','Alle Kategorien'],...cats])+select('cart-status','Anzeigen',status,[['all','Alle anzeigen'],['fulfilled','Soll erfüllt'],['missing','Soll abweichend'],['ignored','Ignorieren']])+'</div>'+
             '<div class="toolbar">'+button('cart-balance','Creditbestand abrufen')+' Credits: <b>'+esc(balance===null?'Unbekannt':fmt(balance))+'</b> <label>Creditreserve: <input id="cart-reserve" type="number" min="0" step="1" value="'+reserve+'" '+lock()+'></label><label><input id="cart-expand" type="checkbox" '+(expand?'checked':'')+' '+lock()+'> Fehlende reguläre Ausbaustufen nachkaufen</label></div>'+
             '<div class="toolbar">'+button('cart-all','Alle gefilterten bearbeitbaren Wachen auswählen')+button('cart-none','Auswahl aufheben')+(purchaseSummary?'<span class="lssstat-purchase-summary" role="status">'+esc(purchaseSummary)+'</span>':'')+'</div>'+
-            '<div class="notice">'+fmt(chosen.length)+' Wachen · '+fmt(chosen.reduce((n,r)=>n+r.missingCount,0))+' fehlende Fahrzeuge · bis zu '+fmt(total)+' Credits (davon '+fmt(chosen.reduce((n,r)=>n+(r.extra||0),0))+' Ausbau). Sonderstellplätze: Live-Prüfung; unbekannte oder nicht freigegebene Angebote werden nicht gekauft. '+button('cart-check','Kaufangebot prüfen (1 Wache, ohne Kauf)',chosen.length!==1)+button('cart-buy','Kaufplan bestätigen',!chosen.length||!Number.isSafeInteger(total))+'</div>'+
+            '<div class="notice">'+fmt(chosen.length)+' Wachen · '+fmt(chosen.reduce((n,r)=>n+r.missingCount,0))+' fehlende Fahrzeuge · bis zu '+fmt(total)+' Credits (davon '+fmt(chosen.reduce((n,r)=>n+(r.extra||0),0))+' Ausbau). Sonderstellplätze: Live-Prüfung; unbekannte oder nicht freigegebene Angebote werden nicht gekauft. '+button('cart-buy','Kaufplan bestätigen',!chosen.length||!Number.isSafeInteger(total))+'</div>'+
             table([[''],['Wache'],['Leitstellenbereich'],['Wachenkategorie'],['Warenkorb'],['Fehlend',true],['Freie Plätze',true],['Credits',true],['Status']],items.map(r=>'<tr><td><input data-cart-select="'+esc(r.id)+'" type="checkbox" '+(selected.has(r.id)&&purchaseReady(r)?'checked':'')+' '+(disabled()||!purchaseReady(r)?'disabled':'')+'></td><td>'+hrefB(r)+'</td><td>'+esc(r.centerName)+'</td><td>'+esc(r.categoryName)+'</td><td>'+esc(r.cart?.name??'—')+'</td><td class="num">'+r.missingCount+(r.items.length?'<details><summary>Details</summary>'+r.items.map(x=>'<div>'+esc(x.name)+': '+x.have+' / '+x.target+'</div>').join('')+'</details>':'')+'</td><td class="num">'+esc(r.free??'Live-Prüfung')+'</td><td class="num">'+(r.total===null?'—':fmt(r.total))+'</td><td>'+esc(r.status)+'</td></tr>').join(''),[],'',sorting)+pageCtl;
     }
     function chosen(){return tableSorting(state,'purchase').rows(rows(data())).filter(r=>selected.has(r.id)&&purchaseReady(r));}
     async function readBalance(){
         if(disabled())return;busy=true;render();
         try{balance=await readPurchaseCredits();message='Creditbestand abgerufen.';}catch(e){balance=null;message=e.message;}finally{busy=false;render();}
-    }
-    async function check(){
-        if(disabled())return;const list=chosen();if(list.length!==1)return;
-        busy=true;render();
-        try{const r=list[0],raw=await readPurchaseBuilding(r.id);assertPurchaseStation(raw,r);
-            const live=await trailerLiveStation(r.id),market=await readVehicleMarket(r.id);
-            message=r.name+': '+missingVehicles(r.cart,live,data().vehicleMeta).filter(x=>x.missing>0).map(x=>{const q=parseVehicleQuote(market,r.id,x.id,location.origin);return x.name+': '+(q?fmt(q.cost)+' Credits (Plan '+fmt(x.cost)+')':'kein freigegebenes Creditangebot');}).join(' · ');
-        }catch(e){message='FEHLER: '+e.message;}finally{busy=false;render();}
     }
     async function buy(){
         if(disabled())return;
@@ -86,9 +78,9 @@ export function createPurchaseViews({state,dataStore,actionManager,pageRows,rend
             const budget={remaining:balance};
             let bought=0,expanded=0,spent=0;
             message='';
-            const updateSummary=()=>{purchaseSummary=fmt(bought)+' Fahrzeuge · '+fmt(expanded)+' Ausbauten · '+fmt(spent)+' Credits';};
+            const updateSummary=()=>{purchaseSummary=fmt(bought)+' Fahrzeuge · '+fmt(expanded)+' Ausbauten · '+fmt(spent)+' Credits';if(state.batchProgress?.label==='Fahrzeugbeschaffung'&&state.writing){state.batchProgress.unit='Wachen';state.batchProgress.detail=purchaseSummary;}};
             updateSummary();
-            const result=await actionManager.runBatch({items:list,label:'Fahrzeugbeschaffung',execute:async(r,stopped)=>{
+            const result=await actionManager.runBatch({items:list,label:'Fahrzeugbeschaffung',onStart:()=>{state.batchProgress.unit='Wachen';state.batchProgress.detail=purchaseSummary;},execute:async(r,stopped)=>{
                 let changed=false;
                 const d=data();
                 const liveRaw=await readPurchaseBuilding(r.id);assertPurchaseStation(liveRaw,r);
@@ -117,7 +109,7 @@ export function createPurchaseViews({state,dataStore,actionManager,pageRows,rend
                         const item=missingVehicles(r.cart,current,d.vehicleMeta).find(x=>x.id===planned.id);
                         if(!item||item.missing===0)break;
                         const market=await readVehicleMarket(r.id),quote=parseVehicleQuote(market,r.id,item.id,location.origin);
-                        if(!quote){state.writeLog.push(r.name+': '+item.name+' nicht kaufbar (Stellplatz oder Voraussetzung)');break;}
+                        if(!quote){state.writeLog.push(r.name+': '+item.name+' nicht kaufbar – '+vehicleOfferDiagnostic(market,r.id,item.id,location.origin));break;}
                         if(quote.cost!==planned.cost)throw Error('Fahrzeugpreis geändert: '+item.name);
                         const out=await executeCreditPurchase({cost:quote.cost,reserve:fixedReserve,budget,readCredits:readPurchaseCredits,stopped,purchase:()=>requestVehiclePurchase(quote,r.id,item.id),verify:async()=>{const after=await trailerLiveStation(r.id),fresh=confirmedVehicle(current,after,r.id,item.id);if(!fresh)return false;dataStore.addPurchasedVehicle(fresh);return true;}});
                         if(out.status==='aborted')break;
@@ -155,7 +147,7 @@ export function createPurchaseViews({state,dataStore,actionManager,pageRows,rend
         root.querySelectorAll('[data-cart-select]').forEach(el=>el.onchange=()=>{if(disabled())return;if(el.checked)selected.add(el.dataset.cartSelect);else selected.delete(el.dataset.cartSelect);render();});
         click('cart-all',()=>{for(const r of rows(data()))if(purchaseReady(r))selected.add(r.id);render();});
         click('cart-none',()=>{selected.clear();render();});
-        click('cart-balance',readBalance);click('cart-check',check);click('cart-buy',buy);
+        click('cart-balance',readBalance);click('cart-buy',buy);
     }
     return {purchaseView,bindPurchase};
 }

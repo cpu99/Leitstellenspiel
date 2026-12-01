@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {vehicleAllowed,validateCart,missingVehicles,regularCapacity,purchaseRow,confirmedVehicle,assertPurchaseStation} from '../src/modules/purchase.js';
 import {matchesExpansionStatus} from '../src/modules/expansion.js';
-import {parseVehicleQuote,vehiclePurchasePath} from '../src/core/purchase-api.js';
+import {parseVehicleQuote,vehiclePurchasePath,vehicleOfferDiagnostic} from '../src/core/purchase-api.js';
 import {createDataStore,compile} from '../src/core/datastore.js';
 const bm={0:{caption:'Feuerwache',startParkingLots:1,maxLevel:5,levelPrices:{credits:[10,20,30,40,50]},extensions:[]},18:{caption:'Kleinwache',startParkingLots:1,maxLevel:5,levelPrices:{credits:[10,20,30,40,50]},extensions:[]}};
 const vm={1:{caption:'LF',possibleBuildings:[0,18],credits:5000},2:{caption:'ELW',possibleBuildings:[0],credits:10000}};
@@ -48,3 +48,13 @@ test('Bestätigter Kauf aktualisiert alle Fahrzeugindizes',()=>{
     assert.throws(()=>ds.addPurchasedVehicle({id:13,building_id:1,vehicle_type:2}));
 });
 test('Ignorieren-Filter',()=>{assert.equal(matchesExpansionStatus({target:null},'ignored'),true);assert.equal(matchesExpansionStatus({target:5},'ignored'),false);});
+
+test('Fahrzeugangebot ohne besondere CSS-Klasse bleibt bei exaktem Link gültig; Diagnose für Sperre',()=>{
+    const origin='https://www.leitstellenspiel.de',path=vehiclePurchasePath('1','2');
+    const a={getAttribute:k=>k==='href'?path:k==='title'?'Ausbau erforderlich':null,matches:()=>false,textContent:'10.000 Credits'};
+    assert.deepEqual(parseVehicleQuote({querySelectorAll:s=>s==='a[href]'?[a]:[]},'1','2',origin),{path,cost:10000});
+    const blocked={...a,matches:()=>true};
+    const doc={querySelectorAll:()=>[blocked]};
+    assert.equal(parseVehicleQuote(doc,'1','2',origin),null);
+    assert.match(vehicleOfferDiagnostic(doc,'1','2',origin),/Button gesperrt.*Ausbau erforderlich/);
+});

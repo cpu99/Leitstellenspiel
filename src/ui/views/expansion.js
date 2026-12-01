@@ -74,7 +74,7 @@ export function createExpansionViews({state,dataStore,actionManager,pageRows,ren
         return toolbar+notice+filterView(d)+
             '<div class="toolbar"><button id="exp-balance" '+(disabled()?'disabled':'')+'>Creditbestand abrufen</button> Credits: <b>'+esc(balance===null?'Unbekannt':fmt(balance))+'</b> Creditreserve: <input id="exp-reserve" type="number" min="0" step="1" value="'+reserve+'" '+(disabled()?'disabled':'')+'></div>'+
             '<div class="toolbar"><button id="exp-all" '+(disabled()?'disabled':'')+'>Alle gefilterten kaufbaren Wachen auswählen</button><button id="exp-none" '+(disabled()?'disabled':'')+'>Auswahl aufheben</button><button id="exp-reset" '+(disabled()?'disabled':'')+'>Standardwerte übernehmen</button></div>'+
-            '<div class="notice">'+fmt(plan.items.length)+' Wachen ausgewählt · '+fmt(plan.items.reduce((n,r)=>n+r.target-r.from,0))+' Ausbaustufen · '+fmt(plan.total)+' Credits (Metadaten; Live-Angebot wird geprüft). <button id="exp-execute" class="primary" '+(disabled()||!plan.items.length?'disabled':'')+'>Kaufplan prüfen und bestätigen</button> <button id="exp-quote" '+(disabled()||plan.items.length!==1?'disabled':'')+'>Kaufangebot prüfen (1 Wache, ohne Kauf)</button></div>'+
+            '<div class="notice">'+fmt(plan.items.length)+' Wachen ausgewählt · '+fmt(plan.items.reduce((n,r)=>n+r.target-r.from,0))+' Ausbaustufen · '+fmt(plan.total)+' Credits (Metadaten; Live-Angebot wird geprüft). <button id="exp-execute" class="primary" '+(disabled()||!plan.items.length?'disabled':'')+'>Kaufplan prüfen und bestätigen</button></div>'+
             table([[''],['Wache'],['Leitstellenbereich'],['Wachenkategorie'],['Ist',true],['Maximum',true],['Soll',true],['Fehlend',true],['Credits',true],['Status']],items.map(r=>
                 '<tr><td><input type="checkbox" data-exp-check="'+esc(r.id)+'" '+(selected.has(r.id)&&r.status==='Ausbau möglich'?'checked':'')+' '+(disabled()||r.status!=='Ausbau möglich'?'disabled':'')+'></td><td>'+hrefB(r)+'</td><td>'+esc(r.centerName)+'</td><td>'+esc(r.categoryName)+'</td><td class="num">'+esc(r.level??'—')+'</td><td class="num">'+r.maxLevel+'</td><td>'+
                 levelSelect('data-exp-target',r.id,r.target,r.maxLevel)+'</td><td class="num">'+esc(r.missing??'—')+'</td><td class="num">'+(r.cost===null?'—':fmt(r.cost))+'</td><td>'+esc(r.status)+'</td></tr>').join(''),[],'',sort)+pageCtl;
@@ -84,22 +84,6 @@ export function createExpansionViews({state,dataStore,actionManager,pageRows,ren
         busy=true;render();
         try {balance=await readPurchaseCredits();message='Creditbestand abgerufen.';}
         catch(e){balance=null;message=e.message;}
-        finally{busy=false;render();}
-    }
-    async function checkQuote() {
-        if(disabled())return;
-        const plan=createExpansionPlan(rows(data()).filter(r=>selected.has(r.id)));
-        if(plan.items.length!==1)return;
-        const item=plan.items[0];
-        busy=true;render();
-        try{
-            const before=liveLevel(await readPurchaseBuilding(item.id),item);
-            if(before>=item.target){message='Soll bereits erfüllt.';return;}
-            if(before<item.from)throw Error('Ausbaustufe seit Planung verändert');
-            const quote=await readLevelQuote(item.id,item.target);
-            const expected=expansionCost(item.category,before,item.target);
-            message=item.name+': Live-Preis '+fmt(quote.cost)+' Credits · Planpreis '+fmt(expected)+' Credits · '+(quote.cost===expected?'Preise stimmen überein.':'Preisabweichung – Kauf bleibt gesperrt.');
-        }catch(e){message='FEHLER: '+e.message;}
         finally{busy=false;render();}
     }
     async function execute() {
@@ -114,7 +98,7 @@ export function createExpansionViews({state,dataStore,actionManager,pageRows,ren
             if(!window.confirm(plan.items.length+' Wachen ausbauen? Maximal '+fmt(plan.total)+' Credits. Reserve: '+fmt(fixedReserve)+' Credits.'))return;
             const budget={remaining:balance};
             // Wachenweise; der Server bietet einen direkten Ausbau auf die Sollstufe an.
-            const result=await actionManager.runBatch({items:plan.items,label:'Wachenausbau',
+            const result=await actionManager.runBatch({items:plan.items,label:'Wachenausbau',onStart:()=>{state.batchProgress.unit='Wachen';},
                 execute:async(item,stopped)=>{
                     const before=liveLevel(await readPurchaseBuilding(item.id),item);
                     if(stopped())return null;
@@ -176,7 +160,6 @@ export function createExpansionViews({state,dataStore,actionManager,pageRows,ren
         click('exp-reset',()=>{if(disabled())return;reset();render();});
         click('exp-balance',readBalance);
         click('exp-execute',execute);
-        click('exp-quote',checkQuote);
     }
     return {expansionView,bindExpansion};
 }

@@ -159,8 +159,10 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
         if (planning) preview = {data:d,saved,center,type,search:state.search,rows:[],running:true,partial:false,hidden:false,at:Date.now()};
         const selectedSearch=state.search;
         checking = true; cancelCheck = false; checkErrors = []; state.writing = true; state.stopWrite = false;
+        const batch=state.batchProgress={label:planning?'Personal – Zuweisungsplan':'Personal – Prüfung',total:groups.size,changed:0,skipped:0,errors:0,phase:'running',startedAt:Date.now(),unit:'Wachen'};
         let done = 0, resolved = 0, ambiguous = 0, failures = 0, lastError = '', lastRender = 0;
         const report = () => {
+            batch.changed=done-failures;batch.errors=failures;batch.detail=fmt(resolved)+' Fahrzeuge verifiziert · '+fmt(ambiguous)+' nicht eindeutig';
             checkMessage = `${done}/${groups.size} Wachen · ${resolved} Fahrzeuge verifiziert · ${ambiguous} nicht eindeutig · ${failures} Wachen fehlgeschlagen${lastError ? ' · Letzter Fehler: ' + lastError : ''}`;
         };
         try {
@@ -211,6 +213,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
             try { saveVerificationCache(cache); } catch (e) { lastError = `Cache nicht gespeichert: ${e.message}`; }
             report(); checkMessage += done < groups.size || cancelCheck || state.stopWrite ? ' · Abgebrochen' : ' · Fertig';
             if (planning && preview) { preview.running=false; preview.partial=cancelCheck || state.stopWrite || done<groups.size || (!skipBlocked() && failures>0) || state.data!==d || state.search!==selectedSearch; preview.at=Date.now(); }
+            batch.phase=done<groups.size||cancelCheck||state.stopWrite?'aborted':failures?'error':'done';
             checking = false; cancelCheck = false; state.writing = false; state.stopWrite = false; render();
         }
     }
@@ -254,6 +257,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
         if (!window.confirm(confirmation)) { if(approved) approved.hidden=false; render(); return; }
         if (direct) { preview=null; previewPage=0; checkMessage=''; checkErrors=[]; }
         executing=true; checking=true; cancelCheck=false; state.writing=true; state.stopWrite=false; executionLog=[]; executionLogGeneration++;
+        const batch=state.batchProgress={label:'Personalzuweisung',total:activeGroups.length,changed:0,skipped:0,errors:0,phase:'running',startedAt:Date.now(),unit:'Wachen'};
         let confirmed=0, removed=0, finished=0, partialFinished=0, skipped=0, fatal='', lastRender=0;
         let processedBuildings=0, currentBuilding='', stage='';
         const reservedPeople=new Set();
@@ -264,6 +268,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
         const renderProgress=()=>{const now=Date.now(); if(now-lastRender>=750){lastRender=now;render();}};
         const log=text=>{executionLog.push(text);};
         const progress=()=>{
+            batch.changed=processedBuildings;batch.detail=fmt(confirmed)+' Personaländerungen bestätigt · '+fmt(skipped)+' Fahrzeuge übersprungen';
             executionProgress=direct?{done:processedBuildings,total:activeGroups.length,unit:'buildings'}:{done:confirmed,total};
             const prefix=direct?`${processedBuildings}/${activeGroups.length} Wachen bearbeitet · ${confirmed} Änderungen bestätigt (${removed} Bindungen gelöst)`:`${confirmed}/${total} Änderungen bestätigt (${removed} Bindungen gelöst)`;
             executionMessage=`${prefix} · ${finished} Fahrzeuge vollständig · ${partialFinished} teilweise · ${skipped} Fahrzeuge bei Ausführung übersprungen · ${notExecuted} nicht ausführbar (${shortageCount} mit Personalmangel, ${blockedCount} blockiert)${direct&&currentBuilding?' · '+stage+': '+currentBuilding:''}${fatal?' · '+fatal:''}`;
@@ -354,6 +359,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
             try{saveVerificationCache(cache);}catch(e){log(`Cache nicht gespeichert: ${e.message}`);}
             const stopped=stop(); activeVehicle=''; currentBuilding=''; progress(); executionMessage+=fatal?' · Ausführung gestoppt':stopped?' · Abgebrochen':' · Fertig';
             executionMessage+=' · Weitere Aktionen sind direkt möglich. Nur bei geändertem Fahrzeugbestand Daten neu laden.';
+            batch.phase=fatal?'error':stopped?'aborted':'done';
             preview=null; previewPage=0; executing=false; checking=false; cancelCheck=false; state.writing=false; state.stopWrite=false; render();
         }
     }

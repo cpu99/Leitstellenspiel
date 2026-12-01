@@ -1,7 +1,17 @@
 import { fmt } from '../core/utils.js';
 
+// Restzeit aus tatsächlicher Laufzeit und abgeschlossenen Arbeitseinheiten.
+export function estimatedRemaining(batch, now=Date.now()) {
+    if(!batch || batch.phase!=='running')return '';
+    const done=batch.changed+batch.skipped+batch.errors;
+    if(done>=batch.total)return 'Restzeit: < 1 Sek.';
+    if(!Number.isFinite(batch.startedAt)||done<2||now<=batch.startedAt)return 'Restzeit: wird ermittelt …';
+    const seconds=Math.max(1,Math.ceil((now-batch.startedAt)/1000/done*(batch.total-done)));
+    const h=Math.floor(seconds/3600),m=Math.floor(seconds%3600/60),s=seconds%60;
+    return 'Restzeit: ca. '+(h?h+' Std. '+m+' Min.':m?m+' Min. '+s+' Sek.':s+' Sek.');
+}
 // Nur Darstellung: Der ActionManager zählt bestätigte Ergebnisse.
-export function batchProgressView(batch, stopping = false) {
+export function batchProgressView(batch, stopping = false, now=Date.now()) {
     if (!batch) return null;
     const processed = batch.changed + batch.skipped + batch.errors;
     const percent = batch.total ? Math.min(100, Math.floor(processed / batch.total * 100)) : 0;
@@ -17,7 +27,10 @@ export function batchProgressView(batch, stopping = false) {
         count: `${fmt(processed)} / ${fmt(batch.total)} (${percent} %)`,
         changed: `${fmt(batch.changed)} geändert`,
         skipped: `${fmt(batch.skipped)} übersprungen`,
-        errors: `${fmt(batch.errors)} Fehler`
+        errors: `${fmt(batch.errors)} Fehler`,
+        eta: phase==='running'?estimatedRemaining(batch,now):'',
+        unit: batch.unit??'',
+        detail: batch.detail??''
     };
 }
 
@@ -95,6 +108,9 @@ export function createShell({ css, state, render, load, exportCSV, onSearchChang
          <span id="lssstat-batch-changed"></span>
          <span id="lssstat-batch-skipped"></span>
          <span id="lssstat-batch-errors"></span>
+         <span id="lssstat-batch-unit"></span>
+         <span id="lssstat-batch-eta"></span>
+         <span id="lssstat-batch-detail"></span>
        </div>
      </div>
    </div>
@@ -114,9 +130,9 @@ export function createShell({ css, state, render, load, exportCSV, onSearchChang
         $('#lssstat-progress').hidden = Boolean(view);
         if (!view) return;
         panel.dataset.phase = view.phase;
-        for (const key of ['title', 'count', 'changed', 'skipped', 'errors']) {
+        for (const key of ['title', 'count', 'changed', 'skipped', 'errors', 'unit', 'eta', 'detail']) {
             const el = $(`#lssstat-batch-${key}`);
-            if (el.textContent !== view[key]) el.textContent = view[key];
+            if (el && el.textContent !== view[key]) el.textContent = view[key];
         }
         $('#lssstat-batch-bar').value = view.percent;
     }

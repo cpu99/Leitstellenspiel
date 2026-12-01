@@ -22,7 +22,7 @@ export function createActionManager({ state, render, needsReload = () => false, 
         state.writeLog = [];
         const batch = state.batchProgress = {
             label, total: items.length, changed: 0, skipped: 0,
-            errors: 0, phase: 'preparing'
+            errors: 0, phase: 'preparing', startedAt: Date.now(), unit: 'Aktionen'
         };
         let current;
         let executing = false;

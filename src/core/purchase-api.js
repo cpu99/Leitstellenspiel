@@ -69,9 +69,26 @@ export function vehiclePurchasePath(id,type) {
     if(!/^[1-9]\d*$/.test(String(id))||!/^\d+$/.test(String(type)))throw Error('Ungültige Fahrzeug- oder Wachen-ID');
     return '/buildings/'+id+'/vehicle/'+id+'/'+type+'/credits?building='+id;
 }
+export function vehicleOfferDiagnostic(doc,id,type,origin) {
+    const expected=vehiclePurchasePath(id,type);
+    const candidates=[...doc.querySelectorAll('a[href]')].filter(a=>{
+        try{
+            const u=new URL(a.getAttribute('href'),origin);
+            return u.origin===origin && u.pathname===expected.split('?')[0];
+        }catch{return false;}
+    });
+    if(!candidates.length)return 'Kein Credit-Link für Fahrzeugtyp '+type+' im Markt';
+    return candidates.slice(0,3).map(a=>{
+        const u=new URL(a.getAttribute('href'),origin);
+        const disabled=a.matches('.disabled,[disabled],[aria-disabled="true"]');
+        const ancestor=Boolean(a.closest?.('.disabled,[aria-disabled="true"]'));
+        const title=a.getAttribute('title')||a.getAttribute('data-original-title')||'';
+        return 'Link '+u.pathname+u.search+' · Button '+(disabled?'gesperrt':'aktiv')+(ancestor?' · übergeordnetes Element gesperrt':'')+' · '+(a.textContent||'').trim().replace(/\s+/g,' ').slice(0,120)+(title?' · '+title.slice(0,160):'');
+    }).join(' | ');
+}
 export function parseVehicleQuote(doc,id,type,origin) {
     const path=vehiclePurchasePath(id,type);
-    const links=[...doc.querySelectorAll('a.buy-vehicle-btn[href]')].filter(a=>{
+    const links=[...doc.querySelectorAll('a[href]')].filter(a=>{
         try{
             const u=new URL(a.getAttribute('href'),origin);
             return u.origin===origin && u.pathname+u.search===path && !u.hash &&
