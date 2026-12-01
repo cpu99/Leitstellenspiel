@@ -43,6 +43,7 @@ export function expansionRow(station, meta, target) {
 // Das Soll ist eine Mindeststufe; über Soll ist daher ebenfalls erfüllt.
 export function matchesExpansionStatus(row,status) {
     if (status==='all') return true;
+    if (status==='ignored') return row.target===null;
     if (normalizeTarget(row.target,row.maxLevel)===null || normalizeTarget(row.level,row.maxLevel)===null) return false;
     return status==='fulfilled' ? row.level>=row.target :
         status==='abweichend' ? row.level<row.target : false;

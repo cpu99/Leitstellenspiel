@@ -51,7 +51,7 @@ export function createExpansionViews({state,dataStore,actionManager,pageRows,ren
         const cats=mode==='upgrade'?[...new Map(d.stations.filter(s=>['18','19','20'].includes(effectiveBuildingType(s))).map(s=>[effectiveBuildingType(s),{id:effectiveBuildingType(s),name:effectiveBuildingName(s)}])).values()]:categories(d);
         return '<div class="toolbar">'+centerFilter('exp-center',center,d.centers,disabled())+
             filterSelect('exp-type','Wachenkategorie',type,[['all','Alle Kategorien'],...cats.slice().sort((a,b)=>a.name.localeCompare(b.name,'de')).map(c=>[c.id,c.name])],disabled())+
-            (mode==='plan'?filterSelect('exp-status','Anzeigen',status,[['all','Alle anzeigen'],['fulfilled','Soll erfüllt'],['abweichend','Soll abweichend']],disabled()):'')+'</div>';
+            (mode==='plan'?filterSelect('exp-status','Anzeigen',status,[['all','Alle anzeigen'],['fulfilled','Soll erfüllt'],['abweichend','Soll abweichend'],['ignored','Ignorieren']],disabled()):'')+'</div>';
     }
     function expansionView() {
         const d=data(), cats=categories(d);

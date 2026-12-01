@@ -38,14 +38,17 @@ export function parseLevelQuote(doc,id,target,origin) {
         } catch {return false;}
     });
     if (links.length!==1) throw Error('Credit-Ausbauangebot nicht eindeutig gefunden');
-    const label=links[0].textContent.trim().replace(/\s+/g,' ');
+    return {path,cost:parseCreditLinkText(links[0].textContent)};
+}
+export function parseCreditLinkText(text) {
+    const label=text.trim().replace(/\s+/g,' ');
     // Explizite, ganzzahlige Creditpreise in üblichen Button-Beschriftungen.
     // Mehrdeutige Beträge und Coins bleiben unzulässig.
     const amount='(\\d{1,3}(?:\\.\\d{3})+|\\d{1,3}(?: \\d{3})+|\\d+)';
     const match=label.match(new RegExp('^(?:Credits?\\s*:?\\s*)?'+amount+'(?:\\s+Credits?)?$','i')) ||
         label.match(new RegExp('^(?:Ausbauen|Ausbau|Kaufen|Erweitern)(?:\\s+für)?\\s*[:–-]?\\s*(?:\\(\\s*'+amount+'\\s+Credits?\\s*\\)|'+amount+'\\s+Credits?)$','i'));
     if (!match) throw Error('Creditpreis im Ausbauangebot nicht eindeutig. Linktext: '+JSON.stringify(label.slice(0,200)));
-    return {path,cost:creditAmount((match[1]??match[2]).replace(/[. ]/g,''))};
+    return creditAmount((match[1]??match[2]).replace(/[. ]/g,''));
 }
 export async function readLevelQuote(id,target) {
     levelPurchasePath(id,target);
@@ -59,5 +62,36 @@ export async function requestLevelPurchase(quote,id,target) {
     if (quote?.path!==levelPurchasePath(id,target) || !Number.isSafeInteger(quote.cost) || quote.cost<=0)
         throw Error('Nicht zugelassenes Credit-Kaufangebot');
     // Keine automatischen Wiederholungen, auch bei Timeout nicht.
+    await request(quote.path,'text/html');
+}
+
+export function vehiclePurchasePath(id,type) {
+    if(!/^[1-9]\d*$/.test(String(id))||!/^\d+$/.test(String(type)))throw Error('Ungültige Fahrzeug- oder Wachen-ID');
+    return '/buildings/'+id+'/vehicle/'+id+'/'+type+'/credits?building='+id;
+}
+export function parseVehicleQuote(doc,id,type,origin) {
+    const path=vehiclePurchasePath(id,type);
+    const links=[...doc.querySelectorAll('a.buy-vehicle-btn[href]')].filter(a=>{
+        try{
+            const u=new URL(a.getAttribute('href'),origin);
+            return u.origin===origin && u.pathname+u.search===path && !u.hash &&
+                !a.matches('.disabled,[disabled],[aria-disabled="true"]') &&
+                !a.closest?.('.disabled,[aria-disabled="true"]') &&
+                (!a.getAttribute('data-method')||a.getAttribute('data-method').toLowerCase()==='get');
+        }catch{return false;}
+    });
+    if(!links.length)return null;
+    if(links.length!==1)throw Error('Fahrzeugangebot nicht eindeutig');
+    return {path,cost:parseCreditLinkText(links[0].textContent)};
+}
+export async function readVehicleMarket(id) {
+    if(!/^[1-9]\d*$/.test(String(id)))throw Error('Ungültige Wache');
+    const path='/buildings/'+id+'/vehicles/new';
+    const response=await request(path,'text/html');
+    if(new URL(response.url,location.origin).pathname!==path)throw Error('Fahrzeugmarkt nicht eindeutig erreichbar');
+    return new DOMParser().parseFromString(await response.text(),'text/html');
+}
+export async function requestVehiclePurchase(quote,id,type) {
+    if(quote?.path!==vehiclePurchasePath(id,type)||!Number.isSafeInteger(quote.cost)||quote.cost<=0)throw Error('Nicht zugelassenes Fahrzeugangebot');
     await request(quote.path,'text/html');
 }

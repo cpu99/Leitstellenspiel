@@ -452,6 +452,24 @@ export function createDataStore() {
             updateLocalExtension(data, site, confirmed);
             revision++;
         },
+        // Eine neue, eindeutig bestätigte Fahrzeug-ID in sämtliche Statistikindizes aufnehmen.
+        addPurchasedVehicle(raw) {
+            const id=String(raw?.id), typeId=String(raw?.vehicle_type), buildingId=String(raw?.building_id);
+            if (!/^[1-9]\d*$/.test(id)||!/^\d+$/.test(typeId)||data.vehicleById.has(id)) throw Error('Neue Fahrzeug-ID nicht eindeutig');
+            const st=building(buildingId), family=data.familyByKey.get(st.familyKey), center=data.centerById.get(st.center);
+            if(!family||!center||!data.vehicleMeta[typeId])throw Error('Statistikindizes nicht eindeutig');
+            const type=data.vehicleMeta[typeId].caption;
+            const cv={id,typeId,type,buildingId,name:String(raw.caption||type+' #'+id),
+                assignment:trailerAssignment(raw),
+                assignedPersonnel:Number.isSafeInteger(raw.assigned_personnel_count)&&raw.assigned_personnel_count>=0?raw.assigned_personnel_count:null,
+                maxPersonnelOverride:raw.max_personnel_override==null?null:Number.isSafeInteger(raw.max_personnel_override)?raw.max_personnel_override:-1,
+                status:raw.fms_real??raw.fms??raw.state??null};
+            data.compactVehicles.push(cv);data.vehicleById.set(id,cv);
+            addToIndex(data.vehiclesByBuilding,buildingId,cv);addToIndex(data.vehicleByType,typeId,cv);
+            inc(data.groups.vehicle,st.org);st.vehicles++;inc(st.byType,type);
+            family[st.small?'small':'normal'].vehicles++;center.vehicles++;inc(center.byVehicle,type);
+            data.vehicles++;revision++;
+        },
         updateBuildingLevel(id, level) {
             const st = building(id);
             if (!Number.isSafeInteger(level) || level < 0 || !Number.isSafeInteger(st.maxLevel) || level > st.maxLevel) throw Error('Ungültige bestätigte Ausbaustufe');
