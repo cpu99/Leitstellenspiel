@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS – Schulfilter nach Erweiterungen
 // @namespace    lss-schulfilter
-// @version      1.0.1
+// @version      1.0.2
 // @description  Filtert die Personalauswahl in Schulen nach vorhandenen Erweiterungen, unabhängig vom Ausbaustatus.
 // @match        https://www.leitstellenspiel.de/buildings/*
 // @match        https://leitstellenspiel.de/buildings/*
@@ -93,14 +93,108 @@
         }
     }
 
+    // Adapted from the dashboard's src/core/api.js and config.js.
+    // Included directly: no runtime dependency on either dashboard.
+    const PAGE_LIMIT = 4000;
+    const METADATA_URL = 'https://api.lss-manager.de/de_DE/buildings';
+    const METADATA_CACHE = 'lss-school-filter:building-types:v1';
+    const METADATA_TTL = 24 * 60 * 60 * 1000;
+    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
     async function readJSON(url) {
-        const response = await fetch(url, {
-            credentials: url.startsWith('/') ? 'same-origin' : 'omit',
-            headers: { Accept: 'application/json' },
-            signal: AbortSignal.timeout(60000)
-        });
-        if (!response.ok) throw Error('HTTP '+response.status+' – '+url);
-        return response.json();
+        let last;
+        for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+                const response = await fetch(url, {
+                    credentials: url.startsWith('/') ? 'same-origin' : 'omit',
+                    cache: url.startsWith('/') ? 'no-store' : 'default',
+                    headers: { Accept: 'application/json' },
+                    signal: AbortSignal.timeout(30000)
+                });
+                if (!response.ok) throw Error('HTTP '+response.status+' – '+url);
+                return await response.json();
+            } catch (error) {
+                last = error;
+                if (attempt < 2) await sleep(700 * (attempt + 1));
+            }
+        }
+        throw last;
+    }
+
+    function safeNext(url) {
+        if (!url) return null;
+        if (typeof url !== 'string') throw Error('Ungültiger Seitenverweis');
+        const parsed = new URL(url, location.origin);
+        if (parsed.origin !== location.origin ||
+            !/^\/api\/v2\/buildings(?:\.json)?$/.test(parsed.pathname)) {
+            throw Error('Ungültiger Seitenverweis');
+        }
+        return parsed.pathname + parsed.search;
+    }
+
+    async function loadAllBuildings(onProgress = () => {}) {
+        let url = '/api/v2/buildings?limit=' + PAGE_LIMIT;
+        const rows = [], ids = new Set(), pages = new Set();
+        let total = null;
+        for (let page = 1; url && page <= 10000; page++) {
+            if (pages.has(url)) throw Error('Wiederholte API-Seite');
+            pages.add(url);
+            onProgress(page, rows.length);
+            const payload = await readJSON(url);
+            const list = Array.isArray(payload) ? payload : payload?.result;
+            if (!Array.isArray(list)) throw Error('Unerwartetes Gebäude-API-Format');
+            const paging = payload.paging || payload.pagination || {};
+            if (paging.count_total != null) {
+                const count = Number(paging.count_total);
+                if (!Number.isSafeInteger(count) || count < 0 ||
+                    (total !== null && total !== count)) {
+                    throw Error('Widersprüchliche API-Gesamtzahl');
+                }
+                total = count;
+            }
+            for (const row of list) {
+                if (row?.id == null || !/^\d+$/.test(String(row.id)) ||
+                    ids.has(String(row.id))) {
+                    throw Error('Ungültige oder doppelte Gebäude-ID');
+                }
+                ids.add(String(row.id));
+                rows.push(row);
+            }
+            url = safeNext(paging.next_page);
+            if (!list.length && url) throw Error('Leere Folgeseite');
+            if (total !== null && rows.length > total) throw Error('Zu viele Gebäude');
+            if (!url && total !== null && rows.length !== total) {
+                throw Error('Unvollständige Gebäude-API: '+rows.length+'/'+total);
+            }
+            if (!url && total === null && list.length >= PAGE_LIMIT) {
+                throw Error('Vollständigkeit der Gebäude-API nicht prüfbar');
+            }
+        }
+        if (url) throw Error('Zu viele API-Seiten');
+        return rows;
+    }
+
+    function validTypes(types) {
+        return types && typeof types === 'object' &&
+            Object.values(types).some(type => typeof type?.caption === 'string');
+    }
+
+    async function loadBuildingTypes(force = false) {
+        if (!force) {
+            try {
+                const cached = JSON.parse(sessionStorage.getItem(METADATA_CACHE) || 'null');
+                if (cached && Date.now() - cached.at >= 0 &&
+                    Date.now() - cached.at < METADATA_TTL && validTypes(cached.types)) {
+                    return cached.types;
+                }
+            } catch (_) { /* Storage is optional. */ }
+        }
+        const types = await readJSON(METADATA_URL);
+        if (!validTypes(types)) throw Error('Gebäudetypen konnten nicht geladen werden');
+        try {
+            sessionStorage.setItem(METADATA_CACHE, JSON.stringify({ at: Date.now(), types }));
+        } catch (_) { /* Storage is optional. */ }
+        return types;
     }
 
     function indexBuildings(buildings, types) {
@@ -109,6 +203,7 @@
             if (building?.id == null || building.building_type == null) continue;
             const type = String(building.building_type);
             const name = types[type]?.caption;
+            if (!Array.isArray(building.extensions)) continue;
             const keys = new Set();
             // The extension array contains purchased extensions. No status filtering.
             for (const ext of Array.isArray(building.extensions) ? building.extensions : []) {
@@ -132,24 +227,26 @@
         loadButton.title = '';
         try {
             // Deliberately only fetch on user interaction, not at school startup.
-            const [payload, types] = await Promise.all([
-                readJSON('/api/buildings'),
-                readJSON('https://api.lss-manager.de/de_DE/buildings')
+            const results = await Promise.allSettled([
+                loadAllBuildings((page, count) => {
+                    loadButton.textContent = 'Erweiterungen laden … '+count.toLocaleString('de')+' Gebäude (Seite '+page+')';
+                }),
+                loadBuildingTypes()
             ]);
-            const buildings = Array.isArray(payload) ? payload : payload?.result;
-            if (!Array.isArray(buildings) || !buildings.length ||
-                payload?.paging?.next_page || payload?.pagination?.next_page ||
-                (payload?.paging?.count_total != null && Number(payload.paging.count_total) !== buildings.length) ||
-                (payload?.pagination?.count_total != null && Number(payload.pagination.count_total) !== buildings.length)) {
-                throw Error('Unvollständige Gebäude-API');
-            }
-            if (!types || typeof types !== 'object' || !Object.keys(types).length) {
-                throw Error('Gebäudetypen konnten nicht geladen werden');
-            }
-            data = indexBuildings(buildings, types);
+            for (const result of results) if (result.status === 'rejected') throw result.reason;
+            const [buildings, types] = results.map(result => result.value);
+            const missingType = buildings.some(b =>
+                Array.isArray(b.extensions) && b.extensions.some(e => e?.caption) &&
+                !types[String(b.building_type)]?.caption);
+            const resolvedTypes = missingType ? await loadBuildingTypes(true) : types;
+            data = indexBuildings(buildings, resolvedTypes);
             container.replaceChildren(select);
             sync();
         } catch (error) {
+            data = null;
+            previousOptions = '';
+            container.replaceChildren(loadButton);
+            accordion?.querySelectorAll('.'+HIDDEN).forEach(panel => panel.classList.remove(HIDDEN));
             console.warn('[LSS Schulfilter]', error);
             loadButton.textContent = 'Erweiterungen erneut laden';
             loadButton.title = String(error.message || error);
