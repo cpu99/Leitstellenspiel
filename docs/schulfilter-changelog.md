@@ -1,4 +1,10 @@
-# LSS Schulfilter – Versionshistorie
+# LSS Lehrgangserweiterungsfilter – Versionshistorie
+
+## 1.0.4 – 2026-12-07
+
+- Anzeigename auf LSS Lehrgangserweiterungsfilter geändert.
+- Header-Reihenfolge, Autorenangabe und Hinweise & Haftungsausschluss an die Dashboards angeglichen.
+- MIT-Lizenztext am Dateiende beibehalten; unveränderte Update-URL, Namespace und Filterlogik.
 
 ## 1.0.3 – 2026-12-07
 

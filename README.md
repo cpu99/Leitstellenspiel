@@ -2,7 +2,7 @@
 
 Kostenlose, inoffizielle Userscripts für [Leitstellenspiel.de](https://www.leitstellenspiel.de/), insbesondere für Spieler mit großen Gebäude- und Fahrzeugbeständen.
 
-Seit Dashboard-Version **3.0.0** stehen zwei Dashboard-Varianten auf einer gemeinsamen Codebasis zur Verfügung. Zusätzlich gibt es den eigenständigen LSS-Schulfilter. Alle Scripts sind kostenlos.
+Seit Dashboard-Version **3.0.0** stehen zwei Dashboard-Varianten auf einer gemeinsamen Codebasis zur Verfügung. Zusätzlich gibt es den eigenständigen LSS Lehrgangserweiterungsfilter. Alle Scripts sind kostenlos.
 
 ## 📥 Installation
 
@@ -12,7 +12,7 @@ Voraussetzung ist eine Userscript-Erweiterung wie [Tampermonkey](https://www.tam
 | --- | --- | --- |
 | **LSS Statistik-Dashboard** | Auswertungen und Detailansichten ohne Änderungen am Spielstand | [Installieren](https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Statistik-Dashboard.user.js) |
 | **LSS Verwaltungs-Dashboard** | Alle Statistikfunktionen sowie Verwaltungsfunktionen | [Installieren](https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Verwaltungs-Dashboard.user.js) |
-| **LSS Schulfilter** | Wachen in Schulen nach vorhandenen Erweiterungen filtern | [Installieren](https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Schulfilter.user.js) |
+| **LSS Lehrgangserweiterungsfilter** | Wachen in Schulen nach vorhandenen Erweiterungen filtern | [Installieren](https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Schulfilter.user.js) |
 
 ### Dashboards
 
@@ -23,7 +23,7 @@ Voraussetzung ist eine Userscript-Erweiterung wie [Tampermonkey](https://www.tam
 
 **Bitte nur eine Dashboard-Version gleichzeitig aktivieren.** Die Verwaltungsversion enthält bereits alle Funktionen der Statistikversion. Wer noch Version 2.9.0 verwendet, kann auf die Verwaltungsversion wechseln. Bis die automatische Migration eingerichtet und geprüft ist, muss der Wechsel manuell erfolgen. Die alte Installation zunächst deaktivieren; gespeicherte Einstellungen vor dem Wechsel gegebenenfalls notieren.
 
-### LSS Schulfilter
+### LSS Lehrgangserweiterungsfilter
 
 Der Schulfilter ist ein eigenständiges, rein lesendes Userscript und kann unabhängig von beiden Dashboards installiert und verwendet werden. Er besitzt eine eigene Versionsnummer.
 
@@ -38,7 +38,7 @@ Die eigenen Gebäude werden erst auf Anforderung paginiert über die V2-API gela
 
 Der Schulfilter berücksichtigt die nachträglich aufgebaute Wachenliste des Ausbildungs-Mausschoners. Dieser und andere Fremdscripts sind weder enthalten noch erforderlich; vollständige Kompatibilität kann nicht garantiert werden.
 
-Wer die Entwicklungsversion aus dem bisherigen Branch installiert hat, sollte einmalig den neuen Installationslink verwenden. Automatische Updates nutzen danach den stabilen Pfad im Main-Branch.
+Wer die Entwicklungsversion aus dem bisherigen Branch installiert hat, sollte einmalig den neuen Installationslink verwenden. Automatische Updates nutzen danach den stabilen Pfad im Main-Branch. Bei einer Aktualisierung von Version 1.0.3 auf 1.0.4 kann der geänderte Scriptname je nach Userscript-Manager zu einer zweiten Installation führen. In diesem Fall die alte Version deaktivieren oder entfernen.
 
 Versionshistorie: [Schulfilter-Changelog](docs/schulfilter-changelog.md).
 

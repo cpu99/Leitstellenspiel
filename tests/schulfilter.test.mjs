@@ -38,6 +38,13 @@ function fixture(responses = [], cache = null) {
 test('standalone release syntax and stable identity', () => {
     assert.doesNotThrow(() => new vm.Script(source));
     assert.match(source, /@namespace\s+lss-schulfilter/);
+    const header = source.split('// ==/UserScript==')[0];
+    const fields = [...header.matchAll(/^\/\/ @([\w-]+)\s+/gm)].map(match => match[1]);
+    assert.deepEqual(fields, ['name','license','version','author','description','namespace','match','match','grant','run-at','updateURL','downloadURL']);
+    assert.match(source, /@name\s+LSS Lehrgangserweiterungsfilter/);
+    assert.match(source, /@author\s+cpu99 x ChatGPT/);
+    assert.ok(source.includes('HINWEISE & HAFTUNGSAUSSCHLUSS'));
+    assert.ok(source.includes('Copyright (c) 2026 cpu99'));
     assert.match(source, /@grant\s+none/);
     assert.ok(source.includes('@downloadURL  https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Schulfilter.user.js'));
     assert.ok(source.includes('@updateURL    https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Schulfilter.user.js'));

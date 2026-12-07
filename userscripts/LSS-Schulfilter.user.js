@@ -1,44 +1,52 @@
 // ==UserScript==
-// @name         LSS – Schulfilter nach Erweiterungen
-// @namespace    lss-schulfilter
-// @version      1.0.3
+// @name         LSS Lehrgangserweiterungsfilter
+// @license      MIT
+// @version      1.0.4
+// @author       cpu99 x ChatGPT
 // @description  Filtert die Personalauswahl in Schulen nach vorhandenen Erweiterungen, unabhängig vom Ausbaustatus.
+// @namespace    lss-schulfilter
 // @match        https://www.leitstellenspiel.de/buildings/*
 // @match        https://leitstellenspiel.de/buildings/*
-// @author       cpu99
-// @license      MIT
-// @homepageURL  https://github.com/cpu99/Leitstellenspiel
-// @supportURL   https://github.com/cpu99/Leitstellenspiel/issues
-// @updateURL    https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Schulfilter.user.js
-// @downloadURL  https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Schulfilter.user.js
 // @grant        none
 // @run-at       document-idle
+// @updateURL    https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Schulfilter.user.js
+// @downloadURL  https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Schulfilter.user.js
 // ==/UserScript==
 
 /*
-MIT License
-
-Copyright (c) 2026 cpu99
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-*/
-
+  * ==========================================
+  * HINWEISE & HAFTUNGSAUSSCHLUSS
+  * ==========================================
+  *
+  * Dieses Script wurde mithilfe künstlicher Intelligenz
+  * (OpenAI ChatGPT) auf Grundlage meiner persönlichen
+  * Anforderungen und Prompts erstellt.
+  *
+  * Es handelt sich um ein privates, inoffizielles
+  * Fanprojekt ohne kommerzielle Absichten.
+  *
+  * Das Script wird ohne Gewähr für Richtigkeit,
+  * Vollständigkeit, Aktualität, Zuverlässigkeit
+  * oder Funktionsfähigkeit bereitgestellt.
+  *
+  * Insbesondere können fehlerhafte oder unvollständige
+  * Filterergebnisse, technische Probleme und Inkompatibilitäten
+  * mit zukünftigen Spielversionen nicht ausgeschlossen werden.
+  *
+  * Die Nutzung erfolgt auf eigene Verantwortung.
+  * Eine Haftung für Schäden oder Nachteile wird,
+  * soweit gesetzlich zulässig, ausgeschlossen.
+  * Gesetzlich zwingende Haftungsansprüche bleiben unberührt.
+  *
+  * Es besteht kein Anspruch auf Updates, Fehlerbehebung
+  * oder technischen Support.
+  *
+  * Dieses Script steht in keiner offiziellen Verbindung
+  * zu den Betreibern des Leitstellenspiels oder des
+  * LSS-Managers und wird von diesen nicht unterstützt.
+  *
+  * ==========================================
+  */
 (() => {
     'use strict';
 
@@ -355,3 +363,27 @@ SOFTWARE.
     document.addEventListener('ausbildungs-mausschoner:buildings-appended', schedule);
     sync();
 })();
+
+/*
+MIT License
+
+Copyright (c) 2026 cpu99
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
