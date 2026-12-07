@@ -1,17 +1,20 @@
-# 📊 LSS Dashboard
+# 🚒 LSS Userscripts
 
 Kostenlose, inoffizielle Userscripts für [Leitstellenspiel.de](https://www.leitstellenspiel.de/), insbesondere für Spieler mit großen Gebäude- und Fahrzeugbeständen.
 
-Seit Version **3.0.0** stehen zwei Varianten auf einer gemeinsamen Codebasis zur Verfügung. Beide sind kostenlos.
+Seit Dashboard-Version **3.0.0** stehen zwei Dashboard-Varianten auf einer gemeinsamen Codebasis zur Verfügung. Zusätzlich gibt es den eigenständigen LSS-Schulfilter. Alle Scripts sind kostenlos.
 
 ## 📥 Installation
 
 Voraussetzung ist eine Userscript-Erweiterung wie [Tampermonkey](https://www.tampermonkey.net/).
 
-| Version | Beschreibung | Installation |
+| Script | Beschreibung | Installation |
 | --- | --- | --- |
 | **LSS Statistik-Dashboard** | Auswertungen und Detailansichten ohne Änderungen am Spielstand | [Installieren](https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Statistik-Dashboard.user.js) |
 | **LSS Verwaltungs-Dashboard** | Alle Statistikfunktionen sowie Verwaltungsfunktionen | [Installieren](https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Verwaltungs-Dashboard.user.js) |
+| **LSS Schulfilter** | Wachen in Schulen nach vorhandenen Erweiterungen filtern | [Installieren](https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Schulfilter.user.js) |
+
+### Dashboards
 
 1. Tampermonkey installieren und den gewünschten Installationslink öffnen.
 2. Installation im Userscript-Manager bestätigen.
@@ -20,7 +23,26 @@ Voraussetzung ist eine Userscript-Erweiterung wie [Tampermonkey](https://www.tam
 
 **Bitte nur eine Dashboard-Version gleichzeitig aktivieren.** Die Verwaltungsversion enthält bereits alle Funktionen der Statistikversion. Wer noch Version 2.9.0 verwendet, kann auf die Verwaltungsversion wechseln. Bis die automatische Migration eingerichtet und geprüft ist, muss der Wechsel manuell erfolgen. Die alte Installation zunächst deaktivieren; gespeicherte Einstellungen vor dem Wechsel gegebenenfalls notieren.
 
-## ✨ Funktionsumfang
+### LSS Schulfilter
+
+Der Schulfilter ist ein eigenständiges, rein lesendes Userscript und kann unabhängig von beiden Dashboards installiert und verwendet werden. Er besitzt eine eigene Versionsnummer.
+
+1. Den Installationslink für den Schulfilter öffnen und die Installation bestätigen.
+2. Eine Schule im Leitstellenspiel öffnen, in der die Personalauswahl verfügbar ist.
+3. Neben den vorhandenen Gebäudefiltern auf **Erweiterungen laden** klicken.
+4. Die gewünschte Erweiterung auswählen oder mit **Alle Erweiterungen** den Filter zurücksetzen.
+
+Die Erweiterungen werden nach Gebäudetyp und Erweiterung unterschieden und alphabetisch sortiert. Aktive, deaktivierte und im Bau befindliche Erweiterungen werden gleichermaßen berücksichtigt, sofern sie in den Gebäudedaten enthalten sind. Bestehende Spiel-Filter bleiben erhalten. Es werden keine Lehrgänge gestartet, kein Personal zugewiesen und keine Spielstände verändert.
+
+Die eigenen Gebäude werden erst auf Anforderung paginiert über die V2-API geladen. Allgemeine Gebäudemetadaten aus der LSSM-API werden maximal 24 Stunden innerhalb der Browsersitzung zwischengespeichert. Unbekannte Wachen ohne API-Zuordnung bleiben sichtbar; ein Hinweis erscheint im Tooltip des Filters. Bereits ausgewähltes Personal bleibt auch beim Ausblenden seiner Wache ausgewählt. Die Filterung gilt für die vorhandene Personalauswahl, nicht für eine bereits gestartete Ausbildung unter `/schoolings/`.
+
+Der Schulfilter berücksichtigt die nachträglich aufgebaute Wachenliste des Ausbildungs-Mausschoners. Dieser und andere Fremdscripts sind weder enthalten noch erforderlich; vollständige Kompatibilität kann nicht garantiert werden.
+
+Wer die Entwicklungsversion aus dem bisherigen Branch installiert hat, sollte einmalig den neuen Installationslink verwenden. Automatische Updates nutzen danach den stabilen Pfad im Main-Branch.
+
+Versionshistorie: [Schulfilter-Changelog](docs/schulfilter-changelog.md).
+
+## ✨ Funktionsumfang der Dashboards
 
 | Funktion | Statistik | Verwaltung |
 | --- | :---: | :---: |
@@ -86,7 +108,7 @@ Spieldaten werden im Browser verarbeitet. Verwaltungsvorgaben können lokal im U
 
 ## 🛠️ Entwicklung
 
-Die installierbaren Userscripts werden aus den Modulen unter `src/` erzeugt. Für die Entwicklung werden Node.js und npm benötigt (die CI verwendet Node.js 24).
+Die installierbaren Dashboard-Userscripts werden aus den Modulen unter `src/` erzeugt. Der Schulfilter wird unabhängig davon als eigenständige Quelldatei unter `userscripts/LSS-Schulfilter.user.js` gepflegt und durch eigene Tests im gemeinsamen Testlauf überprüft. Für die Entwicklung werden Node.js und npm benötigt (die CI verwendet Node.js 24).
 
 ```sh
 npm ci
@@ -100,7 +122,7 @@ Die wichtigsten Voreinstellungen befinden sich in `src/core/config.js`: `MIN_CHA
 
 GitHub Actions führt die automatisierten Tests und Entwicklungsbuilds aus; eine automatische Veröffentlichung ist nicht eingerichtet. Ein synthetischer Performance-Test kann mit `node scripts/benchmark.mjs` ausgeführt werden.
 
-Änderungen zur jeweiligen Version: [CHANGELOG.md](CHANGELOG.md).
+Änderungen zu den Dashboards: [CHANGELOG.md](CHANGELOG.md). Änderungen zum Schulfilter: [Schulfilter-Changelog](docs/schulfilter-changelog.md).
 
 ## 🤖 Entwicklung mit KI
 
