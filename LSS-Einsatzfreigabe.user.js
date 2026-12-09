@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Einsatzfreigabe
 // @namespace    https://github.com/cpu99/Leitstellenspiel
-// @version      1.0.0-dev1
+// @version      1.0.0-dev2
 // @description  Gibt nach manueller Bestätigung bis zu 40 eigene Einsätze nach Creditwert frei, optional mit Rückmeldung.
 // @author       cpu99
 // @match        https://www.leitstellenspiel.de/
@@ -170,8 +170,8 @@
             const value = JSON.parse(entry.getAttribute('data-sortable-by') || '{}').average_credits;
             if (value !== null && value !== undefined && String(value).trim()) credits = Number(value);
         } catch { /* Unknown credit values are excluded. */ }
-        const link = $(`a[href="/missions/${id}"]`, panel) || $('.mission_caption', panel);
-        return { id, credits, status, shared, eligiblePanel: panel.classList.contains('panel-default'), name: link?.textContent.trim() || `Einsatz #${id}` };
+        const link = $(`#mission_caption_${id}`, entry) || $('.mission_caption', entry) || $(`a[href="/missions/${id}"], a[href="/missions/${id}/"]`, entry);
+        return { id, credits, status, shared, eligiblePanel: panel.classList.contains('panel-default'), name: link?.textContent.replace(/\s+/g, ' ').trim() || `Einsatz #${id}` };
     }
     function snapshot() {
         const excluded = new Set(Object.keys(attempts()));
@@ -247,12 +247,20 @@
 #cpu99-lss-share .ms-error{color:#b62932}#cpu99-lss-share .ms-ok{color:#24783b}#cpu99-lss-share .ms-muted{opacity:.8;font-size:12px}
 body.dark #cpu99-lss-share{background:#303030;color:#eee;border-color:#666}body.dark #cpu99-lss-share th{background:#414141}body.dark #cpu99-lss-share :is(td,.ms-head,.ms-foot,.ms-scroll,.ms-log li){border-color:#555}body.dark #cpu99-lss-share .form-control{background:#424242;color:#eee;border-color:#666}body.dark #cpu99-lss-share .ms-ok{color:#86d99a}body.dark #cpu99-lss-share .ms-error{color:#ff9292}
 `;
+    style.textContent += `
+#cpu99-lss-share-mini{position:fixed;bottom:16px;right:16px;z-index:1040;width:min(380px,calc(100vw - 32px));padding:10px 12px;border:1px solid #e6d39a;border-radius:4px;background:#fff3cd;color:#755817;box-shadow:0 3px 14px #0004}
+#cpu99-lss-share-mini[hidden]{display:none!important}
+#cpu99-lss-share-mini progress{display:block;width:100%;height:13px;accent-color:#b62932;margin:6px 0}
+#cpu99-lss-share-mini .ms-mini-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:8px}
+#cpu99-lss-share-mini button{background:#b62932;color:#fff;border:1px solid #98232a}
+#cpu99-lss-share-mini button:disabled{opacity:.55}
+`;
     document.head.append(style);
     const dialog = document.createElement('dialog');
     dialog.id = 'cpu99-lss-share';
     dialog.setAttribute('aria-labelledby', 'cpu99-ms-title');
     dialog.innerHTML = `
-<header class="ms-head"><strong id="cpu99-ms-title" style="font-size:18px">LSS Einsatzfreigabe</strong><span class="ms-muted">v1.0.0-dev1</span></header>
+<header class="ms-head"><strong id="cpu99-ms-title" style="font-size:18px">LSS Einsatzfreigabe</strong><span class="ms-muted">v1.0.0-dev2</span></header>
 <div class="ms-body">
  <fieldset data-ui="settings"><legend style="font-size:16px;margin:0 0 8px">Einstellungen</legend>
   <div class="ms-grid">
@@ -283,7 +291,36 @@ body.dark #cpu99-lss-share{background:#303030;color:#eee;border-color:#666}body.
     const anchor = $('[aria-label^="Menü mit Einsatzfiltern"]');
     if (anchor) anchor.before(open);
     else ($('#missions .mission-filters .mission-filters-row') || list().parentElement).prepend(open);
+    const mini = document.createElement('aside');
+    mini.id = 'cpu99-lss-share-mini'; mini.hidden = true;
+    mini.innerHTML = '<strong>LSS Einsatzfreigabe</strong><div data-mini="state" aria-live="polite"></div><progress data-mini="progress" max="1" value="0"></progress><div data-mini="counts"></div><div class="ms-mini-actions"><button type="button" class="btn btn-xs" data-mini="open">Öffnen</button><button type="button" class="btn btn-xs" data-mini="stop">Abbrechen</button><button type="button" class="btn btn-xs" data-mini="dismiss" hidden>Ausblenden</button></div>';
+    document.body.append(mini);
+    const mu = name => $(`[data-mini="${name}"]`, mini);
     let running = false, stopRequested = false, preview = [], planned = 0;
+    function syncMini() {
+        mu('state').textContent = ui('state').textContent;
+        mu('progress').max = ui('progress').max;
+        mu('progress').value = ui('progress').value;
+        mu('counts').textContent = ui('counts').textContent;
+        mu('stop').hidden = !running;
+        mu('stop').disabled = stopRequested;
+        mu('dismiss').hidden = running;
+        open.textContent = running ? 'Einsatzfreigabe läuft …' : 'Einsätze freigeben';
+    }
+    function openDialog() {
+        if (dialog.open) return;
+        mini.hidden = true;
+        if (!running) { settings = loadSettings(); renderSettings(); refresh(); }
+        dialog.showModal();
+    }
+    function closeDialog() {
+        dialog.close();
+        syncMini();
+        if (running) mini.hidden = false;
+    }
+    mu('open').addEventListener('click', openDialog);
+    mu('stop').addEventListener('click', () => requestStop());
+    mu('dismiss').addEventListener('click', () => { mini.hidden = true; });
     const baseNotice = ui('notice').textContent;
     function showNotice(extra = '') { ui('notice').textContent = [baseNotice, storageWarning, extra].filter(Boolean).join(' · '); }
     function readControls() {
@@ -346,10 +383,11 @@ body.dark #cpu99-lss-share{background:#303030;color:#eee;border-color:#666}body.
     function progress(s, total) {
         ui('progress').max = Math.max(1, total); ui('progress').value = s.processed;
         ui('counts').textContent = `${s.processed}/${total} bearbeitet · ${s.shared} Freigaben bestätigt · ${s.replies} Rückmeldungen (HTTP-Erfolg) · ${s.skipped} übersprungen · ${s.errors} Fehler`;
+        syncMini();
     }
     function requestStop(reason = 'Abbruch angefordert – aktueller Request wird beendet.') {
         if (!running) return;
-        stopRequested = true; ui('state').textContent = reason; ui('stop').disabled = true;
+        stopRequested = true; ui('state').textContent = reason; ui('stop').disabled = true; syncMini();
     }
     async function start() {
         if (running || !dialog.open || document.hidden || !navigator.locks?.request) return;
@@ -361,7 +399,7 @@ body.dark #cpu99-lss-share{background:#303030;color:#eee;border-color:#666}body.
         const plan = preview.map(m => ({ ...m })); const cfg = { ...settings }; const message = selectedMessage();
         running = true; stopRequested = false;
         ui('settings').disabled = true; ui('refresh').disabled = true; ui('start').disabled = true;
-        ui('stop').hidden = false; ui('stop').disabled = false; ui('close').disabled = true;
+        ui('stop').hidden = false; ui('stop').disabled = false; ui('close').textContent = 'Fenster schließen';
         ui('progressBox').hidden = false; ui('log').replaceChildren(); ui('state').textContent = 'Starte Freigabe …';
         progress({ processed: 0, shared: 0, replies: 0, skipped: 0, errors: 0 }, plan.length);
         const attemptedHere = new Set();
@@ -370,7 +408,7 @@ body.dark #cpu99-lss-share{background:#303030;color:#eee;border-color:#666}body.
                 if (!lock) { ui('state').textContent = 'In einem anderen Tab läuft bereits eine Freigabe.'; return; }
                 const result = await runBatch(plan, message, {
                     now: () => performance.now(), wait: sleep,
-                    shouldStop: () => stopRequested || document.hidden || !dialog.open,
+                    shouldStop: () => stopRequested || document.hidden,
                     eligible: m => eligible(m, cfg), markAttempt: id => { markAttempt(id); attemptedHere.add(id); },
                     wasAttempted: id => attemptedHere.has(id), share, confirmShare, reply, log,
                     progress: s => progress(s, plan.length)
@@ -379,7 +417,8 @@ body.dark #cpu99-lss-share{background:#303030;color:#eee;border-color:#666}body.
             });
         } catch (error) { ui('state').textContent = `Angehalten – ${error.message}`; }
         finally {
-            running = false; ui('settings').disabled = false; ui('refresh').disabled = false; ui('close').disabled = false; ui('stop').hidden = true;
+            running = false; ui('settings').disabled = false; ui('refresh').disabled = false; ui('close').textContent = 'Schließen'; ui('stop').hidden = true;
+            syncMini();
             refresh();
         }
     }
@@ -392,11 +431,10 @@ body.dark #cpu99-lss-share{background:#303030;color:#eee;border-color:#666}body.
     ui('refresh').addEventListener('click', () => { readControls(); refresh(); });
     ui('start').addEventListener('click', start);
     ui('stop').addEventListener('click', () => requestStop());
-    ui('close').addEventListener('click', () => { if (!running) dialog.close(); });
-    dialog.addEventListener('cancel', event => { if (running) { event.preventDefault(); requestStop(); } });
-    dialog.addEventListener('close', () => requestStop());
+    ui('close').addEventListener('click', closeDialog);
+    dialog.addEventListener('cancel', event => { event.preventDefault(); closeDialog(); });
     document.addEventListener('visibilitychange', () => { if (document.hidden) requestStop('Tab nicht sichtbar – Durchlauf wird angehalten.'); });
     window.addEventListener('pagehide', () => requestStop());
-    open.addEventListener('click', () => { if (running || dialog.open) return; settings = loadSettings(); renderSettings(); refresh(); dialog.showModal(); });
+    open.addEventListener('click', openDialog);
     renderSettings();
 })();
