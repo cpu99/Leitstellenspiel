@@ -1,0 +1,402 @@
+// ==UserScript==
+// @name         LSS Einsatzfreigabe
+// @namespace    https://github.com/cpu99/Leitstellenspiel
+// @version      1.0.0-dev1
+// @description  Gibt nach manueller Bestätigung bis zu 40 eigene Einsätze nach Creditwert frei, optional mit Rückmeldung.
+// @author       cpu99
+// @match        https://www.leitstellenspiel.de/
+// @run-at       document-idle
+// @grant        none
+// @noframes
+// ==/UserScript==
+
+(() => {
+    'use strict';
+
+    const MAX_MISSIONS = 40;
+    const MIN_CREDITS = 2500;
+    const MAX_TEMPLATES = 10;
+    const REQUEST_DELAY = 200;
+    const STORAGE_KEY = 'cpu99.lss.missionShare.settings.v1';
+    const ATTEMPTS_KEY = 'cpu99.lss.missionShare.attempts.v1';
+    const LOCK_KEY = 'cpu99.lss.missionShare.run';
+    const ATTEMPT_TTL = 24 * 60 * 60 * 1000;
+    const format = n => Number(n).toLocaleString('de-DE');
+    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const clampInt = (value, min, max, fallback = min) => {
+        const n = Number(value);
+        return String(value ?? '').trim() && Number.isFinite(n)
+            ? Math.min(max, Math.max(min, Math.trunc(n))) : fallback;
+    };
+    function normalizeSettings(raw = {}) {
+        if (!raw || typeof raw !== 'object') raw = {};
+        const templates = Array.isArray(raw.templates) ? raw.templates.filter(x => typeof x === 'string').slice(0, MAX_TEMPLATES) : [];
+        if (!templates.length) templates.push('');
+        return {
+            credits: clampInt(raw.credits, MIN_CREDITS, Number.MAX_SAFE_INTEGER),
+            limit: clampInt(raw.limit, 1, MAX_MISSIONS, MAX_MISSIONS),
+            status: ['all', 'red', 'yellow'].includes(raw.status) ? raw.status : 'all',
+            templates,
+            selected: clampInt(raw.selected, 0, templates.length - 1),
+            reply: raw.reply !== false
+        };
+    }
+    function selectMissions(entries, settings, excluded = new Set()) {
+        const unique = new Map();
+        for (const m of entries) {
+            if (m.shared || m.eligiblePanel === false || !/^\d+$/.test(m.id) || !Number.isFinite(m.credits) || m.credits < settings.credits || excluded.has(m.id)) continue;
+            if (settings.status !== 'all' && m.status !== settings.status) continue;
+            if (!['red', 'yellow', 'unknown'].includes(m.status)) continue;
+            if (!unique.has(m.id)) unique.set(m.id, m);
+        }
+        const all = [...unique.values()].sort((a, b) => b.credits - a.credits || a.id.localeCompare(b.id, 'en', { numeric: true }));
+        return { total: all.length, missions: all.slice(0, clampInt(settings.limit, 1, MAX_MISSIONS, MAX_MISSIONS)) };
+    }
+    function replyBody(id, message, token) {
+        return new URLSearchParams({ utf8: '✓', authenticity_token: token, 'mission_reply[alliance_chat]': '0',
+            'mission_reply[content]': message, 'mission_reply[mission_id]': id, button: '' });
+    }
+    // Dependency injection keeps the action loop testable without game access.
+    async function runBatch(plan, message, io) {
+        if (plan.length > MAX_MISSIONS) throw new Error('Interne Obergrenze überschritten.');
+        const stats = { processed: 0, shared: 0, replies: 0, skipped: 0, errors: 0, stopped: false, reason: '' };
+        let lastRequest = null;
+        async function action(fn) {
+            if (lastRequest !== null) await io.wait(Math.max(0, REQUEST_DELAY - (io.now() - lastRequest)));
+            if (io.shouldStop()) return false;
+            try { await fn(); } finally { lastRequest = io.now(); }
+            return true;
+        }
+        for (const m of plan) {
+            if (io.shouldStop()) { stats.stopped = true; break; }
+            let phase = 'Freigabe';
+            try {
+                if (!io.eligible(m)) {
+                    stats.skipped++; stats.processed++;
+                    io.log(m, 'Übersprungen – Einsatz nicht mehr geeignet.', 'skip');
+                    io.progress(stats); continue;
+                }
+                const sent = await action(async () => {
+                    // Revalidate after the request interval, immediately before sending.
+                    if (!io.eligible(m)) return;
+                    io.markAttempt(m.id);
+                    await io.share(m);
+                    return true;
+                });
+                if (!sent) { stats.stopped = true; break; }
+                // No attempt was made if eligibility changed during the delay.
+                if (!io.wasAttempted(m.id)) {
+                    stats.skipped++; stats.processed++;
+                    io.log(m, 'Übersprungen – Einsatz inzwischen verändert.', 'skip');
+                    io.progress(stats); continue;
+                }
+                await io.confirmShare(m);
+                stats.shared++;
+                io.log(m, 'Freigabe bestätigt.', 'ok');
+                io.progress(stats);
+                if (message) {
+                    phase = 'Rückmeldung';
+                    if (await action(() => io.reply(m, message))) {
+                        stats.replies++;
+                        io.log(m, 'Rückmeldung: HTTP-Erfolg.', 'ok');
+                    } else {
+                        stats.stopped = true;
+                        io.log(m, 'Freigegeben – Rückmeldung wegen Abbruch nicht gesendet.', 'skip');
+                    }
+                }
+                stats.processed++;
+                io.progress(stats);
+                if (stats.stopped) break;
+            } catch (error) {
+                stats.errors++; stats.processed++; stats.stopped = true;
+                stats.reason = `${phase}: ${error?.message || String(error)}`;
+                io.log(m, `${stats.reason} – keine automatische Wiederholung.`, 'error');
+                io.progress(stats); break;
+            }
+        }
+        if (io.shouldStop() && stats.processed < plan.length) stats.stopped = true;
+        return stats;
+    }
+    if (typeof document === 'undefined' && typeof module === 'object' && module.exports) {
+        module.exports = { normalizeSettings, selectMissions, replyBody, runBatch, MAX_MISSIONS, REQUEST_DELAY };
+        return;
+    }
+
+    const $ = (selector, root = document) => root.querySelector(selector);
+    const list = () => $('#mission_list');
+    if (location.pathname !== '/' || !list() || $('#cpu99-lss-share-open')) return;
+    const jq = window.jQuery;
+    const token = () => $('meta[name="csrf-token"]')?.content;
+    let storageWarning = '';
+    function loadSettings() {
+        try {
+            const saved = localStorage.getItem(STORAGE_KEY);
+            if (saved) return normalizeSettings(JSON.parse(saved));
+            const old = JSON.parse(localStorage.getItem('shMiSettingsV2') || 'null');
+            if (Array.isArray(old?.messages) && old.messages.length) {
+                return normalizeSettings({ credits: old.credits, templates: old.messages.map(x => String(x?.m ?? '')),
+                    selected: Math.max(0, old.messages.findIndex(x => x?.c)) });
+            }
+        } catch { storageWarning = 'Gespeicherte Einstellungen konnten nicht gelesen werden.'; }
+        return normalizeSettings();
+    }
+    let settings = loadSettings();
+    function saveSettings() {
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(settings)); }
+        catch { storageWarning = 'Einstellungen konnten nicht gespeichert werden.'; }
+    }
+    function attempts() {
+        // Fail closed on unavailable storage: prevent duplicate attempts across tabs/reloads.
+        const raw = JSON.parse(localStorage.getItem(ATTEMPTS_KEY) || '{}');
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Ungültiger lokaler Freigabespeicher.');
+        return Object.fromEntries(Object.entries(raw).filter(([id, ts]) => /^\d+$/.test(id) && Number.isFinite(ts) && Date.now() - ts < ATTEMPT_TTL));
+    }
+    function markAttempt(id) {
+        const data = attempts();
+        if (Object.hasOwn(data, id)) throw new Error('Einsatz wurde bereits versucht.');
+        data[id] = Date.now();
+        localStorage.setItem(ATTEMPTS_KEY, JSON.stringify(data));
+    }
+    function inspectEntry(entry) {
+        if (!entry || !list()?.contains(entry) || entry.classList.contains('mission_deleted')) return null;
+        const id = /^mission_(\d+)$/.exec(entry.id)?.[1];
+        if (!id) return null;
+        const panel = $('.panel', entry);
+        if (!panel) return null;
+        const shared = panel.classList.contains('panel-success');
+        const status = panel.classList.contains('mission_panel_green') ? 'green' : panel.classList.contains('mission_panel_red') ? 'red' : panel.classList.contains('mission_panel_yellow') ? 'yellow' : 'unknown';
+        let credits = NaN;
+        try {
+            const value = JSON.parse(entry.getAttribute('data-sortable-by') || '{}').average_credits;
+            if (value !== null && value !== undefined && String(value).trim()) credits = Number(value);
+        } catch { /* Unknown credit values are excluded. */ }
+        const link = $(`a[href="/missions/${id}"]`, panel) || $('.mission_caption', panel);
+        return { id, credits, status, shared, eligiblePanel: panel.classList.contains('panel-default'), name: link?.textContent.trim() || `Einsatz #${id}` };
+    }
+    function snapshot() {
+        const excluded = new Set(Object.keys(attempts()));
+        const entries = Array.from(list()?.querySelectorAll('[id^="mission_"][data-sortable-by]') || [], inspectEntry).filter(Boolean);
+        return selectMissions(entries.filter(m => !m.shared && m.eligiblePanel), settings, excluded);
+    }
+    function currentEntry(id) { return inspectEntry(document.getElementById(`mission_${id}`)); }
+    function eligible(m, cfg) {
+        const current = currentEntry(m.id);
+        return Boolean(current && !current.shared && current.eligiblePanel && selectMissions([current], cfg, new Set(Object.keys(attempts()))).missions.length);
+    }
+    function assertResponse(status, url, body) {
+        if (status < 200 || status >= 300) throw new Error(`HTTP ${status}`);
+        if (!url) throw new Error('Antwort-URL fehlt.');
+        const final = new URL(url, location.origin);
+        if (final.origin !== location.origin || /(?:sign_in|login|users\/sign_in)/i.test(final.pathname) || /<form\b[^>]*action=["'][^"']*sign_in/i.test(body || '')) throw new Error('Sitzung oder Antwort nicht eindeutig gültig.');
+    }
+    function share(m) {
+        // Use the game's existing jQuery AJAX mechanism (as in MissionShare),
+        // allowing same-origin JS responses to update the game if its MIME type calls for it.
+        return new Promise((resolve, reject) => {
+            let xhr;
+            jq.ajax({ url: `/missions/${m.id}/alliance`, method: 'GET', timeout: 15000,
+                xhr() { xhr = jq.ajaxSettings.xhr(); return xhr; }
+            }).done((data, _text, response) => {
+                try { assertResponse(response.status, xhr?.responseURL, typeof data === 'string' ? data : ''); resolve(); }
+                catch (error) { reject(error); }
+            }).fail((response, text) => reject(new Error(response.status ? `HTTP ${response.status}` : `Netzwerkfehler (${text})`)));
+        });
+    }
+    async function confirmShare(m) {
+        // Local checks only: no extra requests and no artificial success marker.
+        const deadline = Date.now() + 3000;
+        do {
+            if (currentEntry(m.id)?.shared) return;
+            await sleep(100);
+        } while (Date.now() < deadline);
+        throw new Error('Serverantwort erhalten, aber Freigabe im DOM nicht bestätigt. Bitte Spielzustand prüfen.');
+    }
+    async function reply(m, message) {
+        const csrf = token();
+        if (!csrf) throw new Error('CSRF-Token fehlt.');
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 15000);
+        try {
+            const response = await fetch('/mission_replies', { method: 'POST', credentials: 'same-origin',
+                body: replyBody(m.id, message, csrf), signal: controller.signal });
+            const body = await response.text();
+            assertResponse(response.status, response.url, body);
+        } finally { clearTimeout(timer); }
+    }
+
+    const style = document.createElement('style');
+    style.textContent = `
+#cpu99-lss-share{width:min(850px,96vw);max-height:90vh;overflow:auto;border:1px solid #bbb;border-radius:6px;padding:0;background:#fff;color:#333;box-shadow:0 12px 40px #0005;font:inherit}
+#cpu99-lss-share::backdrop{background:#0007}
+#cpu99-lss-share *{box-sizing:border-box}
+#cpu99-lss-share .ms-head,#cpu99-lss-share .ms-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 16px;border-bottom:1px solid #ddd}
+#cpu99-lss-share .ms-foot{border-bottom:0;border-top:1px solid #ddd;flex-wrap:wrap}
+#cpu99-lss-share .ms-body{padding:14px 16px;display:grid;gap:12px}
+#cpu99-lss-share .ms-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+#cpu99-lss-share .ms-field{display:grid;gap:4px;min-width:0}
+#cpu99-lss-share .ms-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#cpu99-lss-share .ms-template{display:flex;align-items:center;gap:8px;margin:5px 0}
+#cpu99-lss-share .ms-template input[type=text]{flex:1;min-width:0}
+#cpu99-lss-share .ms-scroll{max-height:260px;overflow:auto;border:1px solid #ddd;border-radius:4px}
+#cpu99-lss-share table{width:100%;margin:0}#cpu99-lss-share th,#cpu99-lss-share td{padding:6px 8px;vertical-align:middle;border-bottom:1px solid #ddd}
+#cpu99-lss-share th{position:sticky;top:0;background:#f5f5f5}#cpu99-lss-share .ms-number{text-align:right;white-space:nowrap}
+#cpu99-lss-share .ms-action{background:#b62932;color:#fff;border:1px solid #98232a}#cpu99-lss-share .ms-action:disabled{opacity:.55}
+#cpu99-lss-share .ms-status{background:#fff3cd;color:#755817;border:1px solid #e6d39a;padding:10px;border-radius:4px}
+#cpu99-lss-share progress{display:block;width:100%;height:15px;accent-color:#b62932;margin:6px 0}
+#cpu99-lss-share .ms-log{max-height:170px;overflow:auto;list-style:none;padding:0;margin:0}#cpu99-lss-share .ms-log li{padding:5px 0;border-bottom:1px solid #ddd;overflow-wrap:anywhere}
+#cpu99-lss-share .ms-error{color:#b62932}#cpu99-lss-share .ms-ok{color:#24783b}#cpu99-lss-share .ms-muted{opacity:.8;font-size:12px}
+body.dark #cpu99-lss-share{background:#303030;color:#eee;border-color:#666}body.dark #cpu99-lss-share th{background:#414141}body.dark #cpu99-lss-share :is(td,.ms-head,.ms-foot,.ms-scroll,.ms-log li){border-color:#555}body.dark #cpu99-lss-share .form-control{background:#424242;color:#eee;border-color:#666}body.dark #cpu99-lss-share .ms-ok{color:#86d99a}body.dark #cpu99-lss-share .ms-error{color:#ff9292}
+`;
+    document.head.append(style);
+    const dialog = document.createElement('dialog');
+    dialog.id = 'cpu99-lss-share';
+    dialog.setAttribute('aria-labelledby', 'cpu99-ms-title');
+    dialog.innerHTML = `
+<header class="ms-head"><strong id="cpu99-ms-title" style="font-size:18px">LSS Einsatzfreigabe</strong><span class="ms-muted">v1.0.0-dev1</span></header>
+<div class="ms-body">
+ <fieldset data-ui="settings"><legend style="font-size:16px;margin:0 0 8px">Einstellungen</legend>
+  <div class="ms-grid">
+   <label class="ms-field">Mindestcredits<input data-ui="credits" class="form-control" type="number" min="2500" step="1"></label>
+   <label class="ms-field">Einsätze pro Durchlauf (max. 40)<input data-ui="limit" class="form-control" type="number" min="1" max="40" step="1"></label>
+   <label class="ms-field">Einsatzstatus<select data-ui="status" class="form-control"><option value="all">Alle geeigneten (nicht grün)</option><option value="red">Nur rot</option><option value="yellow">Nur gelb</option></select></label>
+  </div>
+  <div class="ms-muted" style="margin:7px 0">200 ms zwischen Aktionsrequests · keine automatische Fortsetzung</div>
+  <label class="ms-line"><input data-ui="reply" type="checkbox"> Rückmeldung zum Einsatz schreiben</label>
+  <div data-ui="templates"></div>
+  <button type="button" class="btn btn-xs btn-default" data-ui="add">+ Nachrichtenvorlage</button>
+ </fieldset>
+ <div class="ms-line"><strong>Vorschau – wertvollste Einsätze zuerst</strong><button type="button" class="btn btn-xs btn-default" data-ui="refresh">Aktualisieren</button></div>
+ <div data-ui="summary" aria-live="polite"></div>
+ <div class="ms-scroll"><table><thead><tr><th>Einsatz</th><th>Status</th><th class="ms-number">Ø Credits</th></tr></thead><tbody data-ui="rows"></tbody></table></div>
+ <div class="ms-status" data-ui="progressBox" hidden><strong data-ui="state" aria-live="polite"></strong><progress data-ui="progress" value="0" max="1"></progress><div data-ui="counts"></div></div>
+ <div><strong>Ereignisprotokoll</strong><ul class="ms-log" data-ui="log" aria-live="polite"></ul></div>
+ <div class="ms-muted" data-ui="notice">Nur eigene, nicht freigegebene Einsätze. Unklare Freigaben werden nicht automatisch wiederholt. 40 ist eine technische Grenze, keine bestätigte Betreiberfreigabe.</div>
+</div>
+<footer class="ms-foot"><button type="button" class="btn btn-default" data-ui="close">Schließen</button><div class="ms-line"><button type="button" class="btn ms-action" data-ui="stop" hidden>Abbrechen</button><button type="button" class="btn ms-action" data-ui="start">Einsätze freigeben</button></div></footer>`;
+    // Author styles should not accidentally override native hidden behavior.
+    style.textContent += '\n#cpu99-lss-share [hidden]{display:none!important}';
+    document.body.append(dialog);
+    const ui = name => $(`[data-ui="${name}"]`, dialog);
+    const open = document.createElement('button');
+    open.type = 'button'; open.id = 'cpu99-lss-share-open';
+    open.className = 'btn btn-xs btn-default'; open.textContent = 'Einsätze freigeben';
+    const anchor = $('[aria-label^="Menü mit Einsatzfiltern"]');
+    if (anchor) anchor.before(open);
+    else ($('#missions .mission-filters .mission-filters-row') || list().parentElement).prepend(open);
+    let running = false, stopRequested = false, preview = [], planned = 0;
+    const baseNotice = ui('notice').textContent;
+    function showNotice(extra = '') { ui('notice').textContent = [baseNotice, storageWarning, extra].filter(Boolean).join(' · '); }
+    function readControls() {
+        settings = normalizeSettings({ ...settings, credits: ui('credits').value, limit: ui('limit').value,
+            status: ui('status').value, reply: ui('reply').checked });
+        ui('credits').value = settings.credits; ui('limit').value = settings.limit;
+        saveSettings();
+    }
+    function renderTemplates() {
+        const target = ui('templates'); target.replaceChildren();
+        settings.templates.forEach((value, i) => {
+            const row = document.createElement('div'); row.className = 'ms-template';
+            const radio = document.createElement('input'); radio.type = 'radio'; radio.name = 'cpu99-ms-template'; radio.checked = i === settings.selected;
+            radio.setAttribute('aria-label', `Vorlage ${i + 1} auswählen`);
+            radio.addEventListener('change', () => { settings.selected = i; saveSettings(); refresh(); });
+            const input = document.createElement('input'); input.type = 'text'; input.className = 'form-control'; input.value = value;
+            input.placeholder = 'Leerlassen = keine Rückmeldung'; input.setAttribute('aria-label', `Nachrichtenvorlage ${i + 1}`);
+            input.addEventListener('input', () => { settings.templates[i] = input.value; saveSettings(); refreshSummary(); });
+            const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'btn btn-xs btn-danger'; remove.textContent = '−';
+            remove.setAttribute('aria-label', `Vorlage ${i + 1} löschen`);
+            remove.addEventListener('click', () => {
+                if (settings.templates.length === 1) settings.templates[0] = '';
+                else { settings.templates.splice(i, 1); if (settings.selected > i) settings.selected--; settings.selected = Math.min(settings.selected, settings.templates.length - 1); }
+                saveSettings(); renderTemplates(); refresh();
+            });
+            row.append(radio, input, remove); target.append(row);
+        });
+        target.hidden = !settings.reply; ui('add').hidden = !settings.reply || settings.templates.length >= MAX_TEMPLATES;
+    }
+    function selectedMessage() { return settings.reply ? settings.templates[settings.selected].trim() : ''; }
+    function refreshSummary(total = planned) {
+        ui('summary').textContent = `${format(preview.length)} von ${format(total)} passenden Einsätzen · ${format(preview.reduce((sum, m) => sum + m.credits, 0))} Ø Credits gesamt · ${format(preview.length * (selectedMessage() ? 2 : 1))} geplante Aktionsrequests`;
+    }
+    function refresh(extra = '') {
+        if (running) return;
+        try {
+            const result = snapshot(); preview = result.missions; planned = result.total;
+            ui('rows').replaceChildren();
+            for (const m of preview) {
+                const tr = document.createElement('tr');
+                const name = document.createElement('td'); name.textContent = m.name; name.title = `Einsatz #${m.id}`;
+                const status = document.createElement('td'); status.textContent = ({ red: 'Rot', yellow: 'Gelb', unknown: 'Unbekannt' })[m.status];
+                const credits = document.createElement('td'); credits.className = 'ms-number'; credits.textContent = format(m.credits);
+                tr.append(name, status, credits); ui('rows').append(tr);
+            }
+            refreshSummary();
+            ui('start').disabled = !preview.length || !jq?.ajax || !token() || !navigator.locks?.request;
+            showNotice([extra, !jq?.ajax ? 'Spiel-jQuery fehlt.' : '', !token() ? 'CSRF-Token fehlt.' : '', !navigator.locks?.request ? 'Browser unterstützt keine tabübergreifende Sperre.' : ''].filter(Boolean).join(' '));
+        } catch (error) {
+            preview = []; planned = 0; ui('rows').replaceChildren(); ui('summary').textContent = 'Keine sichere Auswahl möglich.';
+            ui('start').disabled = true; showNotice(error.message);
+        }
+    }
+    function log(m, text, level = '') {
+        const li = document.createElement('li'); li.className = `ms-${level}`;
+        li.textContent = `${new Date().toLocaleTimeString('de-DE')} · ${m.name} (#${m.id}): ${text}`;
+        ui('log').prepend(li);
+        while (ui('log').children.length > 100) ui('log').lastElementChild.remove();
+    }
+    function progress(s, total) {
+        ui('progress').max = Math.max(1, total); ui('progress').value = s.processed;
+        ui('counts').textContent = `${s.processed}/${total} bearbeitet · ${s.shared} Freigaben bestätigt · ${s.replies} Rückmeldungen (HTTP-Erfolg) · ${s.skipped} übersprungen · ${s.errors} Fehler`;
+    }
+    function requestStop(reason = 'Abbruch angefordert – aktueller Request wird beendet.') {
+        if (!running) return;
+        stopRequested = true; ui('state').textContent = reason; ui('stop').disabled = true;
+    }
+    async function start() {
+        if (running || !dialog.open || document.hidden || !navigator.locks?.request) return;
+        readControls();
+        const previous = preview.map(m => m.id).join(',');
+        refresh();
+        if (!preview.length || ui('start').disabled) return;
+        if (previous !== preview.map(m => m.id).join(',')) { showNotice('Auswahl hat sich geändert. Bitte Vorschau prüfen und erneut starten.'); return; }
+        const plan = preview.map(m => ({ ...m })); const cfg = { ...settings }; const message = selectedMessage();
+        running = true; stopRequested = false;
+        ui('settings').disabled = true; ui('refresh').disabled = true; ui('start').disabled = true;
+        ui('stop').hidden = false; ui('stop').disabled = false; ui('close').disabled = true;
+        ui('progressBox').hidden = false; ui('log').replaceChildren(); ui('state').textContent = 'Starte Freigabe …';
+        progress({ processed: 0, shared: 0, replies: 0, skipped: 0, errors: 0 }, plan.length);
+        const attemptedHere = new Set();
+        try {
+            await navigator.locks.request(LOCK_KEY, { ifAvailable: true }, async lock => {
+                if (!lock) { ui('state').textContent = 'In einem anderen Tab läuft bereits eine Freigabe.'; return; }
+                const result = await runBatch(plan, message, {
+                    now: () => performance.now(), wait: sleep,
+                    shouldStop: () => stopRequested || document.hidden || !dialog.open,
+                    eligible: m => eligible(m, cfg), markAttempt: id => { markAttempt(id); attemptedHere.add(id); },
+                    wasAttempted: id => attemptedHere.has(id), share, confirmShare, reply, log,
+                    progress: s => progress(s, plan.length)
+                });
+                ui('state').textContent = result.reason ? `Angehalten – ${result.reason}` : result.stopped ? 'Durchlauf abgebrochen.' : 'Durchlauf beendet.';
+            });
+        } catch (error) { ui('state').textContent = `Angehalten – ${error.message}`; }
+        finally {
+            running = false; ui('settings').disabled = false; ui('refresh').disabled = false; ui('close').disabled = false; ui('stop').hidden = true;
+            refresh();
+        }
+    }
+    function renderSettings() {
+        ui('credits').value = settings.credits; ui('limit').value = settings.limit; ui('status').value = settings.status; ui('reply').checked = settings.reply;
+        renderTemplates();
+    }
+    for (const name of ['credits', 'limit', 'status', 'reply']) ui(name).addEventListener('change', () => { readControls(); if (name === 'reply') renderTemplates(); refresh(); });
+    ui('add').addEventListener('click', () => { if (settings.templates.length >= MAX_TEMPLATES) return; settings.templates.push(''); saveSettings(); renderTemplates(); refresh(); });
+    ui('refresh').addEventListener('click', () => { readControls(); refresh(); });
+    ui('start').addEventListener('click', start);
+    ui('stop').addEventListener('click', () => requestStop());
+    ui('close').addEventListener('click', () => { if (!running) dialog.close(); });
+    dialog.addEventListener('cancel', event => { if (running) { event.preventDefault(); requestStop(); } });
+    dialog.addEventListener('close', () => requestStop());
+    document.addEventListener('visibilitychange', () => { if (document.hidden) requestStop('Tab nicht sichtbar – Durchlauf wird angehalten.'); });
+    window.addEventListener('pagehide', () => requestStop());
+    open.addEventListener('click', () => { if (running || dialog.open) return; settings = loadSettings(); renderSettings(); refresh(); dialog.showModal(); });
+    renderSettings();
+})();
