@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Einsatzfreigabe
 // @namespace    https://github.com/cpu99/Leitstellenspiel
-// @version      1.0.0-dev6
+// @version      1.0.0-dev7
 // @description  Gibt nach manueller Bestätigung bis zu 40 eigene Einsätze nach Creditwert frei, optional mit Rückmeldung.
 // @author       cpu99
 // @match        https://www.leitstellenspiel.de/
@@ -223,27 +223,43 @@
 
     const style = document.createElement('style');
     style.textContent = `
-#cpu99-lss-share{width:min(850px,96vw);max-height:90vh;overflow:hidden;border:1px solid #bbb;border-radius:6px;padding:0;background:#fff;color:#333;box-shadow:0 12px 40px #0005;font:inherit}
+#cpu99-lss-share{--ms-bg:#fff;--ms-surface:#f4f7fa;--ms-alt:#f7f9fc;--ms-hover:#eaf3fb;--ms-text:#263445;--ms-muted:#657385;--ms-border:#d7e0e8;--ms-credit:#916400;--ms-blue:#225b91;--ms-ok:#267842;--ms-error:#ad303b;--ms-amber:#8b5a00;--ms-amber-bg:#fff1cf;width:min(1040px,96vw);height:min(78vh,780px);max-height:90vh;overflow:hidden;border:1px solid var(--ms-border);border-radius:8px;padding:0;background:var(--ms-bg);color:var(--ms-text);box-shadow:0 12px 40px #0007;font:inherit;color-scheme:light}
 #cpu99-lss-share[open]{display:flex;flex-direction:column}
-#cpu99-lss-share::backdrop{background:#0007}
+#cpu99-lss-share::backdrop{background:#0008}
 #cpu99-lss-share *{box-sizing:border-box}
-#cpu99-lss-share .ms-head,#cpu99-lss-share .ms-foot{display:flex;flex:0 0 auto;align-items:center;justify-content:space-between;gap:8px;padding:12px 16px;background:inherit;border-bottom:1px solid #ddd}
-#cpu99-lss-share .ms-foot{border-bottom:0;border-top:1px solid #ddd;flex-wrap:wrap;box-shadow:0 -4px 12px #0001}
-#cpu99-lss-share .ms-body{padding:14px 16px;display:grid;gap:12px;flex:1 1 auto;min-height:0;min-width:0;overflow:auto;align-content:start}
+#cpu99-lss-share .ms-head,#cpu99-lss-share .ms-foot{display:flex;flex:0 0 auto;align-items:center;gap:10px;padding:12px 16px;background:var(--ms-surface);flex-wrap:wrap}
+#cpu99-lss-share .ms-head{border-top:4px solid #377fba;border-bottom:1px solid var(--ms-border)}
+#cpu99-lss-share .ms-head strong{font-size:17px;margin-right:auto}
+#cpu99-lss-share .ms-foot{border-top:1px solid var(--ms-border)}
+#cpu99-lss-share .ms-body{padding:12px 16px;display:grid;gap:10px;flex:1 1 auto;min-height:0;min-width:0;overflow:auto;align-content:start}
 #cpu99-lss-share .ms-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
-#cpu99-lss-share .ms-field{display:grid;gap:4px;min-width:0}
+#cpu99-lss-share .ms-field{display:grid;gap:4px;min-width:0;font-weight:600}
 #cpu99-lss-share .ms-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#cpu99-lss-share .ms-section{background:var(--ms-surface);border:1px solid var(--ms-border);border-radius:6px;padding:12px;margin:0;min-width:0}
+#cpu99-lss-share .ms-section-title{font-size:14px;color:var(--ms-blue);font-weight:600;margin:0 0 10px}
 #cpu99-lss-share .ms-template{display:flex;align-items:center;gap:8px;margin:5px 0}
 #cpu99-lss-share .ms-template input[type=text]{flex:1;min-width:0}
-#cpu99-lss-share .ms-scroll{max-height:260px;overflow:auto;border:1px solid #ddd;border-radius:4px}
-#cpu99-lss-share table{width:100%;margin:0}#cpu99-lss-share th,#cpu99-lss-share td{padding:6px 8px;vertical-align:middle;border-bottom:1px solid #ddd}
-#cpu99-lss-share th{position:sticky;top:0;background:#f5f5f5}#cpu99-lss-share .ms-number{text-align:right;white-space:nowrap}
-#cpu99-lss-share .ms-action{background:#b62932;color:#fff;border:1px solid #98232a}#cpu99-lss-share .ms-action:disabled{opacity:.55}
-#cpu99-lss-share .ms-status{background:#fff3cd;color:#755817;border:1px solid #e6d39a;padding:10px;border-radius:4px}
-#cpu99-lss-share progress{display:block;width:100%;height:15px;accent-color:#b62932;margin:6px 0}
-#cpu99-lss-share .ms-log{max-height:170px;overflow:auto;list-style:none;padding:0;margin:0}#cpu99-lss-share .ms-log li{padding:5px 0;border-bottom:1px solid #ddd;overflow-wrap:anywhere}
-#cpu99-lss-share .ms-error{color:#b62932}#cpu99-lss-share .ms-ok{color:#24783b}#cpu99-lss-share .ms-muted{opacity:.8;font-size:12px}
-body.dark #cpu99-lss-share{background:#303030;color:#eee;border-color:#666}body.dark #cpu99-lss-share th{background:#414141}body.dark #cpu99-lss-share :is(td,.ms-head,.ms-foot,.ms-scroll,.ms-log li){border-color:#555}body.dark #cpu99-lss-share .form-control{background:#424242;color:#eee;border-color:#666}body.dark #cpu99-lss-share .ms-ok{color:#86d99a}body.dark #cpu99-lss-share .ms-error{color:#ff9292}
+#cpu99-lss-share .form-control{background:var(--ms-bg);color:var(--ms-text);border-color:var(--ms-border)}
+#cpu99-lss-share table{width:100%;margin:0;border-collapse:separate;border-spacing:0}
+#cpu99-lss-share th,#cpu99-lss-share td{padding:9px 10px;vertical-align:middle;border-bottom:1px solid var(--ms-border)}
+#cpu99-lss-share th{position:sticky;top:0;background:var(--ms-surface);border-bottom:2px solid #377fba;z-index:1;font-size:12px}
+#cpu99-lss-share tbody tr{background:var(--ms-bg)}#cpu99-lss-share tbody tr:nth-child(even){background:var(--ms-alt)}#cpu99-lss-share tbody tr:hover{background:var(--ms-hover)}
+#cpu99-lss-share .ms-number{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+#cpu99-lss-share td.ms-number{color:var(--ms-credit);font-weight:600}
+#cpu99-lss-share .ms-blue,#cpu99-lss-share .ms-action{color:#fff!important;font-weight:600;text-shadow:none;background-image:none}
+#cpu99-lss-share .ms-blue{background:#337db5;border:1px solid #286798}#cpu99-lss-share .ms-action{background:#b62932;border:1px solid #98232a}
+#cpu99-lss-share .ms-blue:hover:not(:disabled){background:#286798}#cpu99-lss-share .ms-action:hover:not(:disabled){background:#98232a}
+#cpu99-lss-share button:disabled{opacity:.52}#cpu99-lss-share button:focus-visible,#cpu99-lss-share summary:focus-visible{outline:2px solid #68aee7;outline-offset:2px}
+#cpu99-lss-share .ms-status{background:var(--ms-amber-bg);color:var(--ms-amber);border:1px solid #c59b2060;padding:7px 10px;border-radius:6px;font-size:12px;line-height:1.4;flex:1 1 270px;min-width:0;overflow-wrap:anywhere}
+#cpu99-lss-share progress{display:block;width:100%;height:8px;accent-color:#d6a52e;margin:6px 0}
+#cpu99-lss-share .ms-log{max-height:170px;overflow:auto;list-style:none;padding:0;margin:6px 0 0}#cpu99-lss-share .ms-log li{padding:5px 0;border-bottom:1px solid var(--ms-border);overflow-wrap:anywhere}
+#cpu99-lss-share details summary{cursor:pointer;font-weight:600;color:var(--ms-blue)}
+#cpu99-lss-share .ms-error{color:var(--ms-error)}#cpu99-lss-share .ms-ok{color:var(--ms-ok)}#cpu99-lss-share .ms-muted{color:var(--ms-muted);font-size:12px;overflow-wrap:anywhere}
+#cpu99-lss-share .ms-selection{display:grid;gap:3px;min-width:0}
+#cpu99-lss-share .ms-foot-actions{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}
+#cpu99-lss-share .ms-empty{text-align:center;color:var(--ms-muted);padding:24px}
+body.dark #cpu99-lss-share{--ms-bg:#34383e;--ms-surface:#424951;--ms-alt:#393e45;--ms-hover:#414f60;--ms-text:#f0f3f6;--ms-muted:#c2cbd5;--ms-border:#56606b;--ms-credit:#f5ce78;--ms-blue:#a9d6ff;--ms-ok:#b1ebbf;--ms-error:#ffc2c6;--ms-amber:#ffdb91;--ms-amber-bg:#614b27;color-scheme:dark}
+@media(max-width:700px){#cpu99-lss-share{height:88vh}#cpu99-lss-share .ms-status{flex-basis:100%}#cpu99-lss-share .ms-foot-actions{width:100%;justify-content:flex-end}#cpu99-lss-share .ms-head strong{width:100%}}
 `;
     style.textContent += `
 #cpu99-lss-share-mini{position:fixed;bottom:16px;right:16px;z-index:1040;width:min(380px,calc(100vw - 32px));padding:10px 12px;border:1px solid #e6d39a;border-radius:4px;background:#fff3cd;color:#755817;box-shadow:0 3px 14px #0004}
@@ -258,26 +274,25 @@ body.dark #cpu99-lss-share{background:#303030;color:#eee;border-color:#666}body.
     dialog.id = 'cpu99-lss-share';
     dialog.setAttribute('aria-labelledby', 'cpu99-ms-title');
     dialog.innerHTML = `
-<header class="ms-head"><strong id="cpu99-ms-title" style="font-size:18px">LSS Einsatzfreigabe</strong><span class="ms-muted">v1.0.0-dev6</span></header>
+<header class="ms-head"><strong id="cpu99-ms-title"><span class="glyphicon glyphicon-share" aria-hidden="true"></span> LSS Einsatzfreigabe</strong><span class="ms-muted">v1.0.0-dev7</span><button type="button" class="btn btn-sm ms-blue" data-ui="toggleSettings" aria-expanded="false" aria-controls="cpu99-ms-settings"><span class="glyphicon glyphicon-cog" aria-hidden="true"></span> Einstellungen</button><button type="button" class="btn btn-sm btn-default" data-ui="close">Schließen</button></header>
 <div class="ms-body">
- <fieldset data-ui="settings"><legend style="font-size:16px;margin:0 0 8px">Einstellungen</legend>
+ <fieldset class="ms-section" id="cpu99-ms-settings" data-ui="settings" hidden><div class="ms-section-title">Allgemeine Einstellungen</div>
   <div class="ms-grid">
    <label class="ms-field">Mindestcredits<input data-ui="credits" class="form-control" type="number" min="2500" step="1"></label>
    <label class="ms-field">Einsätze pro Durchlauf (max. 40)<input data-ui="limit" class="form-control" type="number" min="1" max="40" step="1"></label>
   </div>
-  <div class="ms-muted" style="margin:7px 0">200 ms zwischen Aktionsrequests · keine automatische Fortsetzung</div>
+  <div class="ms-muted" style="margin:8px 0 12px">200 ms zwischen Aktionsrequests · keine automatische Fortsetzung</div>
+  <div class="ms-section-title">Rückmeldungen</div>
   <label class="ms-line"><input data-ui="reply" type="checkbox"> Rückmeldung zum Einsatz schreiben</label>
   <div data-ui="templates"></div>
-  <button type="button" class="btn btn-xs btn-default" data-ui="add">+ Nachrichtenvorlage</button>
+  <button type="button" class="btn btn-sm ms-blue" data-ui="add">+ Nachrichtenvorlage</button>
  </fieldset>
- <div class="ms-line"><strong>Vorschau – wertvollste Einsätze zuerst</strong><button type="button" class="btn btn-xs btn-default" data-ui="refresh">Aktualisieren</button></div>
- <div data-ui="summary" aria-live="polite"></div>
- <div class="ms-scroll"><table><thead><tr><th>Einsatz</th><th class="ms-number">Ø Credits</th></tr></thead><tbody data-ui="rows"></tbody></table></div>
- <div class="ms-status" data-ui="progressBox" hidden><strong data-ui="state" aria-live="polite"></strong><progress data-ui="progress" value="0" max="1"></progress><div data-ui="counts"></div></div>
- <div><strong>Ereignisprotokoll</strong><ul class="ms-log" data-ui="log" aria-live="polite"></ul></div>
+ <div class="ms-selection"><strong>Vorschau – wertvollste Einsätze zuerst</strong><div class="ms-muted" data-ui="selectionInfo"></div><div class="ms-muted" data-ui="messageInfo"></div></div>
+ <table><thead><tr><th>Einsatz</th><th class="ms-number">Ø Credits</th></tr></thead><tbody data-ui="rows"></tbody></table>
+ <details class="ms-section" data-ui="logDetails"><summary>Ereignisprotokoll <span data-ui="logCount" class="ms-muted">(0)</span></summary><ul class="ms-log" data-ui="log" aria-live="polite"></ul></details>
  <div class="ms-muted" data-ui="notice">Nur eigene, nicht freigegebene Einsätze. Unklare Freigaben werden nicht automatisch wiederholt. 40 ist eine technische Grenze, keine bestätigte Betreiberfreigabe.</div>
 </div>
-<footer class="ms-foot"><button type="button" class="btn btn-default" data-ui="close">Schließen</button><div class="ms-line"><button type="button" class="btn ms-action" data-ui="stop" hidden>Abbrechen</button><button type="button" class="btn ms-action" data-ui="start">Einsätze freigeben</button></div></footer>`;
+<footer class="ms-foot"><div class="ms-status"><strong data-ui="summary" aria-live="polite"></strong><div data-ui="progressBox" hidden><div data-ui="state" aria-live="polite"></div><progress data-ui="progress" value="0" max="1"></progress><div data-ui="counts"></div></div></div><div class="ms-foot-actions"><button type="button" class="btn btn-sm ms-blue" data-ui="refresh">Aktualisieren</button><button type="button" class="btn btn-sm ms-action" data-ui="stop" hidden>Abbrechen</button><button type="button" class="btn btn-sm ms-action" data-ui="start">Einsätze freigeben</button></div></footer>`;
     // Author styles should not accidentally override native hidden behavior.
     style.textContent += '\n#cpu99-lss-share [hidden]{display:none!important}';
     document.body.append(dialog);
@@ -327,10 +342,15 @@ body.dark #cpu99-lss-share{background:#303030;color:#eee;border-color:#666}body.
         mu('dismiss').hidden = running;
         open.textContent = running ? 'Einsatzfreigabe läuft …' : 'Einsätze freigeben';
     }
+    function toggleSettings(show = ui('settings').hidden) {
+        ui('settings').hidden = !show;
+        ui('toggleSettings').setAttribute('aria-expanded', String(show));
+        if (show) ui('settings').scrollIntoView({ block: 'nearest' });
+    }
     function openDialog() {
         if (dialog.open) return;
         mini.hidden = true;
-        if (!running) { settings = loadSettings(); renderSettings(); refresh(); }
+        if (!running) { settings = loadSettings(); renderSettings(); refresh(); toggleSettings(false); }
         dialog.showModal();
     }
     function closeDialog() {
@@ -372,6 +392,8 @@ body.dark #cpu99-lss-share{background:#303030;color:#eee;border-color:#666}body.
     }
     function selectedMessage() { return settings.reply ? settings.templates[settings.selected].trim() : ''; }
     function refreshSummary(total = planned) {
+        ui('selectionInfo').textContent = `Ab ${format(settings.credits)} Ø Credits · maximal ${format(settings.limit)} Einsätze`;
+        ui('messageInfo').textContent = selectedMessage() ? `Rückmeldung: ${selectedMessage()}` : 'Ohne Rückmeldung';
         ui('summary').textContent = `${format(preview.length)} von ${format(total)} passenden Einsätzen · ${format(preview.reduce((sum, m) => sum + m.credits, 0))} Ø Credits gesamt · ${format(preview.length * (selectedMessage() ? 2 : 1))} geplante Aktionsrequests`;
     }
     function refresh(extra = '') {
@@ -384,6 +406,11 @@ body.dark #cpu99-lss-share{background:#303030;color:#eee;border-color:#666}body.
                 const name = document.createElement('td'); name.textContent = m.name; name.title = `Einsatz #${m.id}`;
                 const credits = document.createElement('td'); credits.className = 'ms-number'; credits.textContent = format(m.credits);
                 tr.append(name, credits); ui('rows').append(tr);
+            }
+            if (!preview.length) {
+                const tr = document.createElement('tr'); const td = document.createElement('td');
+                td.colSpan = 2; td.className = 'ms-empty'; td.textContent = 'Keine passenden Einsätze vorhanden.';
+                tr.append(td); ui('rows').append(tr);
             }
             refreshSummary();
             ui('start').disabled = !preview.length || !jq?.ajax || !token() || !navigator.locks?.request;
@@ -398,6 +425,8 @@ body.dark #cpu99-lss-share{background:#303030;color:#eee;border-color:#666}body.
         li.textContent = `${new Date().toLocaleTimeString('de-DE')} · ${m.name} (#${m.id}): ${text}`;
         ui('log').prepend(li);
         while (ui('log').children.length > 100) ui('log').lastElementChild.remove();
+        ui('logCount').textContent = `(${ui('log').children.length})`;
+        if (level === 'error') ui('logDetails').open = true;
     }
     function progress(s, total) {
         ui('progress').max = Math.max(1, total); ui('progress').value = s.processed;
@@ -419,7 +448,8 @@ body.dark #cpu99-lss-share{background:#303030;color:#eee;border-color:#666}body.
         running = true; stopRequested = false;
         ui('settings').disabled = true; ui('refresh').disabled = true; ui('start').disabled = true;
         ui('stop').hidden = false; ui('stop').disabled = false; ui('close').textContent = 'Fenster schließen';
-        ui('progressBox').hidden = false; ui('log').replaceChildren(); ui('state').textContent = 'Starte Freigabe …';
+        ui('progressBox').hidden = false; ui('log').replaceChildren(); ui('logCount').textContent = '(0)'; ui('state').textContent = 'Starte Freigabe …';
+        toggleSettings(false);
         progress({ processed: 0, shared: 0, replies: 0, skipped: 0, errors: 0 }, plan.length);
         const attemptedHere = new Set();
         try {
@@ -448,6 +478,7 @@ body.dark #cpu99-lss-share{background:#303030;color:#eee;border-color:#666}body.
     for (const name of ['credits', 'limit', 'reply']) ui(name).addEventListener('change', () => { readControls(); if (name === 'reply') renderTemplates(); refresh(); });
     ui('add').addEventListener('click', () => { if (settings.templates.length >= MAX_TEMPLATES) return; settings.templates.push(''); saveSettings(); renderTemplates(); refresh(); });
     ui('refresh').addEventListener('click', () => { readControls(); refresh(); });
+    ui('toggleSettings').addEventListener('click', () => toggleSettings());
     ui('start').addEventListener('click', start);
     ui('stop').addEventListener('click', () => requestStop());
     ui('close').addEventListener('click', closeDialog);
@@ -455,4 +486,6 @@ body.dark #cpu99-lss-share{background:#303030;color:#eee;border-color:#666}body.
     window.addEventListener('pagehide', () => requestStop());
     open.addEventListener('click', openDialog);
     renderSettings();
+    // Do not scan missions on page load; initialize only the local settings display.
+    refreshSummary();
 })();
