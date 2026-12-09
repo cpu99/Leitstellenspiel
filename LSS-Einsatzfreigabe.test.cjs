@@ -70,10 +70,40 @@ test('reply failure does not erase confirmed share', async () => {
     const f = fakeIO({ reply: async () => { throw Error('HTTP 500'); } });
     const r = await runBatch(plan, 'Text', f.io); assert.equal(r.shared, 1); assert.equal(r.replies, 0); assert.equal(r.errors, 1); assert.equal(f.calls.length, 1);
 });
-test('abort during request prevents further requests', async () => {
+test('abort during share finishes the current reply but starts no new mission', async () => {
     const f = fakeIO(); const originalShare = f.io.share;
     f.io.share = async m => { await originalShare(m); f.stop(); };
-    const r = await runBatch(plan, 'Text', f.io); assert.equal(r.shared, 1); assert.equal(r.replies, 0); assert.equal(r.stopped, true); assert.equal(f.calls.length, 1);
+    const r = await runBatch(plan, 'Text', f.io);
+    assert.equal(r.shared, 1); assert.equal(r.replies, 1); assert.equal(r.stopped, true); assert.equal(r.processed, 1);
+    assert.deepEqual(f.calls.map(x => [x.type, x.id]), [['share', '1'], ['reply', '1']]);
+    assert.ok(f.calls[1].t - f.calls[0].t - 13 >= REQUEST_DELAY);
+});
+test('abort during reply delay still sends current reply', async () => {
+    const f = fakeIO(); const wait = f.io.wait;
+    f.io.wait = async ms => { await wait(ms); f.stop(); };
+    const r = await runBatch(plan, 'Text', f.io);
+    assert.equal(r.stopped, true); assert.equal(r.replies, 1);
+    assert.deepEqual(f.calls.map(x => x.type), ['share', 'reply']);
+});
+test('abort during delay before next share does not start another mission', async () => {
+    const f = fakeIO(); const wait = f.io.wait;
+    f.io.wait = async ms => { await wait(ms); if (f.calls.length === 2) f.stop(); };
+    const r = await runBatch(plan, 'Text', f.io);
+    assert.equal(r.stopped, true); assert.equal(r.processed, 1);
+    assert.deepEqual(f.calls.map(x => x.id), ['1', '1']);
+});
+test('abort during share without a message finishes only the current share', async () => {
+    const f = fakeIO(); const share = f.io.share;
+    f.io.share = async m => { await share(m); f.stop(); };
+    const r = await runBatch(plan, '', f.io);
+    assert.equal(r.stopped, true); assert.equal(r.shared, 1); assert.equal(r.replies, 0);
+    assert.equal(f.calls.length, 1);
+});
+test('abort during reply completes it without starting another mission', async () => {
+    const f = fakeIO(); const reply = f.io.reply;
+    f.io.reply = async (m, msg) => { await reply(m, msg); f.stop(); };
+    const r = await runBatch(plan, 'Text', f.io);
+    assert.equal(r.stopped, true); assert.equal(r.replies, 1); assert.equal(f.calls.length, 2);
 });
 test('mission that becomes ineligible is skipped without replacement', async () => {
     const f = fakeIO({ eligible: m => m.id !== '2' }); const r = await runBatch(plan, '', f.io);
