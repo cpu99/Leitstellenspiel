@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Einsatzfreigabe
 // @namespace    https://github.com/cpu99/Leitstellenspiel
-// @version      1.0.0-dev3
+// @version      1.0.0-dev4
 // @description  Gibt nach manueller Bestätigung bis zu 40 eigene Einsätze nach Creditwert frei, optional mit Rückmeldung.
 // @author       cpu99
 // @match        https://www.leitstellenspiel.de/
@@ -225,12 +225,13 @@
 
     const style = document.createElement('style');
     style.textContent = `
-#cpu99-lss-share{width:min(850px,96vw);max-height:90vh;overflow:auto;border:1px solid #bbb;border-radius:6px;padding:0;background:#fff;color:#333;box-shadow:0 12px 40px #0005;font:inherit}
+#cpu99-lss-share{width:min(850px,96vw);max-height:90vh;overflow:hidden;border:1px solid #bbb;border-radius:6px;padding:0;background:#fff;color:#333;box-shadow:0 12px 40px #0005;font:inherit}
+#cpu99-lss-share[open]{display:flex;flex-direction:column}
 #cpu99-lss-share::backdrop{background:#0007}
 #cpu99-lss-share *{box-sizing:border-box}
-#cpu99-lss-share .ms-head,#cpu99-lss-share .ms-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 16px;border-bottom:1px solid #ddd}
-#cpu99-lss-share .ms-foot{border-bottom:0;border-top:1px solid #ddd;flex-wrap:wrap}
-#cpu99-lss-share .ms-body{padding:14px 16px;display:grid;gap:12px}
+#cpu99-lss-share .ms-head,#cpu99-lss-share .ms-foot{display:flex;flex:0 0 auto;align-items:center;justify-content:space-between;gap:8px;padding:12px 16px;background:inherit;border-bottom:1px solid #ddd}
+#cpu99-lss-share .ms-foot{border-bottom:0;border-top:1px solid #ddd;flex-wrap:wrap;box-shadow:0 -4px 12px #0001}
+#cpu99-lss-share .ms-body{padding:14px 16px;display:grid;gap:12px;flex:1 1 auto;min-height:0;min-width:0;overflow:auto;align-content:start}
 #cpu99-lss-share .ms-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
 #cpu99-lss-share .ms-field{display:grid;gap:4px;min-width:0}
 #cpu99-lss-share .ms-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -259,7 +260,7 @@ body.dark #cpu99-lss-share{background:#303030;color:#eee;border-color:#666}body.
     dialog.id = 'cpu99-lss-share';
     dialog.setAttribute('aria-labelledby', 'cpu99-ms-title');
     dialog.innerHTML = `
-<header class="ms-head"><strong id="cpu99-ms-title" style="font-size:18px">LSS Einsatzfreigabe</strong><span class="ms-muted">v1.0.0-dev3</span></header>
+<header class="ms-head"><strong id="cpu99-ms-title" style="font-size:18px">LSS Einsatzfreigabe</strong><span class="ms-muted">v1.0.0-dev4</span></header>
 <div class="ms-body">
  <fieldset data-ui="settings"><legend style="font-size:16px;margin:0 0 8px">Einstellungen</legend>
   <div class="ms-grid">
