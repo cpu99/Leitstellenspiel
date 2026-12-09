@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Einsatzfreigabe
 // @namespace    https://github.com/cpu99/Leitstellenspiel
-// @version      1.0.0-dev2
+// @version      1.0.0-dev3
 // @description  Gibt nach manueller Bestätigung bis zu 40 eigene Einsätze nach Creditwert frei, optional mit Rückmeldung.
 // @author       cpu99
 // @match        https://www.leitstellenspiel.de/
@@ -61,9 +61,9 @@
         if (plan.length > MAX_MISSIONS) throw new Error('Interne Obergrenze überschritten.');
         const stats = { processed: 0, shared: 0, replies: 0, skipped: 0, errors: 0, stopped: false, reason: '' };
         let lastRequest = null;
-        async function action(fn) {
+        async function action(fn, finishCurrent = false) {
             if (lastRequest !== null) await io.wait(Math.max(0, REQUEST_DELAY - (io.now() - lastRequest)));
-            if (io.shouldStop()) return false;
+            if (!finishCurrent && io.shouldStop()) return false;
             try { await fn(); } finally { lastRequest = io.now(); }
             return true;
         }
@@ -96,13 +96,10 @@
                 io.progress(stats);
                 if (message) {
                     phase = 'Rückmeldung';
-                    if (await action(() => io.reply(m, message))) {
-                        stats.replies++;
-                        io.log(m, 'Rückmeldung: HTTP-Erfolg.', 'ok');
-                    } else {
-                        stats.stopped = true;
-                        io.log(m, 'Freigegeben – Rückmeldung wegen Abbruch nicht gesendet.', 'skip');
-                    }
+                    // Once sharing is confirmed, finish the requested reply even after a manual stop.
+                    await action(() => io.reply(m, message), true);
+                    stats.replies++;
+                    io.log(m, 'Rückmeldung: HTTP-Erfolg.', 'ok');
                 }
                 stats.processed++;
                 io.progress(stats);
@@ -205,10 +202,12 @@
     async function confirmShare(m) {
         // Local checks only: no extra requests and no artificial success marker.
         const deadline = Date.now() + 3000;
-        do {
+        // A background tab may throttle timers; check the DOM once more before timing out.
+        while (true) {
             if (currentEntry(m.id)?.shared) return;
+            if (Date.now() >= deadline) break;
             await sleep(100);
-        } while (Date.now() < deadline);
+        }
         throw new Error('Serverantwort erhalten, aber Freigabe im DOM nicht bestätigt. Bitte Spielzustand prüfen.');
     }
     async function reply(m, message) {
@@ -260,7 +259,7 @@ body.dark #cpu99-lss-share{background:#303030;color:#eee;border-color:#666}body.
     dialog.id = 'cpu99-lss-share';
     dialog.setAttribute('aria-labelledby', 'cpu99-ms-title');
     dialog.innerHTML = `
-<header class="ms-head"><strong id="cpu99-ms-title" style="font-size:18px">LSS Einsatzfreigabe</strong><span class="ms-muted">v1.0.0-dev2</span></header>
+<header class="ms-head"><strong id="cpu99-ms-title" style="font-size:18px">LSS Einsatzfreigabe</strong><span class="ms-muted">v1.0.0-dev3</span></header>
 <div class="ms-body">
  <fieldset data-ui="settings"><legend style="font-size:16px;margin:0 0 8px">Einstellungen</legend>
   <div class="ms-grid">
@@ -385,7 +384,7 @@ body.dark #cpu99-lss-share{background:#303030;color:#eee;border-color:#666}body.
         ui('counts').textContent = `${s.processed}/${total} bearbeitet · ${s.shared} Freigaben bestätigt · ${s.replies} Rückmeldungen (HTTP-Erfolg) · ${s.skipped} übersprungen · ${s.errors} Fehler`;
         syncMini();
     }
-    function requestStop(reason = 'Abbruch angefordert – aktueller Request wird beendet.') {
+    function requestStop(reason = 'Abbruch angefordert – aktueller Einsatz inkl. Rückmeldung wird abgeschlossen.') {
         if (!running) return;
         stopRequested = true; ui('state').textContent = reason; ui('stop').disabled = true; syncMini();
     }
@@ -408,7 +407,7 @@ body.dark #cpu99-lss-share{background:#303030;color:#eee;border-color:#666}body.
                 if (!lock) { ui('state').textContent = 'In einem anderen Tab läuft bereits eine Freigabe.'; return; }
                 const result = await runBatch(plan, message, {
                     now: () => performance.now(), wait: sleep,
-                    shouldStop: () => stopRequested || document.hidden,
+                    shouldStop: () => stopRequested,
                     eligible: m => eligible(m, cfg), markAttempt: id => { markAttempt(id); attemptedHere.add(id); },
                     wasAttempted: id => attemptedHere.has(id), share, confirmShare, reply, log,
                     progress: s => progress(s, plan.length)
@@ -433,7 +432,6 @@ body.dark #cpu99-lss-share{background:#303030;color:#eee;border-color:#666}body.
     ui('stop').addEventListener('click', () => requestStop());
     ui('close').addEventListener('click', closeDialog);
     dialog.addEventListener('cancel', event => { event.preventDefault(); closeDialog(); });
-    document.addEventListener('visibilitychange', () => { if (document.hidden) requestStop('Tab nicht sichtbar – Durchlauf wird angehalten.'); });
     window.addEventListener('pagehide', () => requestStop());
     open.addEventListener('click', openDialog);
     renderSettings();
