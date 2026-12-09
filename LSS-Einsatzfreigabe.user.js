@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Einsatzfreigabe
 // @namespace    https://github.com/cpu99/Leitstellenspiel
-// @version      1.0.0-dev5
+// @version      1.0.0-dev6
 // @description  Gibt nach manueller Bestätigung bis zu 40 eigene Einsätze nach Creditwert frei, optional mit Rückmeldung.
 // @author       cpu99
 // @match        https://www.leitstellenspiel.de/
@@ -258,7 +258,7 @@ body.dark #cpu99-lss-share{background:#303030;color:#eee;border-color:#666}body.
     dialog.id = 'cpu99-lss-share';
     dialog.setAttribute('aria-labelledby', 'cpu99-ms-title');
     dialog.innerHTML = `
-<header class="ms-head"><strong id="cpu99-ms-title" style="font-size:18px">LSS Einsatzfreigabe</strong><span class="ms-muted">v1.0.0-dev5</span></header>
+<header class="ms-head"><strong id="cpu99-ms-title" style="font-size:18px">LSS Einsatzfreigabe</strong><span class="ms-muted">v1.0.0-dev6</span></header>
 <div class="ms-body">
  <fieldset data-ui="settings"><legend style="font-size:16px;margin:0 0 8px">Einstellungen</legend>
   <div class="ms-grid">
@@ -286,8 +286,31 @@ body.dark #cpu99-lss-share{background:#303030;color:#eee;border-color:#666}body.
     open.type = 'button'; open.id = 'cpu99-lss-share-open';
     open.className = 'btn btn-xs btn-default'; open.textContent = 'Einsätze freigeben';
     const anchor = $('[aria-label^="Menü mit Einsatzfiltern"]');
-    if (anchor) anchor.before(open);
-    else ($('#missions .mission-filters .mission-filters-row') || list().parentElement).prepend(open);
+    if (anchor) {
+        const anchorStyle = getComputedStyle(anchor);
+        const parentStyle = getComputedStyle(anchor.parentElement);
+        if (anchorStyle.position === 'absolute' || anchorStyle.position === 'fixed') {
+            // Reserve the space occupied by the existing right-hand toggle.
+            anchor.before(open);
+            open.style.cssFloat = 'right';
+            open.style.marginRight = `${Math.ceil(anchor.getBoundingClientRect().width) + Math.max(0, parseFloat(anchorStyle.right) || 0) + 4}px`;
+        } else if (parentStyle.display === 'flex' || parentStyle.display === 'inline-flex') {
+            anchor.before(open);
+            open.style.marginInlineStart = 'auto';
+            open.style.marginInlineEnd = '4px';
+            open.style.flexShrink = '0';
+            // Keep the toggle immediately adjacent if it previously used an auto margin.
+            anchor.style.marginInlineStart = '0';
+        } else {
+            // Right floats are laid out from right to left in source order.
+            anchor.after(open);
+            open.style.cssFloat = 'right';
+            open.style.marginRight = '4px';
+        }
+    } else {
+        open.style.cssFloat = 'right';
+        ($('#missions .mission-filters .mission-filters-row') || list().parentElement).prepend(open);
+    }
     const mini = document.createElement('aside');
     mini.id = 'cpu99-lss-share-mini'; mini.hidden = true;
     mini.innerHTML = '<strong>LSS Einsatzfreigabe</strong><div data-mini="state" aria-live="polite"></div><progress data-mini="progress" max="1" value="0"></progress><div data-mini="counts"></div><div class="ms-mini-actions"><button type="button" class="btn btn-xs" data-mini="open">Öffnen</button><button type="button" class="btn btn-xs" data-mini="stop">Abbrechen</button><button type="button" class="btn btn-xs" data-mini="dismiss" hidden>Ausblenden</button></div>';
