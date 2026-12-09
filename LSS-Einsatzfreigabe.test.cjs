@@ -48,8 +48,17 @@ test('exclude shared, green, deleted/invalid, low-value and attempted entries', 
     const entries = [mission(1, 9000, 'green'), mission(2, 9000, 'red', { shared: true }), mission(3, 9000, 'red', { eligiblePanel: false }), mission(4, 2499), mission(5, NaN), mission(6), mission(7, 2500), mission(7, 2500), mission('bad')];
     assert.deepEqual(selectMissions(entries, normalizeSettings(), new Set(['6'])).missions.map(x => x.id), ['7']);
 });
-test('status and deterministic equal-credit ordering', () => {
-    assert.deepEqual(selectMissions([mission(10), mission(2), mission(3, 9000, 'yellow')], normalizeSettings({ status: 'red' })).missions.map(x => x.id), ['2', '10']);
+test('red and yellow missions share credit ordering regardless of legacy status setting', () => {
+    const entries = [mission(10), mission(2), mission(3, 9000, 'yellow'), mission(4, 15000, 'green')];
+    for (const status of ['red', 'yellow', 'all']) {
+        const settings = normalizeSettings({ status });
+        assert.equal(Object.hasOwn(settings, 'status'), false);
+        assert.deepEqual(selectMissions(entries, settings).missions.map(x => x.id), ['3', '2', '10']);
+    }
+});
+test('status selector and table column are removed', () => {
+    assert.doesNotMatch(scriptSource, /data-ui="status"|<th>Status<\/th>|ui\('status'\)/);
+    assert.match(scriptSource, /tr\.append\(name, credits\)/);
 });
 test('message payload safely encodes quotes, ampersands and umlauts', () => {
     const message = 'Bitte "anfahren" & Grüße'; const body = replyBody('42', message, 'token');
