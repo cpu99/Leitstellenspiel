@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Einsatzfreigabe
 // @namespace    https://github.com/cpu99/Leitstellenspiel
-// @version      1.0.0-dev7
+// @version      1.0.0-dev8
 // @description  Gibt nach manueller Bestätigung bis zu 40 eigene Einsätze nach Creditwert frei, optional mit Rückmeldung.
 // @author       cpu99
 // @match        https://www.leitstellenspiel.de/
@@ -230,7 +230,7 @@
 #cpu99-lss-share .ms-head,#cpu99-lss-share .ms-foot{display:flex;flex:0 0 auto;align-items:center;gap:10px;padding:12px 16px;background:var(--ms-surface);flex-wrap:wrap}
 #cpu99-lss-share .ms-head{border-top:4px solid #377fba;border-bottom:1px solid var(--ms-border)}
 #cpu99-lss-share .ms-head strong{font-size:17px;margin-right:auto}
-#cpu99-lss-share .ms-foot{border-top:1px solid var(--ms-border)}
+#cpu99-lss-share .ms-foot{border-top:1px solid var(--ms-border);padding:8px 12px;gap:8px}
 #cpu99-lss-share .ms-body{padding:12px 16px;display:grid;gap:10px;flex:1 1 auto;min-height:0;min-width:0;overflow:auto;align-content:start}
 #cpu99-lss-share .ms-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
 #cpu99-lss-share .ms-field{display:grid;gap:4px;min-width:0;font-weight:600}
@@ -246,17 +246,22 @@
 #cpu99-lss-share tbody tr{background:var(--ms-bg)}#cpu99-lss-share tbody tr:nth-child(even){background:var(--ms-alt)}#cpu99-lss-share tbody tr:hover{background:var(--ms-hover)}
 #cpu99-lss-share .ms-number{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 #cpu99-lss-share td.ms-number{color:var(--ms-credit);font-weight:600}
-#cpu99-lss-share .ms-blue,#cpu99-lss-share .ms-action{color:#fff!important;font-weight:600;text-shadow:none;background-image:none}
+#cpu99-lss-share .ms-blue,#cpu99-lss-share .ms-action,#cpu99-lss-share .ms-green{color:#fff!important;font-weight:600;text-shadow:none;background-image:none}
 #cpu99-lss-share .ms-blue{background:#337db5;border:1px solid #286798}#cpu99-lss-share .ms-action{background:#b62932;border:1px solid #98232a}
 #cpu99-lss-share .ms-blue:hover:not(:disabled){background:#286798}#cpu99-lss-share .ms-action:hover:not(:disabled){background:#98232a}
+#cpu99-lss-share .ms-green{background:#278348;border:1px solid #216f3d}#cpu99-lss-share .ms-green:hover:not(:disabled){background:#206f3d}
+#cpu99-lss-share .ms-action:disabled,#cpu99-lss-share-mini [data-mini="stop"]:disabled{opacity:.42;cursor:not-allowed}
 #cpu99-lss-share button:disabled{opacity:.52}#cpu99-lss-share button:focus-visible,#cpu99-lss-share summary:focus-visible{outline:2px solid #68aee7;outline-offset:2px}
-#cpu99-lss-share .ms-status{background:var(--ms-amber-bg);color:var(--ms-amber);border:1px solid #c59b2060;padding:7px 10px;border-radius:6px;font-size:12px;line-height:1.4;flex:1 1 270px;min-width:0;overflow-wrap:anywhere}
-#cpu99-lss-share progress{display:block;width:100%;height:8px;accent-color:#d6a52e;margin:6px 0}
+#cpu99-lss-share .ms-status{background:var(--ms-amber-bg);color:var(--ms-amber);border:1px solid #c59b2060;padding:5px 8px;border-radius:5px;font-size:11px;line-height:1.3;flex:1 1 250px;min-width:0;overflow-wrap:anywhere}
+#cpu99-lss-share .ms-progress-line{display:flex;align-items:baseline;gap:3px 8px;flex-wrap:wrap}
+#cpu99-lss-share .ms-progress-line [data-ui="state"]{font-weight:600;min-width:0}
+#cpu99-lss-share [data-ui="counts"]{font-variant-numeric:tabular-nums}
+#cpu99-lss-share progress{display:block;width:100%;height:5px;accent-color:#d6a52e;margin:4px 0 0}
 #cpu99-lss-share .ms-log{max-height:170px;overflow:auto;list-style:none;padding:0;margin:6px 0 0}#cpu99-lss-share .ms-log li{padding:5px 0;border-bottom:1px solid var(--ms-border);overflow-wrap:anywhere}
 #cpu99-lss-share details summary{cursor:pointer;font-weight:600;color:var(--ms-blue)}
 #cpu99-lss-share .ms-error{color:var(--ms-error)}#cpu99-lss-share .ms-ok{color:var(--ms-ok)}#cpu99-lss-share .ms-muted{color:var(--ms-muted);font-size:12px;overflow-wrap:anywhere}
 #cpu99-lss-share .ms-selection{display:grid;gap:3px;min-width:0}
-#cpu99-lss-share .ms-foot-actions{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}
+#cpu99-lss-share .ms-foot-actions{display:flex;gap:6px;flex:0 0 auto;flex-wrap:wrap;margin-left:auto}
 #cpu99-lss-share .ms-empty{text-align:center;color:var(--ms-muted);padding:24px}
 body.dark #cpu99-lss-share{--ms-bg:#34383e;--ms-surface:#424951;--ms-alt:#393e45;--ms-hover:#414f60;--ms-text:#f0f3f6;--ms-muted:#c2cbd5;--ms-border:#56606b;--ms-credit:#f5ce78;--ms-blue:#a9d6ff;--ms-ok:#b1ebbf;--ms-error:#ffc2c6;--ms-amber:#ffdb91;--ms-amber-bg:#614b27;color-scheme:dark}
 @media(max-width:700px){#cpu99-lss-share{height:88vh}#cpu99-lss-share .ms-status{flex-basis:100%}#cpu99-lss-share .ms-foot-actions{width:100%;justify-content:flex-end}#cpu99-lss-share .ms-head strong{width:100%}}
@@ -274,7 +279,7 @@ body.dark #cpu99-lss-share{--ms-bg:#34383e;--ms-surface:#424951;--ms-alt:#393e45
     dialog.id = 'cpu99-lss-share';
     dialog.setAttribute('aria-labelledby', 'cpu99-ms-title');
     dialog.innerHTML = `
-<header class="ms-head"><strong id="cpu99-ms-title"><span class="glyphicon glyphicon-share" aria-hidden="true"></span> LSS Einsatzfreigabe</strong><span class="ms-muted">v1.0.0-dev7</span><button type="button" class="btn btn-sm ms-blue" data-ui="toggleSettings" aria-expanded="false" aria-controls="cpu99-ms-settings"><span class="glyphicon glyphicon-cog" aria-hidden="true"></span> Einstellungen</button><button type="button" class="btn btn-sm btn-default" data-ui="close">Schließen</button></header>
+<header class="ms-head"><strong id="cpu99-ms-title"><span class="glyphicon glyphicon-share" aria-hidden="true"></span> LSS Einsatzfreigabe</strong><span class="ms-muted">v1.0.0-dev8</span><button type="button" class="btn btn-sm ms-blue" data-ui="toggleSettings" aria-expanded="false" aria-controls="cpu99-ms-settings"><span class="glyphicon glyphicon-cog" aria-hidden="true"></span> Einstellungen</button><button type="button" class="btn btn-sm btn-default" data-ui="close">Schließen</button></header>
 <div class="ms-body">
  <fieldset class="ms-section" id="cpu99-ms-settings" data-ui="settings" hidden><div class="ms-section-title">Allgemeine Einstellungen</div>
   <div class="ms-grid">
@@ -292,7 +297,7 @@ body.dark #cpu99-lss-share{--ms-bg:#34383e;--ms-surface:#424951;--ms-alt:#393e45
  <details class="ms-section" data-ui="logDetails"><summary>Ereignisprotokoll <span data-ui="logCount" class="ms-muted">(0)</span></summary><ul class="ms-log" data-ui="log" aria-live="polite"></ul></details>
  <div class="ms-muted" data-ui="notice">Nur eigene, nicht freigegebene Einsätze. Unklare Freigaben werden nicht automatisch wiederholt. 40 ist eine technische Grenze, keine bestätigte Betreiberfreigabe.</div>
 </div>
-<footer class="ms-foot"><div class="ms-status"><strong data-ui="summary" aria-live="polite"></strong><div data-ui="progressBox" hidden><div data-ui="state" aria-live="polite"></div><progress data-ui="progress" value="0" max="1"></progress><div data-ui="counts"></div></div></div><div class="ms-foot-actions"><button type="button" class="btn btn-sm ms-blue" data-ui="refresh">Aktualisieren</button><button type="button" class="btn btn-sm ms-action" data-ui="stop" hidden>Abbrechen</button><button type="button" class="btn btn-sm ms-action" data-ui="start">Einsätze freigeben</button></div></footer>`;
+<footer class="ms-foot"><div class="ms-status"><strong data-ui="summary" aria-live="polite"></strong><div data-ui="progressBox" hidden><div class="ms-progress-line"><span data-ui="state" aria-live="polite"></span><span data-ui="counts" title="Rückmeldungen: HTTP-Erfolg; Freigaben: im DOM bestätigt."></span></div><progress data-ui="progress" value="0" max="1"></progress></div></div><div class="ms-foot-actions"><button type="button" class="btn btn-sm ms-blue" data-ui="refresh">Aktualisieren</button><button type="button" class="btn btn-sm ms-action" data-ui="stop" disabled>Abbrechen</button><button type="button" class="btn btn-sm ms-green" data-ui="start">Einsätze freigeben</button></div></footer>`;
     // Author styles should not accidentally override native hidden behavior.
     style.textContent += '\n#cpu99-lss-share [hidden]{display:none!important}';
     document.body.append(dialog);
@@ -328,7 +333,7 @@ body.dark #cpu99-lss-share{--ms-bg:#34383e;--ms-surface:#424951;--ms-alt:#393e45
     }
     const mini = document.createElement('aside');
     mini.id = 'cpu99-lss-share-mini'; mini.hidden = true;
-    mini.innerHTML = '<strong>LSS Einsatzfreigabe</strong><div data-mini="state" aria-live="polite"></div><progress data-mini="progress" max="1" value="0"></progress><div data-mini="counts"></div><div class="ms-mini-actions"><button type="button" class="btn btn-xs" data-mini="open">Öffnen</button><button type="button" class="btn btn-xs" data-mini="stop">Abbrechen</button><button type="button" class="btn btn-xs" data-mini="dismiss" hidden>Ausblenden</button></div>';
+    mini.innerHTML = '<strong>LSS Einsatzfreigabe</strong><div data-mini="state" aria-live="polite"></div><progress data-mini="progress" max="1" value="0"></progress><div data-mini="counts"></div><div class="ms-mini-actions"><button type="button" class="btn btn-xs" data-mini="open">Öffnen</button><button type="button" class="btn btn-xs" data-mini="stop" disabled>Abbrechen</button><button type="button" class="btn btn-xs" data-mini="dismiss" hidden>Ausblenden</button></div>';
     document.body.append(mini);
     const mu = name => $(`[data-mini="${name}"]`, mini);
     let running = false, stopRequested = false, preview = [], planned = 0;
@@ -337,8 +342,7 @@ body.dark #cpu99-lss-share{--ms-bg:#34383e;--ms-surface:#424951;--ms-alt:#393e45
         mu('progress').max = ui('progress').max;
         mu('progress').value = ui('progress').value;
         mu('counts').textContent = ui('counts').textContent;
-        mu('stop').hidden = !running;
-        mu('stop').disabled = stopRequested;
+        mu('stop').disabled = !running || stopRequested;
         mu('dismiss').hidden = running;
         open.textContent = running ? 'Einsatzfreigabe läuft …' : 'Einsätze freigeben';
     }
@@ -394,7 +398,7 @@ body.dark #cpu99-lss-share{--ms-bg:#34383e;--ms-surface:#424951;--ms-alt:#393e45
     function refreshSummary(total = planned) {
         ui('selectionInfo').textContent = `Ab ${format(settings.credits)} Ø Credits · maximal ${format(settings.limit)} Einsätze`;
         ui('messageInfo').textContent = selectedMessage() ? `Rückmeldung: ${selectedMessage()}` : 'Ohne Rückmeldung';
-        ui('summary').textContent = `${format(preview.length)} von ${format(total)} passenden Einsätzen · ${format(preview.reduce((sum, m) => sum + m.credits, 0))} Ø Credits gesamt · ${format(preview.length * (selectedMessage() ? 2 : 1))} geplante Aktionsrequests`;
+        ui('summary').textContent = `${format(preview.length)} von ${format(total)} passenden Einsätzen · ${format(preview.reduce((sum, m) => sum + m.credits, 0))} Ø Credits · ${format(preview.length * (selectedMessage() ? 2 : 1))} Requests`;
     }
     function refresh(extra = '') {
         if (running) return;
@@ -430,10 +434,10 @@ body.dark #cpu99-lss-share{--ms-bg:#34383e;--ms-surface:#424951;--ms-alt:#393e45
     }
     function progress(s, total) {
         ui('progress').max = Math.max(1, total); ui('progress').value = s.processed;
-        ui('counts').textContent = `${s.processed}/${total} bearbeitet · ${s.shared} Freigaben bestätigt · ${s.replies} Rückmeldungen (HTTP-Erfolg) · ${s.skipped} übersprungen · ${s.errors} Fehler`;
+        ui('counts').textContent = `${s.processed}/${total} · ${s.shared} freigegeben · ${s.replies} Rückm. (HTTP) · ${s.skipped} überspr. · ${s.errors} Fehler`;
         syncMini();
     }
-    function requestStop(reason = 'Abbruch angefordert – aktueller Einsatz inkl. Rückmeldung wird abgeschlossen.') {
+    function requestStop(reason = 'Abbruch – aktueller Einsatz inkl. Rückmeldung wird abgeschlossen.') {
         if (!running) return;
         stopRequested = true; ui('state').textContent = reason; ui('stop').disabled = true; syncMini();
     }
@@ -447,7 +451,7 @@ body.dark #cpu99-lss-share{--ms-bg:#34383e;--ms-surface:#424951;--ms-alt:#393e45
         const plan = preview.map(m => ({ ...m })); const cfg = { ...settings }; const message = selectedMessage();
         running = true; stopRequested = false;
         ui('settings').disabled = true; ui('refresh').disabled = true; ui('start').disabled = true;
-        ui('stop').hidden = false; ui('stop').disabled = false; ui('close').textContent = 'Fenster schließen';
+        ui('stop').disabled = false; ui('close').textContent = 'Fenster schließen';
         ui('progressBox').hidden = false; ui('log').replaceChildren(); ui('logCount').textContent = '(0)'; ui('state').textContent = 'Starte Freigabe …';
         toggleSettings(false);
         progress({ processed: 0, shared: 0, replies: 0, skipped: 0, errors: 0 }, plan.length);
@@ -466,7 +470,7 @@ body.dark #cpu99-lss-share{--ms-bg:#34383e;--ms-surface:#424951;--ms-alt:#393e45
             });
         } catch (error) { ui('state').textContent = `Angehalten – ${error.message}`; }
         finally {
-            running = false; ui('settings').disabled = false; ui('refresh').disabled = false; ui('close').textContent = 'Schließen'; ui('stop').hidden = true;
+            running = false; ui('settings').disabled = false; ui('refresh').disabled = false; ui('close').textContent = 'Schließen'; ui('stop').disabled = true;
             syncMini();
             refresh();
         }
