@@ -1,6 +1,16 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { normalizeSettings, selectMissions, replyBody, runBatch, MAX_MISSIONS, REQUEST_DELAY } = require('./LSS-Einsatzfreigabe.user.js');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { compileFunction } = require('node:vm');
+// A userscript is a classic script, not an ES module. Load it in its own
+// function scope with a CommonJS-style export object, in the same realm
+// as the tests (including Array and Error prototypes).
+const scriptPath = join(__dirname, 'LSS-Einsatzfreigabe.user.js');
+const scriptSource = readFileSync(scriptPath, 'utf8');
+const scriptModule = { exports: {} };
+compileFunction(scriptSource, ['module'], { filename: scriptPath })(scriptModule);
+const { normalizeSettings, selectMissions, replyBody, runBatch, MAX_MISSIONS, REQUEST_DELAY } = scriptModule.exports;
 const mission = (id, credits = 5000, status = 'red', extra = {}) => ({ id: String(id), name: `Mission ${id}`, credits, status, ...extra });
 const plan = [mission(1), mission(2), mission(3)];
 function fakeIO(overrides = {}) {
@@ -115,4 +125,11 @@ test('revalidates eligibility after request delay', async () => {
 });
 test('engine refuses oversized plan even if UI is bypassed', async () => {
     const f = fakeIO(); await assert.rejects(runBatch(Array.from({ length: 41 }, (_, i) => mission(i)), '', f.io), /Obergrenze/); assert.equal(f.calls.length, 0);
+});
+
+test('dialog flex layout is active only while open, with separately scrolling content and fixed header/footer', () => {
+    assert.match(scriptSource, /#cpu99-lss-share\[open\]\{display:flex;flex-direction:column\}/);
+    assert.match(scriptSource, /#cpu99-lss-share\{[^}]*max-height:90vh;overflow:hidden/);
+    assert.match(scriptSource, /#cpu99-lss-share \.ms-head,#cpu99-lss-share \.ms-foot\{[^}]*flex:0 0 auto/);
+    assert.match(scriptSource, /#cpu99-lss-share \.ms-body\{[^}]*min-height:0;[^}]*overflow:auto/);
 });
