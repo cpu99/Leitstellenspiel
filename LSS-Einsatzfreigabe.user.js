@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Einsatzfreigabe
 // @namespace    https://github.com/cpu99/Leitstellenspiel
-// @version      1.0.0-dev4
+// @version      1.0.0-dev5
 // @description  Gibt nach manueller Bestätigung bis zu 40 eigene Einsätze nach Creditwert frei, optional mit Rückmeldung.
 // @author       cpu99
 // @match        https://www.leitstellenspiel.de/
@@ -35,7 +35,6 @@
         return {
             credits: clampInt(raw.credits, MIN_CREDITS, Number.MAX_SAFE_INTEGER),
             limit: clampInt(raw.limit, 1, MAX_MISSIONS, MAX_MISSIONS),
-            status: ['all', 'red', 'yellow'].includes(raw.status) ? raw.status : 'all',
             templates,
             selected: clampInt(raw.selected, 0, templates.length - 1),
             reply: raw.reply !== false
@@ -45,7 +44,6 @@
         const unique = new Map();
         for (const m of entries) {
             if (m.shared || m.eligiblePanel === false || !/^\d+$/.test(m.id) || !Number.isFinite(m.credits) || m.credits < settings.credits || excluded.has(m.id)) continue;
-            if (settings.status !== 'all' && m.status !== settings.status) continue;
             if (!['red', 'yellow', 'unknown'].includes(m.status)) continue;
             if (!unique.has(m.id)) unique.set(m.id, m);
         }
@@ -260,13 +258,12 @@ body.dark #cpu99-lss-share{background:#303030;color:#eee;border-color:#666}body.
     dialog.id = 'cpu99-lss-share';
     dialog.setAttribute('aria-labelledby', 'cpu99-ms-title');
     dialog.innerHTML = `
-<header class="ms-head"><strong id="cpu99-ms-title" style="font-size:18px">LSS Einsatzfreigabe</strong><span class="ms-muted">v1.0.0-dev4</span></header>
+<header class="ms-head"><strong id="cpu99-ms-title" style="font-size:18px">LSS Einsatzfreigabe</strong><span class="ms-muted">v1.0.0-dev5</span></header>
 <div class="ms-body">
  <fieldset data-ui="settings"><legend style="font-size:16px;margin:0 0 8px">Einstellungen</legend>
   <div class="ms-grid">
    <label class="ms-field">Mindestcredits<input data-ui="credits" class="form-control" type="number" min="2500" step="1"></label>
    <label class="ms-field">Einsätze pro Durchlauf (max. 40)<input data-ui="limit" class="form-control" type="number" min="1" max="40" step="1"></label>
-   <label class="ms-field">Einsatzstatus<select data-ui="status" class="form-control"><option value="all">Alle geeigneten (nicht grün)</option><option value="red">Nur rot</option><option value="yellow">Nur gelb</option></select></label>
   </div>
   <div class="ms-muted" style="margin:7px 0">200 ms zwischen Aktionsrequests · keine automatische Fortsetzung</div>
   <label class="ms-line"><input data-ui="reply" type="checkbox"> Rückmeldung zum Einsatz schreiben</label>
@@ -275,7 +272,7 @@ body.dark #cpu99-lss-share{background:#303030;color:#eee;border-color:#666}body.
  </fieldset>
  <div class="ms-line"><strong>Vorschau – wertvollste Einsätze zuerst</strong><button type="button" class="btn btn-xs btn-default" data-ui="refresh">Aktualisieren</button></div>
  <div data-ui="summary" aria-live="polite"></div>
- <div class="ms-scroll"><table><thead><tr><th>Einsatz</th><th>Status</th><th class="ms-number">Ø Credits</th></tr></thead><tbody data-ui="rows"></tbody></table></div>
+ <div class="ms-scroll"><table><thead><tr><th>Einsatz</th><th class="ms-number">Ø Credits</th></tr></thead><tbody data-ui="rows"></tbody></table></div>
  <div class="ms-status" data-ui="progressBox" hidden><strong data-ui="state" aria-live="polite"></strong><progress data-ui="progress" value="0" max="1"></progress><div data-ui="counts"></div></div>
  <div><strong>Ereignisprotokoll</strong><ul class="ms-log" data-ui="log" aria-live="polite"></ul></div>
  <div class="ms-muted" data-ui="notice">Nur eigene, nicht freigegebene Einsätze. Unklare Freigaben werden nicht automatisch wiederholt. 40 ist eine technische Grenze, keine bestätigte Betreiberfreigabe.</div>
@@ -325,7 +322,7 @@ body.dark #cpu99-lss-share{background:#303030;color:#eee;border-color:#666}body.
     function showNotice(extra = '') { ui('notice').textContent = [baseNotice, storageWarning, extra].filter(Boolean).join(' · '); }
     function readControls() {
         settings = normalizeSettings({ ...settings, credits: ui('credits').value, limit: ui('limit').value,
-            status: ui('status').value, reply: ui('reply').checked });
+            reply: ui('reply').checked });
         ui('credits').value = settings.credits; ui('limit').value = settings.limit;
         saveSettings();
     }
@@ -362,9 +359,8 @@ body.dark #cpu99-lss-share{background:#303030;color:#eee;border-color:#666}body.
             for (const m of preview) {
                 const tr = document.createElement('tr');
                 const name = document.createElement('td'); name.textContent = m.name; name.title = `Einsatz #${m.id}`;
-                const status = document.createElement('td'); status.textContent = ({ red: 'Rot', yellow: 'Gelb', unknown: 'Unbekannt' })[m.status];
                 const credits = document.createElement('td'); credits.className = 'ms-number'; credits.textContent = format(m.credits);
-                tr.append(name, status, credits); ui('rows').append(tr);
+                tr.append(name, credits); ui('rows').append(tr);
             }
             refreshSummary();
             ui('start').disabled = !preview.length || !jq?.ajax || !token() || !navigator.locks?.request;
@@ -423,10 +419,10 @@ body.dark #cpu99-lss-share{background:#303030;color:#eee;border-color:#666}body.
         }
     }
     function renderSettings() {
-        ui('credits').value = settings.credits; ui('limit').value = settings.limit; ui('status').value = settings.status; ui('reply').checked = settings.reply;
+        ui('credits').value = settings.credits; ui('limit').value = settings.limit; ui('reply').checked = settings.reply;
         renderTemplates();
     }
-    for (const name of ['credits', 'limit', 'status', 'reply']) ui(name).addEventListener('change', () => { readControls(); if (name === 'reply') renderTemplates(); refresh(); });
+    for (const name of ['credits', 'limit', 'reply']) ui(name).addEventListener('change', () => { readControls(); if (name === 'reply') renderTemplates(); refresh(); });
     ui('add').addEventListener('click', () => { if (settings.templates.length >= MAX_TEMPLATES) return; settings.templates.push(''); saveSettings(); renderTemplates(); refresh(); });
     ui('refresh').addEventListener('click', () => { readControls(); refresh(); });
     ui('start').addEventListener('click', start);
