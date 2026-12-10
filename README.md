@@ -2,7 +2,7 @@
 
 Kostenlose, inoffizielle Userscripts für [Leitstellenspiel.de](https://www.leitstellenspiel.de/), insbesondere für Spieler mit großen Gebäude- und Fahrzeugbeständen.
 
-Seit Dashboard-Version **3.0.0** stehen zwei Dashboard-Varianten auf einer gemeinsamen Codebasis zur Verfügung. Zusätzlich gibt es den eigenständigen LSS Lehrgangserweiterungsfilter. Alle Scripts sind kostenlos.
+Seit Dashboard-Version **3.0.0** stehen zwei Dashboard-Varianten auf einer gemeinsamen Codebasis zur Verfügung. Zusätzlich gibt es die eigenständigen Scripts LSS Lehrgangserweiterungsfilter und LSS Einsatzfreigabe. Alle Scripts sind kostenlos.
 
 ## 📥 Installation
 
@@ -13,6 +13,7 @@ Voraussetzung ist eine Userscript-Erweiterung wie [Tampermonkey](https://www.tam
 | **LSS Statistik-Dashboard** | Auswertungen und Detailansichten ohne Änderungen am Spielstand | [Installieren](https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Statistik-Dashboard.user.js) |
 | **LSS Verwaltungs-Dashboard** | Alle Statistikfunktionen sowie Verwaltungsfunktionen | [Installieren](https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Verwaltungs-Dashboard.user.js) |
 | **LSS Lehrgangserweiterungsfilter** | Wachen in Schulen nach vorhandenen Erweiterungen filtern | [Installieren](https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Schulfilter.user.js) |
+| **LSS Einsatzfreigabe** | Eigene Einsätze nach durchschnittlichem Creditwert im Verband freigeben, optional mit Rückmeldung | [Installieren](https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Einsatzfreigabe.user.js) |
 
 ### Dashboards
 
@@ -41,6 +42,25 @@ Der Schulfilter berücksichtigt die nachträglich aufgebaute Wachenliste des Aus
 Wer die Entwicklungsversion aus dem bisherigen Branch installiert hat, sollte einmalig den neuen Installationslink verwenden. Automatische Updates nutzen danach den stabilen Pfad im Main-Branch. Bei einer Aktualisierung von Version 1.0.3 auf 1.0.4 kann der geänderte Scriptname je nach Userscript-Manager zu einer zweiten Installation führen. In diesem Fall die alte Version deaktivieren oder entfernen.
 
 Versionshistorie: [Schulfilter-Changelog](docs/schulfilter-changelog.md).
+
+### LSS Einsatzfreigabe
+
+Eigenständiges Userscript mit eigener Versionsnummer. Es kann unabhängig von beiden Dashboards verwendet werden.
+
+1. Installationslink öffnen, Installation bestätigen und das Spiel neu laden.
+2. In der Einsatzübersicht auf **Einsätze freigeben** klicken.
+3. Über **Einstellungen** Mindestcredits, Anzahl und optionale Rückmeldung festlegen.
+4. Die Vorschau prüfen und die ausgewählten Einsätze manuell freigeben.
+
+Es werden eigene, noch nicht geteilte und nicht grüne Einsätze nach durchschnittlichem Creditwert absteigend ausgewählt. Die Einsatzliste wird erst bei Verwendung des Scripts aus dem vorhandenen HTML gelesen; hierfür sind keine zusätzlichen API-Abfragen erforderlich. Bis zu zehn Nachrichtenvorlagen können lokal gespeichert werden.
+
+Die Freigabe erfolgt sequenziell mit mindestens 200 ms Pause nach einem Aktionsrequest und einer festen technischen Obergrenze von 40 Einsätzen pro manuell gestartetem Durchlauf. Kleinere Durchläufe sind einstellbar. Diese Obergrenze ist **keine ausdrücklich vom Betreiber bestätigte Freigabegrenze**. Bitte die geltenden Skriptrichtlinien beachten, nur kleine Mengen während aktiver Spielteilnahme freigeben und die Begrenzung nicht durch Serien von Durchläufen zur massenhaften Freigabe umgehen. Es gibt keine automatische Fortsetzung.
+
+Ein manueller Abbruch beendet zuerst den laufenden Einsatz einschließlich der gewünschten Rückmeldung, sofern kein Fehler auftritt. Unklare Freigaben und Requestfehler stoppen den Durchlauf ohne automatische Wiederholung. Rückmeldungen werden anhand des HTTP-Erfolgs bewertet; dies ist keine unabhängige Bestätigung des gespeicherten Inhalts. Das Fenster kann während des Durchlaufs geschlossen werden; beim Tabwechsel läuft der manuell gestartete Durchlauf weiter. Die Spielseite muss geöffnet bleiben.
+
+Die Entwicklungsversion einmalig über den stabilen Installationslink aktualisieren; danach sind Update- und Download-URL auf den Main-Branch gerichtet.
+
+Versionshistorie: [Einsatzfreigabe-Changelog](docs/einsatzfreigabe-changelog.md).
 
 ## ✨ Funktionsumfang der Dashboards
 
@@ -108,7 +128,7 @@ Spieldaten werden im Browser verarbeitet. Verwaltungsvorgaben können lokal im U
 
 ## 🛠️ Entwicklung
 
-Die installierbaren Dashboard-Userscripts werden aus den Modulen unter `src/` erzeugt. Der Schulfilter wird unabhängig davon als eigenständige Quelldatei unter `userscripts/LSS-Schulfilter.user.js` gepflegt und durch eigene Tests im gemeinsamen Testlauf überprüft. Für die Entwicklung werden Node.js und npm benötigt (die CI verwendet Node.js 24).
+Die installierbaren Dashboard-Userscripts werden aus den Modulen unter `src/` erzeugt. Der Schulfilter und die Einsatzfreigabe werden unabhängig davon als eigenständige Quelldateien unter `userscripts/` gepflegt und durch eigene Tests im gemeinsamen Testlauf überprüft. Für die Entwicklung werden Node.js und npm benötigt (die CI verwendet Node.js 24).
 
 ```sh
 npm ci
@@ -122,7 +142,7 @@ Die wichtigsten Voreinstellungen befinden sich in `src/core/config.js`: `MIN_CHA
 
 GitHub Actions führt die automatisierten Tests und Entwicklungsbuilds aus; eine automatische Veröffentlichung ist nicht eingerichtet. Ein synthetischer Performance-Test kann mit `node scripts/benchmark.mjs` ausgeführt werden.
 
-Änderungen zu den Dashboards: [CHANGELOG.md](CHANGELOG.md). Änderungen zum Schulfilter: [Schulfilter-Changelog](docs/schulfilter-changelog.md).
+Änderungen zu den Dashboards: [CHANGELOG.md](CHANGELOG.md). Änderungen zum Schulfilter: [Schulfilter-Changelog](docs/schulfilter-changelog.md). Änderungen zur Einsatzfreigabe: [Einsatzfreigabe-Changelog](docs/einsatzfreigabe-changelog.md).
 
 ## 🤖 Entwicklung mit KI
 
