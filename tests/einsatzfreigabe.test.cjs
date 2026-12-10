@@ -6,7 +6,7 @@ const { compileFunction } = require('node:vm');
 // A userscript is a classic script, not an ES module. Load it in its own
 // function scope with a CommonJS-style export object, in the same realm
 // as the tests (including Array and Error prototypes).
-const scriptPath = join(__dirname, 'userscripts', 'LSS-Einsatzfreigabe.user.js');
+const scriptPath = join(__dirname, '..', 'userscripts', 'LSS-Einsatzfreigabe.user.js');
 const scriptSource = readFileSync(scriptPath, 'utf8');
 const scriptModule = { exports: {} };
 compileFunction(scriptSource, ['module'], { filename: scriptPath })(scriptModule);
