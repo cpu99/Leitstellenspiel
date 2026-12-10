@@ -6,7 +6,7 @@ const { compileFunction } = require('node:vm');
 // A userscript is a classic script, not an ES module. Load it in its own
 // function scope with a CommonJS-style export object, in the same realm
 // as the tests (including Array and Error prototypes).
-const scriptPath = join(__dirname, 'LSS-Einsatzfreigabe.user.js');
+const scriptPath = join(__dirname, 'userscripts', 'LSS-Einsatzfreigabe.user.js');
 const scriptSource = readFileSync(scriptPath, 'utf8');
 const scriptModule = { exports: {} };
 compileFunction(scriptSource, ['module'], { filename: scriptPath })(scriptModule);
@@ -141,4 +141,14 @@ test('dialog flex layout is active only while open, with separately scrolling co
     assert.match(scriptSource, /#cpu99-lss-share\{[^}]*max-height:90vh;overflow:hidden/);
     assert.match(scriptSource, /#cpu99-lss-share \.ms-head,#cpu99-lss-share \.ms-foot\{[^}]*flex:0 0 auto/);
     assert.match(scriptSource, /#cpu99-lss-share \.ms-body\{[^}]*min-height:0;[^}]*overflow:auto/);
+});
+
+test('stable release metadata and permanent distribution path', () => {
+    assert.match(scriptSource, /^\/\/ @version\s+1\.0\.0\s*$/m);
+    assert.ok(scriptSource.includes('// @license      MIT'));
+    assert.ok(scriptSource.includes('// @author       cpu99 x ChatGPT'));
+    assert.ok(scriptSource.includes('// @updateURL    https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Einsatzfreigabe.user.js'));
+    assert.ok(scriptSource.includes('// @downloadURL  https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Einsatzfreigabe.user.js'));
+    assert.ok(scriptSource.includes('HINWEISE & HAFTUNGSAUSSCHLUSS'));
+    assert.ok(scriptSource.includes('MIT License'));
 });
