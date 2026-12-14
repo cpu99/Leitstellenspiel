@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const path=require('node:path');
-const ctx={module:{exports:{}}};
+const ctx={module:{exports:{}},URL};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../userscripts/LSS-Wachenansicht.user.js'),'utf8'),ctx);
 const m=ctx.module.exports;
 test('missing numbers are not zero; target above 300 is valid',()=>{
@@ -46,4 +46,29 @@ test('multi-trained person counted once per qualification; courses separate',()=
         {keys:['a'],labels:['A'],bound:'vehicle',course:null}]);
     assert.equal(s.trained.get('a'),2);assert.equal(s.trained.get('b'),1);
     assert.equal(s.learning.get('C'),1);assert.equal(s.unbound,1);assert.equal(s.names.get('a'),'A');
+});
+
+test('school lookup follows V2 pages and returns only schools',async()=>{
+    const seen=[];
+    const pages=[{result:[{id:1,building_type:0},{id:2,caption:'Schule A',building_type:1}],paging:{count_total:3,next_page:'/api/v2/buildings?after=2&limit=2'}},{result:[{id:3,building_type:8,caption:'Schule B'}],paging:{count_total:3}}];
+    const schools=await m.readSchools(async url=>{seen.push(url);return pages.shift();},'https://www.leitstellenspiel.de',()=>{},2);
+    assert.deepEqual(seen,['/api/v2/buildings?limit=2','/api/v2/buildings?after=2&limit=2']);
+    assert.equal(schools.length,2);assert.equal(schools[0].id,'2');
+});
+test('school lookup rejects foreign links, duplicate IDs and incomplete inventory',async()=>{
+    const origin='https://www.leitstellenspiel.de';
+    await assert.rejects(m.readSchools(async()=>({result:[{id:1}],paging:{next_page:'https://example.org/api/v2/buildings'}}),origin),/Seitenverweis/);
+    await assert.rejects(m.readSchools(async()=>({result:[{id:1},{id:1}],paging:{}}),origin),/doppelte/);
+    await assert.rejects(m.readSchools(async()=>({result:[{id:1}],paging:{count_total:3}}),origin),/unvollständig/);
+});
+test('mount before native vehicle tabs rather than next to flex heading',()=>{
+    const link={textContent:'Fahrzeuge',getAttribute:()=> '#fahrzeuge'};
+    const nav={querySelectorAll:()=>[link]},heading={};
+    const doc={querySelectorAll:s=>s==='.nav-tabs'?[nav]:[],querySelector:()=>null};
+    const mount=m.findPanelMount(doc,heading,false);assert.equal(mount.node,nav);assert.equal(mount.before,true);
+});
+test('replace plain crew number without duplicating text or overwriting controls',()=>{
+    const n={nodeType:3,textContent:' 2 '};
+    assert.equal(m.crewTextNode({childNodes:[n,{nodeType:1,textContent:'Other script'}]}),n);
+    assert.equal(m.crewTextNode({childNodes:[{nodeType:3,textContent:'2 / 3'}]}),null);
 });

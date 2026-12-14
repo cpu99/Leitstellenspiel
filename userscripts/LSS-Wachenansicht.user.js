@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Erweiterte Wachenansicht
 // @license      MIT
-// @version      1.0.0-dev.1
+// @version      1.0.0-dev.2
 // @author       cpu99 x ChatGPT
 // @description  Kompakte Fahrzeug-, Personal-, Ausbildungs- und Erweiterungsübersicht für einzelne Wachen.
 // @namespace    cpu99
@@ -115,8 +115,58 @@
         }
         return {trained,learning,names,combinations,unbound,untrained,inClass};
     }
+    async function readSchools(read, origin, progress=()=>{}, limit=2000) {
+        let url='/api/v2/buildings?limit='+limit, total=null, count=0;
+        const seen=new Set(), pages=new Set(), schools=[];
+        while(url){
+            if(pages.size>=10000||pages.has(url))throw Error('Wiederholte oder zu viele API-Seiten');
+            pages.add(url);progress(pages.size,count,total);
+            const payload=await read(url), list=Array.isArray(payload)?payload:payload?.result;
+            if(!Array.isArray(list))throw Error('Unerwartetes Gebäude-API-Format');
+            const paging=payload.paging??payload.pagination??{};
+            if(paging.count_total!=null){
+                const n=int(paging.count_total);
+                if(n===null||(total!==null&&total!==n))throw Error('Gebäudebestand hat sich geändert');
+                total=n;
+            }
+            for(const x of list){
+                const key=String(x?.id??'');
+                if(!/^[1-9]\d*$/.test(key)||seen.has(key))throw Error('Ungültige oder doppelte Gebäude-ID');
+                seen.add(key);count++;
+                if(schoolTypes.has(Number(x.building_type)))schools.push({id:key,caption:norm(x.caption),building_type:Number(x.building_type),leitstelle_building_id:x.leitstelle_building_id??null});
+            }
+            const next=paging.next_page;
+            if(next){
+                if(typeof next!=='string'||!list.length)throw Error('Ungültige API-Folgeseite');
+                const u=new URL(next,origin);
+                if(u.origin!==origin||!/^\/api\/v2\/buildings(?:\.json)?$/.test(u.pathname))throw Error('Ungültiger API-Seitenverweis');
+                url=u.pathname+u.search;
+            }else{
+                url=null;
+                if(total===null&&list.length>=limit)throw Error('Vollständigkeit der Gebäudeliste nicht prüfbar');
+            }
+            if(total!==null&&(count>total||(!url&&count!==total)))throw Error('Gebäudeliste unvollständig');
+        }
+        progress(pages.size,count,total);
+        return schools;
+    }
+    function findPanelMount(doc,heading,isPersonnel){
+        if(!isPersonnel){
+            const nav=[...doc.querySelectorAll('.nav-tabs')].find(n=>
+                [...n.querySelectorAll('a[href]')].some(a=>/#(?:ausbauten|fahrzeuge)(?:$|[-_])/i.test(a.getAttribute('href')??'')||/^(Fahrzeuge|Erweiterungen)$/.test(norm(a.textContent))));
+            if(nav)return {node:nav,before:true};
+        }
+        const table=doc.querySelector(isPersonnel?'#personal_table':'#vehicle_table');
+        if(table)return {node:table.closest('.table-responsive')??table,before:true};
+        const info=[...doc.querySelectorAll('dl')].find(dl=>[...dl.querySelectorAll('dt')].some(dt=>/^(Personal|Stufe|Einsatzbereitschaft|Fahrzeuge)\s*:/i.test(norm(dt.textContent))));
+        return info?{node:info,before:false}:{node:heading.parentElement??heading,before:false};
+    }
+    function crewTextNode(cell){
+        const nodes=[...cell.childNodes].filter(n=>n.nodeType===3&&norm(n.textContent));
+        return nodes.length===1&&/^\d+$/.test(norm(nodes[0].textContent))?nodes[0]:null;
+    }
     if(typeof module==='object'&&module.exports){
-        module.exports={int,group,category,phase,countdown,timestamp,extState,levelCosts,capacity,demand,summarizePeople};return;
+        module.exports={int,group,category,phase,countdown,timestamp,extState,levelCosts,capacity,demand,summarizePeople,readSchools,findPanelMount,crewTextNode};return;
     }
     const match=location.pathname.match(/^\/buildings\/([1-9]\d*)(\/personals)?\/?$/);
     if(!match||document.getElementById('lss-wa-panel'))return;
@@ -137,34 +187,53 @@
     const button=(label,fn,cls='btn-default')=>{const n=el('button','btn btn-xs '+cls,label);n.type='button';n.addEventListener('click',fn);return n;};
     const anchor=(label,href)=>{const n=el('a','btn btn-default btn-xs',label);n.href=href;return n;};
     const style=el('style');style.textContent=
-        '#lss-wa-panel{margin:10px 0 14px;border:1px solid rgba(128,128,128,.45);border-radius:4px;padding:9px 12px;color:inherit;background:transparent}'+
-        '#lss-wa-panel .wa-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:5px 0}'+
-        '#lss-wa-panel .wa-heading{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap}'+
-        '#lss-wa-panel .wa-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:7px;margin:6px 0}'+
-        '#lss-wa-panel .wa-kpi{padding:5px 8px;border:1px solid rgba(128,128,128,.3);border-radius:4px;min-width:0}'+
-        '#lss-wa-panel .wa-kpi b{display:block;font-size:16px}'+
-        '#lss-wa-panel details{border-top:1px solid rgba(128,128,128,.3);padding:5px 0}'+
-        '#lss-wa-panel summary{cursor:pointer;font-weight:600}'+
-        '#lss-wa-panel table{width:100%;margin:4px 0;font-size:12px}'+
-        '#lss-wa-panel td,#lss-wa-panel th{padding:3px 5px;vertical-align:middle;border-bottom:1px solid rgba(128,128,128,.2)}'+
-        '#lss-wa-panel .wa-scroll{max-height:230px;overflow:auto}'+
-        '#lss-wa-panel .wa-muted{opacity:.8;font-size:12px}'+
-        '#lss-wa-panel .wa-status{font-size:12px;overflow-wrap:anywhere}'+
-        '#lss-wa-panel .wa-num{text-align:right;font-variant-numeric:tabular-nums}'+
+        '#lss-wa-panel{display:block;box-sizing:border-box;clear:both;width:100%;min-width:0;margin:12px 0;padding:0;border:1px solid rgba(128,128,128,.5);border-radius:4px;color:inherit;background:transparent}'+
+        '#lss-wa-panel .wa-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px}'+
+        '#lss-wa-panel .wa-title{font-size:13px;font-weight:600;white-space:nowrap}'+
+        '#lss-wa-panel .wa-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:5px 0}'+
+        '#lss-wa-panel .wa-recruit{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.35)}'+
+        '#lss-wa-panel .wa-recruit:empty{display:none}'+
+        '#lss-wa-panel .wa-nav{display:flex;align-items:center;gap:5px;flex-wrap:wrap}'+
+        '#lss-wa-panel .wa-nav .btn{font-size:12px;padding:5px 10px;line-height:1.35}'+
+        '#lss-wa-panel .wa-nav .wa-selected{background:#bd2529!important;color:#fff!important;border-color:#a51e22!important}'+
+        '#lss-wa-panel .wa-content{padding:10px 12px;border-top:1px solid rgba(128,128,128,.35);min-width:0}'+
+        '#lss-wa-panel [hidden]{display:none!important}'+
+        '#lss-wa-panel table{width:100%;margin:4px 0;font-size:13px}'+
+        '#lss-wa-panel td,#lss-wa-panel th{padding:6px 8px;vertical-align:middle;border-bottom:1px solid rgba(128,128,128,.2)}'+
+        '#lss-wa-panel th{background:rgba(128,128,128,.12)}'+
+        '#lss-wa-panel .wa-scroll{max-height:300px;overflow:auto}'+
+        '#lss-wa-panel .wa-muted{opacity:.85;font-size:12px}'+
+        '#lss-wa-panel .wa-status{padding:6px 10px;border-top:1px solid rgba(128,128,128,.35);font-size:12px;overflow-wrap:anywhere}'+
         '#lss-wa-panel .wa-red{color:#d9534f}#lss-wa-panel .wa-green{color:#5cb85c}'+
-        '#lss-wa-panel input[type=number]{width:85px;height:24px;padding:2px 6px}'+
-        '.lss-wa-vehicle-action{margin-left:5px;white-space:nowrap}';
+        '#lss-wa-panel input[type=number]{width:90px;height:30px;padding:3px 6px}'+
+        '#lss-wa-panel .wa-recruit .btn{font-size:12px;padding:5px 9px;line-height:1.35}'+
+        '.lss-wa-vehicle-action{display:inline-flex;align-items:center;gap:8px;margin-left:10px;white-space:nowrap;vertical-align:middle}'+
+        '#vehicle_table .lss-wa-assign{min-width:108px;padding:5px 12px;font-size:12px;line-height:1.45;text-align:center;white-space:nowrap}'+
+        '#vehicle_table .lss-wa-crew{font-variant-numeric:tabular-nums;white-space:nowrap}';
     document.head.append(style);
     const panel=el('section');panel.id='lss-wa-panel';
-    const top=el('div','wa-heading'), title=el('strong',null,'Erweiterte Wachenansicht');
-    const status=el('div','wa-status','Wachendaten werden geladen …');
-    const grid=el('div','wa-grid'), recruit=el('div','wa-row');
-    top.append(title,el('span','wa-muted','1.0.0-dev.1'));panel.append(top,status,grid,recruit);
-    function detail(name){const d=el('details'),s=el('summary',null,name),body=el('div');d.append(s,body);panel.append(d);return {d,s,body};}
+    const recruit=el('div','wa-recruit'),top=el('div','wa-toolbar'),nav=el('div','wa-nav'),title=el('strong','wa-title','Erweiterte Wachenansicht');
+    const status=el('div','wa-status','Wachendaten werden geladen …');status.setAttribute('role','status');
+    top.append(title,nav);panel.append(recruit,top,status);
+    const sections=[];let activeSection=null;
+    function openSection(section){
+        activeSection=activeSection===section?null:section;
+        for(const entry of sections){
+            const active=entry===activeSection;
+            entry.d.hidden=!active;entry.s.classList.toggle('wa-selected',active);entry.s.setAttribute('aria-expanded',String(active));
+        }
+    }
+    function detail(name){
+        const d=el('div','wa-content'),s=button(name,()=>openSection(section)),body=el('div');
+        const section={d,s,body};d.hidden=true;d.append(body);s.setAttribute('aria-expanded','false');
+        d.id='lss-wa-section-'+sections.length;s.setAttribute('aria-controls',d.id);
+        sections.push(section);nav.append(s);panel.append(d);return section;
+    }
     const ext=detail('Erweiterungen'),fleet=detail('Fahrzeugbestand'),education=detail('Ausbildungen & Ausbildungsbedarf'),cost=detail('Ausbaukosten'),schools=detail('Schulen / Lehrgänge');
-    const diag=detail('Diagnose');
-    heading.after(panel);
-    const report=(msg,error=false)=>{status.textContent=msg;status.classList.toggle('wa-red',error);};
+    const diag=detail('Diagnose');diag.s.title='Version 1.0.0-dev.2 · Ladezeiten';
+    const mount=findPanelMount(document,heading,isPersonnel);
+    if(mount.before)mount.node.before(panel);else mount.node.after(panel);
+    const report=(msg,error=false)=>{status.textContent=msg;status.hidden=!error&&/^(Übersicht geladen\.|Wachendaten geladen\.)$/.test(msg);status.classList.toggle('wa-red',error);};
     const times=new Map();const timed=(key,t)=>{times.set(key,t);diag.body.textContent=[...times].map(([k,v])=>k+': '+Math.round(v)+' ms').join(' · ');};
     const clocks=new Map();let ticker=null;
     function bindClock(target,source,end){
@@ -180,7 +249,6 @@
         }
         if(!clocks.size&&ticker){clearInterval(ticker);ticker=null;}
     }
-    function kpi(label,value,sub='',bad=false){const n=el('div','wa-kpi'),b=el('b',bad?'wa-red':'',value);n.append(el('span','wa-muted',label),b,el('span','wa-muted',sub));grid.append(n);}
     function renderTable(container,headers,rows){
         container.replaceChildren();
         const wrap=el('div','wa-scroll'),t=el('table','table-condensed'),head=el('thead'),hr=el('tr');
@@ -234,7 +302,7 @@
                 const token=document.querySelector('meta[name="csrf-token"]')?.content;if(!token)throw Error('CSRF-Token fehlt');
                 await request('/buildings/'+id+'?personal_count_target_only=1',{method:'POST',headers:{'X-CSRF-Token':token,'X-Requested-With':'XMLHttpRequest'},
                     body:new URLSearchParams({_method:'put',authenticity_token:token,'building[personal_count_target]':String(n)})},'none');
-                b=await readBuilding();if(int(b.personal_count_target)!==n)throw Error('Personalziel nicht bestätigt');renderKpis();renderRecruit();
+                b=await readBuilding();if(int(b.personal_count_target)!==n)throw Error('Personalziel nicht bestätigt');renderRecruit();
             });
         },'btn-success');
         recruit.append(el('span',null,'Personalziel:'),input,save);
@@ -251,34 +319,13 @@
             await request('/buildings/'+id+'/hire_do/'+mode,{},'none');
             b=await readBuilding();
             if(mode==='0'?phase(b)!=='off':mode==='automatic'?phase(b)!=='auto':phase(b)!=='manual'||int(b.hiring_phase)!==Number(mode))throw Error('Werbephase nicht bestätigt');
-            renderRecruit();renderKpis();
+            renderRecruit();
         });
         if(p==='off'){
             for(const n of [1,2,3])recruit.append(actionButton(n+(n===1?' Tag':' Tage'),()=>hire(String(n))));
             if(window.user_premium===true)recruit.append(actionButton('Automatisch',()=>hire('automatic')));
         }else if(p==='manual'||p==='auto')recruit.append(actionButton('Werbung abbrechen',()=>hire('0'),'btn-danger'));
-        recruit.append(anchor('Personal','/buildings/'+id+'/personals'));
-    }
-    function slotInfo(){
-        for(const dd of document.querySelectorAll('dl dd')){
-            const m=norm(dd.textContent).match(/(\d[\d.]*)\s+von\s+maximal\s+(\d[\d.]*)/i);
-            if(m)return [Number(m[1].replace(/\./g,'')),Number(m[2].replace(/\./g,''))];
-        }
-        return null;
-    }
-    function renderKpis(){
-        grid.replaceChildren();
-        const current=int(b?.personal_count),target=int(b?.personal_count_target);
-        if(types.has(Number(b?.building_type)))kpi('Personalbestand',fmt(current)+' / '+fmt(target),current!==null&&target!==null?(current<target?fmt(target-current)+' fehlen':'Soll erreicht'):'Daten unvollständig',current!==null&&target!==null&&current<target);
-        const slots=slotInfo();if(slots)kpi('Fahrzeugstellplätze',fmt(slots[0])+' / '+fmt(slots[1]),fmt(Math.max(0,slots[1]-slots[0]))+' frei');
-        if(vehicles){
-            const crew=vehicles.map(v=>[int(v.assigned_personnel_count),capacity(v,vm?.[v.vehicle_type])]);
-            const relevant=crew.filter(x=>x[1]!==0);
-            const complete=relevant.every(x=>x[0]!==null&&x[1]!==null);
-            const actual=relevant.reduce((s,x)=>s+(x[0]??0),0),max=relevant.reduce((s,x)=>s+(x[1]??0),0);
-            kpi('Fahrzeugbesatzung',complete?fmt(actual)+' / '+fmt(max):'–',complete?fmt(relevant.reduce((s,x)=>s+Math.max(0,x[1]-x[0]),0))+' offene Plätze':'Besatzungsdaten unvollständig');
-            kpi('Fahrzeuge',fmt(vehicles.length),'Bestand laut Wachen-API');
-        }
+        if(!document.querySelector('a[href="/buildings/'+id+'/personals"]'))recruit.append(anchor('Personal','/buildings/'+id+'/personals'));
     }
     function nativeExtRows(){
         return [...document.querySelectorAll('#ausbauten table tbody tr')].map(row=>{
@@ -291,8 +338,8 @@
     function renderExtensions(){
         const raw=Array.isArray(b?.extensions)?b.extensions:null;
         const native=nativeExtRows();
-        if(!raw&&!native.length){ext.d.hidden=true;return;}
-        ext.d.hidden=false;
+        if(!raw&&!native.length){ext.s.hidden=true;return;}
+        ext.s.hidden=false;
         const entries=raw??[], rows=[], by=group(entries,e=>norm(e.caption)||'Unbekannte Erweiterung');
         const catalog=bm?.[category(b)]?.extensions;
         const names=new Set([...by.keys(),...native.map(x=>x.name),...(Array.isArray(catalog)?catalog.map(x=>norm(x?.caption)).filter(Boolean):[])]);
@@ -329,7 +376,7 @@
         tick();
     }
     function renderFleet(){
-        if(!vehicles){fleet.body.textContent='Fahrzeugdaten nicht verfügbar.';return;}
+        if(!vehicles){if(!fleet.body.textContent)fleet.body.textContent='Fahrzeugdaten nicht verfügbar.';return;}
         const rows=[];
         for(const [type,items] of group(vehicles,v=>String(v.vehicle_type))){
             const m=vm?.[type],crew=items.map(v=>[int(v.assigned_personnel_count),capacity(v,m)]);
@@ -339,12 +386,17 @@
             rows.push([m?.caption??'Typ '+type,items.length,valid?fmt(total)+' / '+fmt(max):'–',states]);
         }
         rows.sort((a,b)=>a[0].localeCompare(b[0],'de'));
-        renderTable(fleet.body,['Fahrzeugtyp','Anzahl','Besatzung','FMS'],rows);
+        const relevant=vehicles.map(v=>[int(v.assigned_personnel_count),capacity(v,vm?.[v.vehicle_type])]).filter(x=>x[1]!==0);
+        const complete=relevant.every(x=>x[0]!==null&&x[1]!==null);
+        const total=relevant.reduce((n,x)=>n+(x[0]??0),0),max=relevant.reduce((n,x)=>n+(x[1]??0),0);
+        const wrapper=el('div');renderTable(wrapper,['Fahrzeugtyp','Anzahl','Besatzung','FMS'],rows);
+        fleet.body.replaceChildren(el('div','wa-muted',complete?'Besatzung gesamt: '+fmt(total)+' / '+fmt(max)+' · '+fmt(relevant.reduce((n,x)=>n+Math.max(0,x[1]-x[0]),0))+' offene Plätze':'Besatzungsdaten teilweise unvollständig'),wrapper);
         fleet.s.textContent='Fahrzeugbestand ('+vehicles.length+')';
     }
     function augmentVehicles(){
         if(!table||!vehicles||!ownedHint)return;
         const map=new Map(vehicles.map(v=>[String(v.id),v]));
+        let changedCrew=false;
         for(const row of table.querySelectorAll('tbody tr')){
             const a=[...row.querySelectorAll('a[href]')].find(a=>/^\/vehicles\/[1-9]\d*$/.test(linkPath(a)??''));
             if(!a)continue;const vid=linkPath(a).split('/').pop(),v=map.get(vid);
@@ -352,8 +404,14 @@
             const max=capacity(v,vm?.[v.vehicle_type]),actual=int(v.assigned_personnel_count);
             const cell=row.cells[row.cells.length-1];
             if(cell&&max!==0){
-                const holder=el('span','lss-wa-vehicle-action');
-                holder.append(el('span','wa-muted',' '+fmt(actual)+' / '+fmt(max)+' '),anchor('Zuweisen','/vehicles/'+vid+'/zuweisung'));cell.append(holder);
+                const native=crewTextNode(cell);
+                if(native&&actual!==null&&max!==null){
+                    const value=el('span','lss-wa-crew',fmt(actual)+' / '+fmt(max));value.title='Zugewiesenes Personal laut API / maximale Besatzung';
+                    native.replaceWith(value);changedCrew=true;
+                }
+                const holder=el('span','lss-wa-vehicle-action'),assign=anchor('Personal zuweisen','/vehicles/'+vid+'/zuweisung');
+                assign.classList.remove('btn-xs');assign.classList.add('btn-sm','lss-wa-assign');
+                holder.append(assign);cell.append(holder);
             }
             const fms=row.querySelector('.building_list_fms_2, .building_list_fms_6');
             if(!fms)continue;
@@ -369,6 +427,10 @@
                 location.reload();
             }));
             toggle.classList.add('lss-wa-vehicle-action');fms.after(toggle);
+        }
+        if(changedCrew){
+            const th=[...table.querySelectorAll('thead th')].find(x=>/^Besatzung\s*\(Maximal\)$/i.test(norm(x.textContent)));
+            if(th){const text=[...th.childNodes].find(n=>n.nodeType===3&&/Besatzung/.test(n.textContent));if(text)text.textContent='Besatzung (Aktuell / Maximal)';}
         }
     }
     function renderCosts(){
@@ -435,30 +497,40 @@
         }catch(e){education.body.textContent=e.message;education.body.append(button('Erneut laden',loadPeople));}
     }
     let schoolLoading=false;
+    const schoolCacheKey=/^[1-9]\d*$/.test(String(window.user_id??''))?'lss-wa-schools-v2:'+window.user_id:null;
     async function loadSchools(){
         if(schoolLoading)return;schoolLoading=true;schools.body.textContent='Eigene Schulen werden gesucht …';
         try{
-            // Bewusst nur auf Klick: bei großen Accounts kann dieser Abruf teuer sein.
-            const result=await request('/api/buildings'),list=Array.isArray(result)?result:result.result;
-            if(!Array.isArray(list))throw Error('Schulliste nicht verfügbar');
-            const selected=list.filter(x=>schoolTypes.has(Number(x.building_type))&&/^[1-9]\d*$/.test(String(x.id)));
+            const t=performance.now();let selected=null;
+            if(schoolCacheKey)try{
+                const c=JSON.parse(sessionStorage.getItem(schoolCacheKey));
+                if(c&&Date.now()>=c.at&&Date.now()-c.at<900000&&Array.isArray(c.schools)&&c.schools.every(x=>/^[1-9]\d*$/.test(String(x.id))&&schoolTypes.has(Number(x.building_type))))selected=c.schools;
+            }catch{}
+            if(!selected){
+                selected=await readSchools(url=>request(url),origin,(page,count,total)=>{
+                    schools.body.textContent='Schulen suchen · Seite '+page+' · '+fmt(count)+(total===null?'':' / '+fmt(total))+' Gebäude geprüft …';
+                });
+                if(schoolCacheKey)try{sessionStorage.setItem(schoolCacheKey,JSON.stringify({at:Date.now(),schools:selected}));}catch{}
+            }
+            timed('Schulsuche gesamt',performance.now()-t);
             selected.sort((x,y)=>Number(String(y.leitstelle_building_id)===String(b.leitstelle_building_id))-Number(String(x.leitstelle_building_id)===String(b.leitstelle_building_id))||norm(x.caption).localeCompare(norm(y.caption),'de'));
             const rows=selected.map(x=>[norm(x.caption),anchor('Lehrgänge öffnen','/buildings/'+x.id)]);
             renderTable(schools.body,['Eigene Schule',''],rows);
+            schools.body.append(button('Schulliste aktualisieren',()=>{if(schoolCacheKey)try{sessionStorage.removeItem(schoolCacheKey);}catch{}void loadSchools();}));
             if(!rows.length)schools.body.append(el('div','wa-muted','Keine eigenen Schulen gefunden.'));
         }catch(e){schools.body.textContent=e.message;schools.body.append(button('Schulen erneut suchen',loadSchools));}
         finally{schoolLoading=false;}
     }
     education.body.append(button('Personal & Ausbildungsbedarf laden',loadPeople));
-    schools.body.append(button('Eigene Schulen suchen',loadSchools),el('div','wa-muted','Nur auf Klick; kann bei großen Accounts länger dauern. Öffnet die Schule, startet keinen Lehrgang.'));
+    schools.body.append(button('Eigene Schulen suchen',loadSchools),el('div','wa-muted','Nur auf Klick; Gebäudeliste in Seiten zu 2.000. Öffnet die Schule, startet keinen Lehrgang.'));
     async function init(){
         try{
             b=await readBuilding();
             if(!types.has(Number(b.building_type))&&Number(b.building_type)!==14){panel.remove();return;}
             if(!isPersonnel&&!ownedHint&&Number(b.building_type)!==14){panel.remove();return;}
-            renderKpis();renderRecruit();renderExtensions();report('Wachendaten geladen.');
-            if(Number(b.building_type)===14){recruit.hidden=true;education.d.hidden=true;cost.d.hidden=true;schools.d.hidden=true;}
-            if(isPersonnel){education.d.open=true;void loadPeople();}
+            renderRecruit();renderExtensions();report('Wachendaten geladen.');
+            if(Number(b.building_type)===14){recruit.hidden=true;education.s.hidden=true;cost.s.hidden=true;schools.s.hidden=true;}
+            if(isPersonnel){openSection(education);void loadPeople();}
             // Ein Wachenabruf, keine globale Fahrzeugliste. Metadaten parallel.
             const vPromise=request('/api/v2/buildings/'+id+'/vehicles').then(data=>{
                 const list=Array.isArray(data)?data:data.result;
@@ -472,7 +544,7 @@
             const mp=metadata('vehicles').then(x=>vm=x).catch(()=>{});
             const bp=metadata('buildings').then(x=>{bm=x;renderExtensions();renderCosts();}).catch(()=>renderCosts());
             await Promise.allSettled([vPromise,mp,bp]);
-            renderKpis();renderFleet();augmentVehicles();if(people)renderEducation();
+            renderFleet();augmentVehicles();if(people)renderEducation();
             timed('Grundansicht vollständig',performance.now()-start);
             report(vehicles&&vm&&bm?'Übersicht geladen.':'Übersicht teilweise geladen – fehlende Daten werden nicht geschätzt.',!(vehicles&&vm&&bm));
         }catch(e){report('Keine bestätigten Wachendaten: '+e.message,true);}

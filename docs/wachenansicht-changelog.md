@@ -1,4 +1,14 @@
-# LSS Erweiterte Wachenansicht – 1.0.0-dev.1
+# LSS Erweiterte Wachenansicht
+
+## 1.0.0-dev.2
+
+- Kompakte horizontale Funktionsleiste vor den nativen Wachen-Tabs statt neben der Überschrift; jeweils ein Detailbereich, standardmäßig geschlossen.
+- Doppelte Personal-Soll-Ist- und Stellplatz-Kennzahlen entfernt. Besatzungsübersicht im Fahrzeugbestand.
+- Größerer, ausgeschriebener Personalzuweisungsbutton; native einzelne Besatzungszahl wird bei eindeutiger Zuordnung ersetzt, nicht verdoppelt.
+- Schulsuche über paginierte V2-API mit 2.000 Gebäuden je Seite, Fortschritt, Vollständigkeitsprüfung und 15 Minuten Cache bei bestätigter Benutzer-ID. Kein Abruf beim Seitenstart.
+- Layout und Schulsuche im Live-Spiel noch zu prüfen.
+
+## 1.0.0-dev.1
 
 Eigenständiges Userscript im Entwicklungsbranch. Keine Freigabe auf main.
 
