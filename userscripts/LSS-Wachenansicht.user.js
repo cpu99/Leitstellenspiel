@@ -1,0 +1,481 @@
+// ==UserScript==
+// @name         LSS Erweiterte Wachenansicht
+// @license      MIT
+// @version      1.0.0-dev.1
+// @author       cpu99 x ChatGPT
+// @description  Kompakte Fahrzeug-, Personal-, Ausbildungs- und Erweiterungsübersicht für einzelne Wachen.
+// @namespace    cpu99
+// @match        https://www.leitstellenspiel.de/buildings/*
+// @match        https://leitstellenspiel.de/buildings/*
+// @grant        none
+// @run-at       document-idle
+// @updateURL    https://raw.githubusercontent.com/cpu99/Leitstellenspiel/development/wachenansicht-v1.0.0/userscripts/LSS-Wachenansicht.user.js
+// @downloadURL  https://raw.githubusercontent.com/cpu99/Leitstellenspiel/development/wachenansicht-v1.0.0/userscripts/LSS-Wachenansicht.user.js
+// ==/UserScript==
+
+/*
+ * Inoffizielles, nicht kommerzielles Fanprojekt, mithilfe von ChatGPT erstellt.
+ * Nutzung auf eigene Verantwortung; keine Gewähr für Funktion oder Aktualität.
+ * Keine offizielle Verbindung zu Leitstellenspiel oder LSS-Manager.
+ * Funktionsideen: Personalhelfer (DrTraxx), Erweiterte Wachenansicht (Allure149/Sanni).
+ * Eigenständige Implementierung. Keine automatischen Schreibaktionen.
+ */
+(() => {
+    'use strict';
+    const norm = s => String(s ?? '').replace(/\s+/g,' ').trim();
+    const int = n => n !== null && n !== undefined && n !== '' &&
+        /^\d+$/.test(String(n)) && Number.isSafeInteger(Number(n)) ? Number(n) : null;
+    const fmt = n => n == null ? '–' : n.toLocaleString('de-DE');
+    const group = (items,key) => {
+        const m = new Map();
+        for (const x of items) { const k=key(x); if(!m.has(k)) m.set(k,[]); m.get(k).push(x); }
+        return m;
+    };
+    const types = new Set([0,2,5,6,9,11,12,13,15,17,18,19,20,21,24,25,26,28,29]);
+    const schoolTypes = new Set([1,3,8,10,27]);
+    const category = b => b.small_building===true ? ({0:18,2:20,6:19}[b.building_type] ?? b.building_type) : b.building_type;
+    const phase = b => b.hiring_automatic===true?'auto':
+        b.hiring_automatic===false&&int(b.hiring_phase)!==null?(int(b.hiring_phase)>0?'manual':'off'):'unknown';
+    function countdown(ms, now=Date.now()) {
+        const s=Math.max(0,Math.ceil((ms-now)/1000));
+        return (Math.floor(s/86400)?Math.floor(s/86400)+' T ':'')+
+            [Math.floor(s/3600)%24,Math.floor(s/60)%60,s%60].map(n=>String(n).padStart(2,'0')).join(':');
+    }
+    function timestamp(value) {
+        if(typeof value==='number' || /^\d{10,13}$/.test(String(value))) {
+            const n=Number(value); if(n>=1000000000&&n<10000000000)return n*1000;
+            if(n>=1000000000000&&n<10000000000000)return n;
+        }
+        if(typeof value==='string'&&/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/.test(value)) {
+            const n=Date.parse(value); if(Number.isFinite(n))return n;
+        }
+        return null;
+    }
+    const extState = e => e.available===true ? (e.enabled===true?'Aktiv':e.enabled===false?'Deaktiviert':'Gebaut') :
+        e.available===false?'Im Bau / Warteschlange':'Unklar';
+    function levelCosts(b,meta) {
+        const m=meta?.[category(b)], current=int(b.level), max=int(m?.maxLevel), prices=m?.levelPrices?.credits;
+        if(current===null||max===null||current>max||max>100||!Array.isArray(prices)||prices.length<max||
+            prices.slice(0,max).some(p=>int(p)===null||Number(p)<=0))return null;
+        return {current,max,invested:prices.slice(0,current).reduce((s,p)=>s+Number(p),0),
+            remaining:prices.slice(current,max).reduce((s,p)=>s+Number(p),0)};
+    }
+    function capacity(v,m) {
+        if(!m)return null;
+        if(m.isTrailer===true||m.isSwapBody===true||m.isRollOffContainer===true)return 0;
+        const max=int(m.staff?.max??m.maxPersonnel), override=int(v.max_personnel_override);
+        if(max===null)return null;
+        if(v.max_personnel_override!=null&&override===null)return null;
+        return override>0&&override<=max?override:max;
+    }
+    function demand(vehicles,meta) {
+        const needs=new Map();let unknown=0;
+        for(const v of vehicles) {
+            const m=meta?.[v.vehicle_type], max=capacity(v,m);
+            if(!m||max===null){unknown++;continue;}
+            if(max===0){
+                // Anhänger können zusätzliche Regeln für das Zugfahrzeug besitzen.
+                if(Object.values(m.staff?.training??{}).some(g=>Object.keys(g??{}).length))unknown++;
+                continue;
+            }
+            const tree=m.staff?.training;
+            if(tree==null&&Object.values(m.schooling??{}).some(g=>Object.keys(g??{}).length)){unknown++;continue;}
+            const groups=Object.values(tree??{}).map(g=>Object.entries(g??{}).sort(([a],[b])=>a.localeCompare(b)));
+            if(groups.some(g=>JSON.stringify(g)!==JSON.stringify(groups[0]))){unknown++;continue;}
+            const local=[];
+            for(const [k,r] of groups[0]??[]) {
+                if(!r||typeof r!=='object'||Object.keys(r).some(x=>!['min','all'].includes(x))||
+                    ('all'in r&&typeof r.all!=='boolean')||('min'in r&&int(r.min)===null)||
+                    (!('min'in r)&&typeof r.all!=='boolean')){local.length=0;unknown++;break;}
+                const n=r.all===true?max:Math.max(1,int(r.min)??0);
+                if(n>max){local.length=0;unknown++;break;}
+                local.push([k,n]);
+            }
+            for(const [k,n] of local)needs.set(k,(needs.get(k)??0)+n);
+        }
+        return {needs,unknown};
+    }
+    function summarizePeople(persons) {
+        const trained=new Map(),learning=new Map(),names=new Map(),combinations=new Map();
+        let unbound=0,untrained=0,inClass=0;
+        for(const p of persons){
+            if(!p.bound)unbound++;
+            if(!p.keys.length)untrained++;
+            if(p.course){inClass++;learning.set(p.course,(learning.get(p.course)??0)+1);}
+            const label=p.labels.length?p.labels.join(', '):'Ohne Ausbildung';
+            const c=combinations.get(label)??{count:0,unbound:0,learning:0};
+            c.count++;if(!p.bound)c.unbound++;if(p.course)c.learning++;
+            combinations.set(label,c);
+            for(const k of new Set(p.keys))trained.set(k,(trained.get(k)??0)+1);
+            // Nur eine eindeutige Einzelqualifikation für Namenszuordnung nutzen.
+            if(p.keys.length===1&&p.labels.length===1){
+                const k=p.keys[0],name=p.labels[0];
+                if(!names.has(k))names.set(k,name);else if(names.get(k)!==name)names.set(k,null);
+            }
+        }
+        return {trained,learning,names,combinations,unbound,untrained,inClass};
+    }
+    if(typeof module==='object'&&module.exports){
+        module.exports={int,group,category,phase,countdown,timestamp,extState,levelCosts,capacity,demand,summarizePeople};return;
+    }
+    const match=location.pathname.match(/^\/buildings\/([1-9]\d*)(\/personals)?\/?$/);
+    if(!match||document.getElementById('lss-wa-panel'))return;
+    const id=match[1], isPersonnel=!!match[2];
+    const heading=document.querySelector('h1[building_type], h1');
+    const table=document.querySelector('#vehicle_table');
+    // Schulen, Kauf-/Bearbeitungsseiten und fremde Gebäude nicht verändern.
+    if(!heading||document.querySelector('form[action$="/education"]')||
+        [...document.querySelectorAll('dt')].some(x=>/^Besitzer\s*:/i.test(norm(x.textContent))))return;
+    const origin=location.origin;
+    const linkPath = el => {try{const u=new URL(el.getAttribute('href'),origin);return u.origin===origin?u.pathname:null;}catch{return null;}};
+    const ownedHint= [...document.querySelectorAll('a[href]')].some(a=>[
+        '/buildings/'+id+'/edit','/buildings/'+id+'/personals','/buildings/'+id+'/active'
+    ].includes(linkPath(a)));
+    if(!isPersonnel&&!ownedHint&&!table)return;
+    const start=performance.now();
+    const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n;};
+    const button=(label,fn,cls='btn-default')=>{const n=el('button','btn btn-xs '+cls,label);n.type='button';n.addEventListener('click',fn);return n;};
+    const anchor=(label,href)=>{const n=el('a','btn btn-default btn-xs',label);n.href=href;return n;};
+    const style=el('style');style.textContent=
+        '#lss-wa-panel{margin:10px 0 14px;border:1px solid rgba(128,128,128,.45);border-radius:4px;padding:9px 12px;color:inherit;background:transparent}'+
+        '#lss-wa-panel .wa-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:5px 0}'+
+        '#lss-wa-panel .wa-heading{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap}'+
+        '#lss-wa-panel .wa-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:7px;margin:6px 0}'+
+        '#lss-wa-panel .wa-kpi{padding:5px 8px;border:1px solid rgba(128,128,128,.3);border-radius:4px;min-width:0}'+
+        '#lss-wa-panel .wa-kpi b{display:block;font-size:16px}'+
+        '#lss-wa-panel details{border-top:1px solid rgba(128,128,128,.3);padding:5px 0}'+
+        '#lss-wa-panel summary{cursor:pointer;font-weight:600}'+
+        '#lss-wa-panel table{width:100%;margin:4px 0;font-size:12px}'+
+        '#lss-wa-panel td,#lss-wa-panel th{padding:3px 5px;vertical-align:middle;border-bottom:1px solid rgba(128,128,128,.2)}'+
+        '#lss-wa-panel .wa-scroll{max-height:230px;overflow:auto}'+
+        '#lss-wa-panel .wa-muted{opacity:.8;font-size:12px}'+
+        '#lss-wa-panel .wa-status{font-size:12px;overflow-wrap:anywhere}'+
+        '#lss-wa-panel .wa-num{text-align:right;font-variant-numeric:tabular-nums}'+
+        '#lss-wa-panel .wa-red{color:#d9534f}#lss-wa-panel .wa-green{color:#5cb85c}'+
+        '#lss-wa-panel input[type=number]{width:85px;height:24px;padding:2px 6px}'+
+        '.lss-wa-vehicle-action{margin-left:5px;white-space:nowrap}';
+    document.head.append(style);
+    const panel=el('section');panel.id='lss-wa-panel';
+    const top=el('div','wa-heading'), title=el('strong',null,'Erweiterte Wachenansicht');
+    const status=el('div','wa-status','Wachendaten werden geladen …');
+    const grid=el('div','wa-grid'), recruit=el('div','wa-row');
+    top.append(title,el('span','wa-muted','1.0.0-dev.1'));panel.append(top,status,grid,recruit);
+    function detail(name){const d=el('details'),s=el('summary',null,name),body=el('div');d.append(s,body);panel.append(d);return {d,s,body};}
+    const ext=detail('Erweiterungen'),fleet=detail('Fahrzeugbestand'),education=detail('Ausbildungen & Ausbildungsbedarf'),cost=detail('Ausbaukosten'),schools=detail('Schulen / Lehrgänge');
+    const diag=detail('Diagnose');
+    heading.after(panel);
+    const report=(msg,error=false)=>{status.textContent=msg;status.classList.toggle('wa-red',error);};
+    const times=new Map();const timed=(key,t)=>{times.set(key,t);diag.body.textContent=[...times].map(([k,v])=>k+': '+Math.round(v)+' ms').join(' · ');};
+    const clocks=new Map();let ticker=null;
+    function bindClock(target,source,end){
+        clocks.set(target,{source,end});
+        if(!ticker){ticker=setInterval(tick,1000);window.addEventListener('pagehide',()=>clearInterval(ticker),{once:true});}
+        if(target.isConnected)tick();
+    }
+    function tick(){
+        for(const [target,x] of clocks){
+            if(!target.isConnected){clocks.delete(target);continue;}
+            const text=x.source?.isConnected?norm(x.source.textContent):'';
+            target.textContent=text||(x.end!==null&&x.end!==undefined?countdown(x.end):'Restzeit nicht verfügbar');
+        }
+        if(!clocks.size&&ticker){clearInterval(ticker);ticker=null;}
+    }
+    function kpi(label,value,sub='',bad=false){const n=el('div','wa-kpi'),b=el('b',bad?'wa-red':'',value);n.append(el('span','wa-muted',label),b,el('span','wa-muted',sub));grid.append(n);}
+    function renderTable(container,headers,rows){
+        container.replaceChildren();
+        const wrap=el('div','wa-scroll'),t=el('table','table-condensed'),head=el('thead'),hr=el('tr');
+        for(const h of headers)hr.append(el('th',null,h));head.append(hr);t.append(head);
+        const body=el('tbody');for(const row of rows){const tr=el('tr');for(const value of row){const td=el('td');if(value instanceof Node)td.append(value);else td.textContent=String(value??'–');tr.append(td);}body.append(tr);}
+        t.append(body);wrap.append(t);container.append(wrap);
+    }
+    async function request(url,opts={},kind='json'){
+        const t=performance.now(),u=new URL(url,origin);
+        const same=u.origin===origin;
+        if(!same&&u.origin!=='https://api.lss-manager.de')throw Error('Unerwartete Adresse');
+        const r=await fetch(u.href,{credentials:same?'same-origin':'omit',cache:'no-store',signal:AbortSignal.timeout(20000),...opts});
+        const final=new URL(r.url||u.href);
+        if(!r.ok||final.origin!==u.origin||/\/sign_in(?:\/|$)/.test(final.pathname))throw Error('HTTP '+r.status+' / '+u.pathname);
+        const value=kind==='json'?await r.json():kind==='text'?await r.text():null;
+        timed(u.pathname,performance.now()-t);return value;
+    }
+    async function readBuilding(){
+        const data=await request('/api/buildings/'+id),b=data.result??data;
+        if(String(b?.id)!==id)throw Error('Eigene Wache nicht bestätigt');
+        return b;
+    }
+    async function metadata(type){
+        const key='lss-wa-meta-v1:'+type,now=Date.now();
+        try{const c=JSON.parse(sessionStorage.getItem(key));if(c&&now-c.at<86400000&&now>=c.at&&c.data&&typeof c.data==='object')return c.data;}catch{}
+        const d=await request('https://api.lss-manager.de/de_DE/'+type);
+        if(!d||typeof d!=='object')throw Error('Metadaten unlesbar');
+        try{sessionStorage.setItem(key,JSON.stringify({at:now,data:d}));}catch{}
+        return d;
+    }
+    let b=null,vehicles=null,vm=null,bm=null,people=null, busy=false, blocked=false;
+    const pendingButtons=new Set();
+    function lock(v){busy=v;for(const x of pendingButtons)x.disabled=v||blocked;}
+    function actionButton(label,fn,cls){const n=button(label,fn,cls);pendingButtons.add(n);n.disabled=busy||blocked;return n;}
+    async function write(label,fn){
+        if(busy||blocked)return;
+        lock(true);report(label+' …');
+        try{await fn();report(label+' bestätigt.');}
+        catch(e){blocked=true;report(e.message+' – keine Wiederholung; Seite neu laden und Zustand prüfen.',true);}
+        finally{lock(false);}
+    }
+    function renderRecruit(){
+        recruit.replaceChildren();if(!types.has(Number(b?.building_type)))return;
+        const target=int(b.personal_count_target),p=phase(b);
+        const input=el('input','form-control input-sm');input.type='number';input.min='0';input.step='1';input.value=target??'';input.setAttribute('aria-label','Personalziel');
+        const native=document.querySelector('input[name="building[personal_count_target]"]');
+        if(native?.hasAttribute('max'))input.max=native.max;
+        const save=actionButton('Speichern',()=>{const n=int(input.value);if(n===null||!input.checkValidity()){report('Gültige Ganzzahl eingeben.',true);return;}if(n===target)return;
+            write('Personalziel',async()=>{
+                const fresh=await readBuilding();if(!types.has(Number(fresh.building_type))||int(fresh.personal_count_target)!==target)throw Error('Personalziel hat sich geändert');
+                const token=document.querySelector('meta[name="csrf-token"]')?.content;if(!token)throw Error('CSRF-Token fehlt');
+                await request('/buildings/'+id+'?personal_count_target_only=1',{method:'POST',headers:{'X-CSRF-Token':token,'X-Requested-With':'XMLHttpRequest'},
+                    body:new URLSearchParams({_method:'put',authenticity_token:token,'building[personal_count_target]':String(n)})},'none');
+                b=await readBuilding();if(int(b.personal_count_target)!==n)throw Error('Personalziel nicht bestätigt');renderKpis();renderRecruit();
+            });
+        },'btn-success');
+        recruit.append(el('span',null,'Personalziel:'),input,save);
+        const info=el('span','wa-muted',p==='auto'?'Automatische Werbung aktiv':p==='manual'?'Werbephase: '+int(b.hiring_phase)+' Tag(e) laut API':p==='off'?'Keine Werbung aktiv':'Werbestatus unbekannt');
+        recruit.append(info);
+        const timer=[...document.querySelectorAll('[id*="hir" i][id*="countdown" i], [id*="recruit" i][id*="countdown" i]')].find(x=>!panel.contains(x));
+        const end=timestamp(b.hiring_end_at??b.hiring_ends_at??b.hiring_phase_end_at);
+        if(p==='manual'&&(timer||end!==null)){const clock=el('span','label label-warning');recruit.append(clock);bindClock(clock,timer,end);}
+        else if(p==='manual')recruit.append(el('span','wa-muted','(genaue Restzeit nicht verfügbar)'));
+        const hire=mode=>write('Personalwerbung',async()=>{
+            const fresh=await readBuilding();
+            if(!types.has(Number(fresh.building_type))||phase(fresh)!==p)throw Error('Werbestatus hat sich geändert');
+            if(mode==='automatic'&&(window.user_premium!==true||int(fresh.personal_count_target)<=0))throw Error('Premium oder Personalziel fehlt');
+            await request('/buildings/'+id+'/hire_do/'+mode,{},'none');
+            b=await readBuilding();
+            if(mode==='0'?phase(b)!=='off':mode==='automatic'?phase(b)!=='auto':phase(b)!=='manual'||int(b.hiring_phase)!==Number(mode))throw Error('Werbephase nicht bestätigt');
+            renderRecruit();renderKpis();
+        });
+        if(p==='off'){
+            for(const n of [1,2,3])recruit.append(actionButton(n+(n===1?' Tag':' Tage'),()=>hire(String(n))));
+            if(window.user_premium===true)recruit.append(actionButton('Automatisch',()=>hire('automatic')));
+        }else if(p==='manual'||p==='auto')recruit.append(actionButton('Werbung abbrechen',()=>hire('0'),'btn-danger'));
+        recruit.append(anchor('Personal','/buildings/'+id+'/personals'));
+    }
+    function slotInfo(){
+        for(const dd of document.querySelectorAll('dl dd')){
+            const m=norm(dd.textContent).match(/(\d[\d.]*)\s+von\s+maximal\s+(\d[\d.]*)/i);
+            if(m)return [Number(m[1].replace(/\./g,'')),Number(m[2].replace(/\./g,''))];
+        }
+        return null;
+    }
+    function renderKpis(){
+        grid.replaceChildren();
+        const current=int(b?.personal_count),target=int(b?.personal_count_target);
+        if(types.has(Number(b?.building_type)))kpi('Personalbestand',fmt(current)+' / '+fmt(target),current!==null&&target!==null?(current<target?fmt(target-current)+' fehlen':'Soll erreicht'):'Daten unvollständig',current!==null&&target!==null&&current<target);
+        const slots=slotInfo();if(slots)kpi('Fahrzeugstellplätze',fmt(slots[0])+' / '+fmt(slots[1]),fmt(Math.max(0,slots[1]-slots[0]))+' frei');
+        if(vehicles){
+            const crew=vehicles.map(v=>[int(v.assigned_personnel_count),capacity(v,vm?.[v.vehicle_type])]);
+            const relevant=crew.filter(x=>x[1]!==0);
+            const complete=relevant.every(x=>x[0]!==null&&x[1]!==null);
+            const actual=relevant.reduce((s,x)=>s+(x[0]??0),0),max=relevant.reduce((s,x)=>s+(x[1]??0),0);
+            kpi('Fahrzeugbesatzung',complete?fmt(actual)+' / '+fmt(max):'–',complete?fmt(relevant.reduce((s,x)=>s+Math.max(0,x[1]-x[0]),0))+' offene Plätze':'Besatzungsdaten unvollständig');
+            kpi('Fahrzeuge',fmt(vehicles.length),'Bestand laut Wachen-API');
+        }
+    }
+    function nativeExtRows(){
+        return [...document.querySelectorAll('#ausbauten table tbody tr')].map(row=>{
+            const name=norm(row.querySelector('b,strong')?.textContent).replace(/^Zur Warteschlange hinzufügen:\s*/i,'');
+            const source=row.querySelector('[id^="extension_countdown_"], [id*="countdown" i], time[datetime], [data-countdown]');
+            const end=timestamp(source?.getAttribute('datetime')??source?.getAttribute('data-countdown')??source?.getAttribute('data-end-time'));
+            return {name,source,end,row};
+        }).filter(x=>x.name);
+    }
+    function renderExtensions(){
+        const raw=Array.isArray(b?.extensions)?b.extensions:null;
+        const native=nativeExtRows();
+        if(!raw&&!native.length){ext.d.hidden=true;return;}
+        ext.d.hidden=false;
+        const entries=raw??[], rows=[], by=group(entries,e=>norm(e.caption)||'Unbekannte Erweiterung');
+        const catalog=bm?.[category(b)]?.extensions;
+        const names=new Set([...by.keys(),...native.map(x=>x.name),...(Array.isArray(catalog)?catalog.map(x=>norm(x?.caption)).filter(Boolean):[])]);
+        for(const name of names){
+            const owned=by.get(name)??[], dom=native.filter(x=>x.name===name), timers=dom.filter(x=>x.source);
+            const states=group(owned,extState);
+            const label=el('div');
+            for(const [state,items] of states){
+                const line=el('div','wa-row');
+                const badge=el('span','label '+(state==='Aktiv'?'label-success':state==='Deaktiviert'?'label-default':state.includes('Bau')?'label-warning':'label-default'),items.length+'× '+state);
+                line.append(badge);
+                if(state.includes('Bau')){
+                    // Jeder Countdown bleibt an seine Originalzeile gekoppelt; keine doppelten IDs.
+                    const explicit=items.map(e=>timestamp(e.available_at??e.finished_at??e.finish_at));
+                    if(timers.length===items.length&&timers.length){
+                        for(const t of timers){const c=el('span','label label-warning');line.append(c);bindClock(c,t.source,t.end);}
+                    }else if(explicit.every(x=>x!==null)){
+                        for(const end of explicit){const c=el('span','label label-warning');line.append(c);bindClock(c,null,end);}
+                    }else{
+                        for(const t of timers){const c=el('span','label label-warning');line.append(c);bindClock(c,t.source,t.end);}
+                        line.append(el('span','wa-muted','Weitere Restzeit / Warteschlange nicht eindeutig'));
+                    }
+                }
+                label.append(line);
+            }
+            // Native Angebote als Nachweis, nicht alle Katalogalternativen als kaufbar zählen.
+            const offers=dom.filter(x=>!x.source&&x.row.querySelector('a[href*="/extension/"], a[href*="/extension_build/"], form[action*="/extension/"]'));
+            if(offers.length)label.append(el('span','label label-default',offers.length+'× Angebot'));
+            if(!owned.length&&!offers.length)label.append(el('span','wa-muted',raw?'Nicht gebaut / Katalog':'Bestand unbekannt'));
+            rows.push([name,label]);
+        }
+        renderTable(ext.body,['Erweiterung','Status / Restzeit'],rows);
+        ext.s.textContent='Erweiterungen ('+(raw?entries.length:'?')+' vorhanden)';
+        tick();
+    }
+    function renderFleet(){
+        if(!vehicles){fleet.body.textContent='Fahrzeugdaten nicht verfügbar.';return;}
+        const rows=[];
+        for(const [type,items] of group(vehicles,v=>String(v.vehicle_type))){
+            const m=vm?.[type],crew=items.map(v=>[int(v.assigned_personnel_count),capacity(v,m)]);
+            const valid=crew.every(([a,z])=>z===0||(a!==null&&z!==null));
+            const total=crew.reduce((s,[a,z])=>s+(z===0?0:a??0),0),max=crew.reduce((s,[,z])=>s+(z??0),0);
+            const states=[...group(items,v=>String(v.fms_real??v.fms??v.state??'?'))].map(([f,list])=>f+': '+list.length).join(' · ');
+            rows.push([m?.caption??'Typ '+type,items.length,valid?fmt(total)+' / '+fmt(max):'–',states]);
+        }
+        rows.sort((a,b)=>a[0].localeCompare(b[0],'de'));
+        renderTable(fleet.body,['Fahrzeugtyp','Anzahl','Besatzung','FMS'],rows);
+        fleet.s.textContent='Fahrzeugbestand ('+vehicles.length+')';
+    }
+    function augmentVehicles(){
+        if(!table||!vehicles||!ownedHint)return;
+        const map=new Map(vehicles.map(v=>[String(v.id),v]));
+        for(const row of table.querySelectorAll('tbody tr')){
+            const a=[...row.querySelectorAll('a[href]')].find(a=>/^\/vehicles\/[1-9]\d*$/.test(linkPath(a)??''));
+            if(!a)continue;const vid=linkPath(a).split('/').pop(),v=map.get(vid);
+            if(!v||row.querySelector('.lss-wa-vehicle-action'))continue;
+            const max=capacity(v,vm?.[v.vehicle_type]),actual=int(v.assigned_personnel_count);
+            const cell=row.cells[row.cells.length-1];
+            if(cell&&max!==0){
+                const holder=el('span','lss-wa-vehicle-action');
+                holder.append(el('span','wa-muted',' '+fmt(actual)+' / '+fmt(max)+' '),anchor('Zuweisen','/vehicles/'+vid+'/zuweisung'));cell.append(holder);
+            }
+            const fms=row.querySelector('.building_list_fms_2, .building_list_fms_6');
+            if(!fms)continue;
+            const old=fms.classList.contains('building_list_fms_2')?2:6;
+            if(Number(v.fms_real??v.fms??v.state)!==old)continue;
+            const target=old===2?6:2;
+            const toggle=actionButton('→ '+target,()=>write('FMS '+target,async()=>{
+                const get=async()=>{const d=await request('/api/v2/vehicles/'+vid);const q=d.result??d;
+                    if(String(q.id)!==vid||String(q.building_id)!==id)throw Error('Fahrzeugzuordnung nicht bestätigt');return Number(q.fms_real??q.fms??q.state);};
+                if(await get()!==old)throw Error('FMS hat sich geändert');
+                await request('/vehicles/'+vid+'/set_fms/'+target,{},'none');
+                if(await get()!==target)throw Error('FMS nicht bestätigt');
+                location.reload();
+            }));
+            toggle.classList.add('lss-wa-vehicle-action');fms.after(toggle);
+        }
+    }
+    function renderCosts(){
+        cost.body.replaceChildren();
+        const levels=levelCosts(b,bm);
+        if(levels)cost.body.append(el('div',null,'Reguläre Ausbaustufen '+levels.current+' / '+levels.max+': noch '+fmt(levels.remaining)+' Credits; bisherige Stufen zum Katalogpreis: '+fmt(levels.invested)+' Credits.'));
+        else cost.body.append(el('div','wa-muted','Reguläre Ausbaukosten nicht eindeutig verfügbar.'));
+        const defs=bm?.[category(b)]?.extensions;
+        if(!Array.isArray(defs)||!Array.isArray(b?.extensions)){cost.body.append(el('div','wa-muted','Erweiterungspreise nicht verfügbar.'));return;}
+        const owned=group(b.extensions,e=>norm(e.caption)), rows=[];
+        for(const [name,list] of group(defs.filter(x=>norm(x?.caption)),x=>norm(x.caption))){
+            const prices=list.map(x=>int(x.credits)),count=(owned.get(name)??[]).length;
+            const limit=[18,19,20].includes(Number(category(b)))?Math.min(list.length,Number(category(b))===19&&name==='Zelle'?2:1):list.length;
+            const missing=Math.max(0,limit-count);
+            if(!missing)continue;
+            const valid=prices.every(p=>p!==null&&p>0);
+            rows.push([name,missing,valid?fmt(Math.min(...prices))+(Math.max(...prices)!==Math.min(...prices)?'–'+fmt(Math.max(...prices)):''):'–']);
+        }
+        const wrapper=el('div');renderTable(wrapper,['Erweiterung','Katalog-Restmenge','Credits / Stück'],rows);cost.body.append(wrapper,el('div','wa-muted','Katalogpreise, keine Live-Angebote. Voraussetzungen, alternative Ausbauten und Kleinwachenlimits können Kauf verhindern. Keine Summe über konkurrierende Erweiterungen; keine Fahrzeugkosten.'));
+    }
+    function parsePeople(doc){
+        const t=doc.querySelector('#personal_table');if(!t)throw Error('Personaltabelle fehlt');
+        const h=[...t.querySelectorAll('thead th')].map(x=>norm(x.textContent));
+        const ti=h.indexOf('Ausbildung'),bi=h.indexOf('Gebunden an'),si=h.indexOf('Status');
+        if([ti,bi,si].some(i=>i<0))throw Error('Unbekannte Personaltabelle');
+        if(doc.querySelector('.pagination a[rel="next"], .pagination li.next:not(.disabled) a'))throw Error('Personalliste ist paginiert');
+        const result=[],seen=new Set();
+        for(const row of t.querySelectorAll('tbody tr')){
+            const pid=row.querySelector('input.personal-delete-checkbox')?.value;
+            if(!/^\d+$/.test(pid??'')||seen.has(pid))throw Error('Personalzeile nicht eindeutig');seen.add(pid);
+            let keys;try{keys=JSON.parse(row.getAttribute('data-filterable-by'));}catch{}
+            if(!Array.isArray(keys)||keys.some(k=>typeof k!=='string'))throw Error('Ausbildungsschlüssel fehlen');
+            const labels=norm(row.cells[ti]?.textContent).split(/\s*,\s*/).filter(Boolean);
+            const state=norm(row.cells[si]?.textContent), course=state.match(/^Im Unterricht\s*:\s*(.+)$/i)?.[1]??null;
+            result.push({keys:[...new Set(keys)],labels,bound:norm(row.cells[bi]?.textContent),course});
+        }
+        if(int(b.personal_count)!==result.length)throw Error('Personalliste unvollständig oder Bestand geändert ('+result.length+' / '+b.personal_count+')');
+        return result;
+    }
+    function renderEducation(){
+        if(!people)return;
+        const sum=summarizePeople(people), req=vehicles&&vm?demand(vehicles,vm):null;
+        const keys=new Set([...sum.trained.keys(),...(req?.needs.keys()??[])]);
+        const rows=[...keys].map(k=>{
+            const n=sum.trained.get(k)??0,need=req?.needs.get(k)??(req?0:null);
+            const missing=need===null?null:Math.max(0,need-n);
+            return [sum.names.get(k)||k,fmt(n),fmt(need),fmt(missing)];
+        }).sort((a,b)=>a[0].localeCompare(b[0],'de'));
+        education.body.replaceChildren(el('div',null,fmt(people.length)+' Personal · '+fmt(sum.unbound)+' ungebunden · '+fmt(sum.untrained)+' ohne abgeschlossene Ausbildung · '+fmt(sum.inClass)+' im Unterricht'));
+        const tbl=el('div');renderTable(tbl,['Einzelausbildung','Abgeschlossen','Bedarf*','Fehlend*'],rows);education.body.append(tbl);
+        if(sum.learning.size){const lesson=el('div');renderTable(lesson,['Laufender Lehrgang','Anzahl'],[...sum.learning]);education.body.append(lesson);}
+        const combo=el('details'),s=el('summary',null,'Ausbildungskombinationen'),c=el('div');
+        renderTable(c,['Ausbildung(en)','Anzahl','Ohne Fahrzeug','Im Unterricht'],[...sum.combinations].map(([k,v])=>[k,v.count,v.unbound,v.learning]));combo.append(s,c);education.body.append(combo);
+        education.body.append(el('div','wa-muted','* Rechnerischer Mindestbedarf je Qualifikation bei maximaler Besatzung; keine Zuordnungsprüfung. Mehrfachqualifikationen können nicht gleichzeitig mehrere Fahrzeuge besetzen. '+(req?(req.unknown?req.unknown+' Fahrzeug(e) mit unklaren Anforderungen nicht berücksichtigt.':''):'Fahrzeugmetadaten fehlen.')));
+        education.s.textContent='Ausbildungen ('+sum.trained.size+' Qualifikationen)';
+    }
+    async function loadPeople(){
+        if(people)return;
+        education.body.textContent='Personalliste wird geladen …';
+        const t=performance.now();
+        try{
+            const doc=isPersonnel?document:new DOMParser().parseFromString(await request('/buildings/'+id+'/personals',{},'text'),'text/html');
+            people=parsePeople(doc);renderEducation();timed('Personalauswertung gesamt',performance.now()-t);
+        }catch(e){education.body.textContent=e.message;education.body.append(button('Erneut laden',loadPeople));}
+    }
+    let schoolLoading=false;
+    async function loadSchools(){
+        if(schoolLoading)return;schoolLoading=true;schools.body.textContent='Eigene Schulen werden gesucht …';
+        try{
+            // Bewusst nur auf Klick: bei großen Accounts kann dieser Abruf teuer sein.
+            const result=await request('/api/buildings'),list=Array.isArray(result)?result:result.result;
+            if(!Array.isArray(list))throw Error('Schulliste nicht verfügbar');
+            const selected=list.filter(x=>schoolTypes.has(Number(x.building_type))&&/^[1-9]\d*$/.test(String(x.id)));
+            selected.sort((x,y)=>Number(String(y.leitstelle_building_id)===String(b.leitstelle_building_id))-Number(String(x.leitstelle_building_id)===String(b.leitstelle_building_id))||norm(x.caption).localeCompare(norm(y.caption),'de'));
+            const rows=selected.map(x=>[norm(x.caption),anchor('Lehrgänge öffnen','/buildings/'+x.id)]);
+            renderTable(schools.body,['Eigene Schule',''],rows);
+            if(!rows.length)schools.body.append(el('div','wa-muted','Keine eigenen Schulen gefunden.'));
+        }catch(e){schools.body.textContent=e.message;schools.body.append(button('Schulen erneut suchen',loadSchools));}
+        finally{schoolLoading=false;}
+    }
+    education.body.append(button('Personal & Ausbildungsbedarf laden',loadPeople));
+    schools.body.append(button('Eigene Schulen suchen',loadSchools),el('div','wa-muted','Nur auf Klick; kann bei großen Accounts länger dauern. Öffnet die Schule, startet keinen Lehrgang.'));
+    async function init(){
+        try{
+            b=await readBuilding();
+            if(!types.has(Number(b.building_type))&&Number(b.building_type)!==14){panel.remove();return;}
+            if(!isPersonnel&&!ownedHint&&Number(b.building_type)!==14){panel.remove();return;}
+            renderKpis();renderRecruit();renderExtensions();report('Wachendaten geladen.');
+            if(Number(b.building_type)===14){recruit.hidden=true;education.d.hidden=true;cost.d.hidden=true;schools.d.hidden=true;}
+            if(isPersonnel){education.d.open=true;void loadPeople();}
+            // Ein Wachenabruf, keine globale Fahrzeugliste. Metadaten parallel.
+            const vPromise=request('/api/v2/buildings/'+id+'/vehicles').then(data=>{
+                const list=Array.isArray(data)?data:data.result;
+                if(!Array.isArray(list)||data.paging?.next_page||data.pagination?.next_page||
+                    (data.paging?.count_total!=null&&Number(data.paging.count_total)!==list.length)||
+                    (data.pagination?.count_total!=null&&Number(data.pagination.count_total)!==list.length)||
+                    new Set(list.map(v=>String(v.id))).size!==list.length||
+                    list.some(v=>!/^[1-9]\d*$/.test(String(v.id))||String(v.building_id)!==id))throw Error('Wachenfahrzeuge unvollständig');
+                vehicles=list;
+            }).catch(e=>{fleet.body.textContent=e.message;});
+            const mp=metadata('vehicles').then(x=>vm=x).catch(()=>{});
+            const bp=metadata('buildings').then(x=>{bm=x;renderExtensions();renderCosts();}).catch(()=>renderCosts());
+            await Promise.allSettled([vPromise,mp,bp]);
+            renderKpis();renderFleet();augmentVehicles();if(people)renderEducation();
+            timed('Grundansicht vollständig',performance.now()-start);
+            report(vehicles&&vm&&bm?'Übersicht geladen.':'Übersicht teilweise geladen – fehlende Daten werden nicht geschätzt.',!(vehicles&&vm&&bm));
+        }catch(e){report('Keine bestätigten Wachendaten: '+e.message,true);}
+    }
+    void init();
+})();

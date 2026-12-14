@@ -1,0 +1,14 @@
+# LSS Erweiterte Wachenansicht – 1.0.0-dev.1
+
+Eigenständiges Userscript im Entwicklungsbranch. Keine Freigabe auf main.
+
+- Personalziel und Werbung (manuell, Premium, Abbruch), bestätigte Einzelaktionen.
+- Bestand/Soll, Stellplätze aus der nativen Ansicht, Fahrzeugtypen, Besatzungsdaten, Zuweisungslinks, FMS 2/6.
+- Gruppierte Erweiterungen mit getrennten nativen Countdown-Quellen; bei fehlenden eindeutigen Zeitdaten ausdrücklicher Hinweis.
+- Personalliste nur auf Klick bzw. direkt auf der Personalseite. Mehrfachausbildungen einzeln zählen; Lehrgänge getrennt. Bedarf ist eine rechnerische Qualifikationsquote, keine Zuweisungsplanung.
+- Ausbaukosten anhand der LSSM-Metadaten; reguläre Reststufen als Summe, Erweiterungen als Einzelpreis/Katalogrestmenge (keine unzulässige Summe konkurrierender Optionen).
+- Eigene Schulen nur auf Klick über die Gebäudeliste. Keine automatische Anmeldung. Bei sehr großen Accounts potenziell langsam.
+- Metadaten 24 h pro Browsersitzung, lokale Countdown-Aktualisierung, keine regelmäßigen Serverabfragen. Diagnose zeigt tatsächliche Abrufzeiten.
+- Kein Schreibzugriff bei fehlender Bestätigung; nach unklarem Resultat Reload erforderlich.
+- Vor Veröffentlichung Spieltests: aktive/deaktivierte, im Bau befindliche und wartende Erweiterungen, tatsächliche Countdown-/Werbezeitfelder, große Wachen, Kleinwachen, THW, Bereitstellungsraum, Premium/Nichtpremium, FMS und Personaltabelle. API-Besatzungszähler sind keine individuell geprüften Bindungen. Schulzugriff öffnet nur die Schule, keine Vorauswahl des Lehrgangs.
+- Funktionsinspiration: Personalhelfer (DrTraxx) und Erweiterte Wachenansicht (Allure149/Sanni); eigenständige Umsetzung.
