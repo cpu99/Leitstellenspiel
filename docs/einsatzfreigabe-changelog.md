@@ -1,5 +1,13 @@
 # LSS Einsatzfreigabe – Versionshistorie
 
+## 1.1.0 – 2026-12-14
+
+- Dynamische Platzhalter in Rückmeldungen: `{wochentag}`, `{datum}`, `{wochentag+1}` und `{datum+1}` für heute bzw. morgen.
+- Live-Vorschau der ausgewählten Rückmeldung und Hinweise in den Einstellungen.
+- Auflösung anhand der lokalen Browserzeit einmalig beim Start; gespeicherte Vorlagen bleiben unverändert.
+- Automatisierte Tests für Platzhalter, Monats- und Jahreswechsel, Schaltjahre und einheitliche Rückmeldungen pro Durchlauf.
+- Freigabelogik und bestehende Begrenzungen unverändert.
+
 ## 1.0.0 – 2026-12-10
 
 Erste öffentliche Version.

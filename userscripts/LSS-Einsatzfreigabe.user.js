@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Einsatzfreigabe
 // @license      MIT
-// @version      1.0.0
+// @version      1.1.0
 // @author       cpu99 x ChatGPT
 // @description  Gibt nach manueller Bestätigung bis zu 40 eigene Einsätze nach Creditwert frei, optional mit Rückmeldung.
 // @namespace    https://github.com/cpu99/Leitstellenspiel
@@ -88,6 +88,16 @@
         const all = [...unique.values()].sort((a, b) => b.credits - a.credits || a.id.localeCompare(b.id, 'en', { numeric: true }));
         return { total: all.length, missions: all.slice(0, clampInt(settings.limit, 1, MAX_MISSIONS, MAX_MISSIONS)) };
     }
+    // Calendar days in the browser's local time zone, not fixed 24-hour intervals.
+    function resolveMessageTemplate(template, reference = new Date()) {
+        const tomorrow = new Date(reference.getTime());
+        tomorrow.setDate(tomorrow.getDate() + 1);
+        return template.replace(/\{(wochentag|datum)(\+1)?\}/gi, (_match, type, nextDay) => {
+            const date = nextDay ? tomorrow : reference;
+            return date.toLocaleDateString('de-DE', type.toLowerCase() === 'wochentag'
+                ? { weekday: 'long' } : { day: '2-digit', month: '2-digit', year: 'numeric' });
+        });
+    }
     function replyBody(id, message, token) {
         return new URLSearchParams({ utf8: '✓', authenticity_token: token, 'mission_reply[alliance_chat]': '0',
             'mission_reply[content]': message, 'mission_reply[mission_id]': id, button: '' });
@@ -151,7 +161,7 @@
         return stats;
     }
     if (typeof document === 'undefined' && typeof module === 'object' && module.exports) {
-        module.exports = { normalizeSettings, selectMissions, replyBody, runBatch, MAX_MISSIONS, REQUEST_DELAY };
+        module.exports = { normalizeSettings, selectMissions, resolveMessageTemplate, replyBody, runBatch, MAX_MISSIONS, REQUEST_DELAY };
         return;
     }
 
@@ -277,6 +287,9 @@
 #cpu99-lss-share .ms-section-title{font-size:14px;color:var(--ms-blue);font-weight:600;margin:0 0 10px}
 #cpu99-lss-share .ms-template{display:flex;align-items:center;gap:8px;margin:5px 0}
 #cpu99-lss-share .ms-template input[type=text]{flex:1;min-width:0}
+#cpu99-lss-share .ms-message-preview{margin-top:10px;padding:9px 10px;border:1px solid var(--ms-border);border-radius:5px;background:var(--ms-bg);overflow-wrap:anywhere;white-space:pre-wrap}
+#cpu99-lss-share .ms-placeholder-help{margin-top:8px;font-size:12px;color:var(--ms-muted)}
+#cpu99-lss-share .ms-placeholder-help code{background:var(--ms-bg);color:var(--ms-blue);white-space:nowrap}
 #cpu99-lss-share .form-control{background:var(--ms-bg);color:var(--ms-text);border-color:var(--ms-border)}
 #cpu99-lss-share table{width:100%;margin:0;border-collapse:separate;border-spacing:0}
 #cpu99-lss-share th,#cpu99-lss-share td{padding:9px 10px;vertical-align:middle;border-bottom:1px solid var(--ms-border)}
@@ -317,7 +330,7 @@ body.dark #cpu99-lss-share{--ms-bg:#34383e;--ms-surface:#424951;--ms-alt:#393e45
     dialog.id = 'cpu99-lss-share';
     dialog.setAttribute('aria-labelledby', 'cpu99-ms-title');
     dialog.innerHTML = `
-<header class="ms-head"><strong id="cpu99-ms-title"><span class="glyphicon glyphicon-share" aria-hidden="true"></span> LSS Einsatzfreigabe</strong><span class="ms-muted">v1.0.0</span><button type="button" class="btn btn-sm ms-blue" data-ui="toggleSettings" aria-expanded="false" aria-controls="cpu99-ms-settings"><span class="glyphicon glyphicon-cog" aria-hidden="true"></span> Einstellungen</button><button type="button" class="btn btn-sm btn-default" data-ui="close">Schließen</button></header>
+<header class="ms-head"><strong id="cpu99-ms-title"><span class="glyphicon glyphicon-share" aria-hidden="true"></span> LSS Einsatzfreigabe</strong><span class="ms-muted">v1.1.0</span><button type="button" class="btn btn-sm ms-blue" data-ui="toggleSettings" aria-expanded="false" aria-controls="cpu99-ms-settings"><span class="glyphicon glyphicon-cog" aria-hidden="true"></span> Einstellungen</button><button type="button" class="btn btn-sm btn-default" data-ui="close">Schließen</button></header>
 <div class="ms-body">
  <fieldset class="ms-section" id="cpu99-ms-settings" data-ui="settings" hidden><div class="ms-section-title">Allgemeine Einstellungen</div>
   <div class="ms-grid">
@@ -329,6 +342,8 @@ body.dark #cpu99-lss-share{--ms-bg:#34383e;--ms-surface:#424951;--ms-alt:#393e45
   <label class="ms-line"><input data-ui="reply" type="checkbox"> Rückmeldung zum Einsatz schreiben</label>
   <div data-ui="templates"></div>
   <button type="button" class="btn btn-sm ms-blue" data-ui="add">+ Nachrichtenvorlage</button>
+  <div data-ui="placeholderHelp" class="ms-placeholder-help">Heute: <code>{wochentag}</code>, <code>{datum}</code> · Morgen: <code>{wochentag+1}</code>, <code>{datum+1}</code><br>Das Datum richtet sich nach der lokalen Browserzeit und wird beim Start für den gesamten Durchlauf festgelegt.</div>
+  <div data-ui="messagePreviewBox" class="ms-message-preview"><strong>Vorschau der Rückmeldung</strong><div data-ui="messagePreview" aria-live="polite"></div></div>
  </fieldset>
  <div class="ms-selection"><strong>Vorschau – wertvollste Einsätze zuerst</strong><div class="ms-muted" data-ui="selectionInfo"></div><div class="ms-muted" data-ui="messageInfo"></div></div>
  <table><thead><tr><th>Einsatz</th><th class="ms-number">Ø Credits</th></tr></thead><tbody data-ui="rows"></tbody></table>
@@ -431,12 +446,17 @@ body.dark #cpu99-lss-share{--ms-bg:#34383e;--ms-surface:#424951;--ms-alt:#393e45
             row.append(radio, input, remove); target.append(row);
         });
         target.hidden = !settings.reply; ui('add').hidden = !settings.reply || settings.templates.length >= MAX_TEMPLATES;
+        ui('placeholderHelp').hidden = !settings.reply;
+        ui('messagePreviewBox').hidden = !settings.reply;
     }
-    function selectedMessage() { return settings.reply ? settings.templates[settings.selected].trim() : ''; }
-    function refreshSummary(total = planned) {
+    function selectedMessage(reference = new Date()) {
+        return settings.reply ? resolveMessageTemplate(settings.templates[settings.selected].trim(), reference) : '';
+    }
+    function refreshSummary(total = planned, message = selectedMessage()) {
         ui('selectionInfo').textContent = `Ab ${format(settings.credits)} Ø Credits · maximal ${format(settings.limit)} Einsätze`;
-        ui('messageInfo').textContent = selectedMessage() ? `Rückmeldung: ${selectedMessage()}` : 'Ohne Rückmeldung';
-        ui('summary').textContent = `${format(preview.length)} von ${format(total)} passenden Einsätzen · ${format(preview.reduce((sum, m) => sum + m.credits, 0))} Ø Credits · ${format(preview.length * (selectedMessage() ? 2 : 1))} Requests`;
+        ui('messageInfo').textContent = message ? `Rückmeldung: ${message}` : 'Ohne Rückmeldung';
+        ui('messagePreview').textContent = message || 'Keine Rückmeldung ausgewählt.';
+        ui('summary').textContent = `${format(preview.length)} von ${format(total)} passenden Einsätzen · ${format(preview.reduce((sum, m) => sum + m.credits, 0))} Ø Credits · ${format(preview.length * (message ? 2 : 1))} Requests`;
     }
     function refresh(extra = '') {
         if (running) return;
@@ -486,7 +506,9 @@ body.dark #cpu99-lss-share{--ms-bg:#34383e;--ms-surface:#424951;--ms-alt:#393e45
         refresh();
         if (!preview.length || ui('start').disabled) return;
         if (previous !== preview.map(m => m.id).join(',')) { showNotice('Auswahl hat sich geändert. Bitte Vorschau prüfen und erneut starten.'); return; }
-        const plan = preview.map(m => ({ ...m })); const cfg = { ...settings }; const message = selectedMessage();
+        const plan = preview.map(m => ({ ...m })); const cfg = { ...settings };
+        const message = selectedMessage(new Date());
+        refreshSummary(planned, message);
         running = true; stopRequested = false;
         ui('settings').disabled = true; ui('refresh').disabled = true; ui('start').disabled = true;
         ui('stop').disabled = false; ui('close').textContent = 'Fenster schließen';
