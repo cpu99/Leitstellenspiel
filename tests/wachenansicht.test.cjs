@@ -79,18 +79,8 @@ test('school types match organization',()=>{
     assert.equal(JSON.stringify(m.relevantSchoolTypes(28)),'[27]');
     assert.equal(m.schoolSelection([{building_type:1},{building_type:8}],6).length,1);
 });
-test('navigation uses purchase IDs and verifies both neighbors',()=>{
-    const list=[{id:30},{id:10},{id:20},{id:40}];
-    assert.equal(m.navigationCounts(list,'20','10','30').before,1);
-    assert.equal(m.navigationCounts(list,'20','10','30').after,2);
-    assert.equal(m.navigationCounts(list,'10',null,'20').before,0);
-    assert.equal(m.navigationCounts(list,'20','10','40'),null);
-});
-test('building index retains purchase IDs across pages',async()=>{
-    let index;
-    const schools=await m.readSchools(async()=>({result:[{id:1,building_type:6},{id:2,building_type:8}],paging:{count_total:2}}),'https://www.leitstellenspiel.de',()=>{},2000,x=>index=x);
-    assert.equal(schools.length,1);assert.equal(index.length,2);
-});
+
+
 test('assignment adapter uses dashboard type bounds and skips fulfilled API only if configured',()=>{
     const raw=[{id:1,building_id:9,vehicle_type:2,caption:'LF',assigned_personnel_count:3}];
     const meta={2:{caption:'LF',staff:{min:1,max:3}}},station={id:'9'};
@@ -103,17 +93,16 @@ test('standalone userscript matches generated shared sources',()=>{
     require('node:child_process').execFileSync(process.execPath,['scripts/build-wachenansicht.mjs','--check'],{cwd:path.join(__dirname,'..')});
 });
 
-test('navigation counts only the current building category regardless of other adjacent types',()=>{
-    const list=[{id:1,building_type:0},{id:2,building_type:6},{id:3,building_type:0},
-        {id:4,building_type:0,small_building:true},{id:5,building_type:6},{id:6,building_type:0},{id:7,building_type:2}];
-    const c=m.navigationScope(list,'3','2','4');
-    assert.equal(c.before,1);assert.equal(c.after,1);assert.equal(c.total,3);
-    const small=m.navigationScope(list,'4','3','5');assert.equal(small.total,1);
-    assert.equal(m.navigationScope(list,'3','6','4'),null);
-});
+
 test('countdown preserves useful game text, formats fallback, ignores raw zero',()=>{
     assert.equal(m.clockDisplay('2 Tage 03:04:05',null),'2 Tage 03:04:05');
     assert.equal(m.clockDisplay('0',90061000,0),'1 Tag · 01:01:01');
     assert.equal(m.clockDisplay('0',null),'Restzeit nicht verfügbar');
     assert.equal(m.clockDisplay('2 T 03:04:05',null),'2 Tage · 03:04:05');
+});
+
+test('native navigation is untouched and no full building index is retained',()=>{
+    const source=fs.readFileSync(path.join(__dirname,'../src/wachenansicht/main.user.js'),'utf8');
+    assert.doesNotMatch(source,/initNavigation|navigationCounts|navigationScope|lss-wa-nav-count|Anzahl laden|index\.push/);
+    assert.equal(typeof m.navigationScope,'undefined');
 });

@@ -1,5 +1,11 @@
 # LSS Erweiterte Wachenansicht
 
+## 1.0.0-dev.5
+
+- Navigationszahlen und zusätzliche Lade-/Aktualisierungsschaltfläche vollständig entfernt. Native Gebäudenavigation unverändert.
+- Vollständiger Gebäudeindex und alte Index-Caches entfernt; paginierte Schulsuche bleibt bedarfsgesteuert, mit 15 Minuten Cache ausschließlich für Schuldaten.
+- Keine weiteren funktionalen oder gestalterischen Änderungen.
+
 ## 1.0.0-dev.4
 
 - Navigationszahlen ausschließlich für denselben Gebäudetyp nach Kauf-ID, unabhängig von fremden Kategorien in den nativen Nachbarlinks. Kleinwachen als eigene Kategorie; kein zusätzlicher Abruf je Wachenwechsel. Indexschema v4 mit Kleinwachenmerkmal.

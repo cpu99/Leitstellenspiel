@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Erweiterte Wachenansicht
 // @license      MIT
-// @version      1.0.0-dev.4
+// @version      1.0.0-dev.5
 // @author       cpu99 x ChatGPT
 // @description  Kompakte Fahrzeug-, Personal-, Ausbildungs- und Erweiterungsübersicht für einzelne Wachen.
 // @namespace    cpu99
@@ -38,30 +38,6 @@
         return Object.keys(groups).map(Number).filter(k=>groups[k].includes(Number(type)));
     }
     const schoolSelection=(list,type)=>list.filter(x=>relevantSchoolTypes(type).includes(Number(x.building_type)));
-    // IDs follow purchase order. Never display counts unless the actual adjacent links agree.
-    function navigationCounts(list,current,previous,next){
-        const ids=list.map(x=>String(x.id));
-        if(new Set(ids).size!==ids.length||ids.some(x=>!/^[1-9]\d*$/.test(x)||!Number.isSafeInteger(Number(x))))return null;
-        const sorted=ids.sort((a,b)=>Number(a)-Number(b)),i=sorted.indexOf(String(current));
-        if(i<0||(!previous&&!next&&sorted.length>1))return null;
-        if((previous??null)!==(sorted[i-1]??null)||(next??null)!==(sorted[i+1]??null))return null;
-        return {before:i,after:sorted.length-i-1,total:sorted.length};
-    }
-    function navigationScope(list,current,previous,next){
-        const here=list.find(x=>String(x.id)===String(current));if(!here)return null;
-        const type=category(here);
-        if(int(type)===null)return null;
-        const same=list.filter(x=>category(x)===type);
-        const ids=same.map(x=>String(x.id));
-        if(new Set(ids).size!==ids.length||ids.some(x=>!/^[1-9]\d*$/.test(x)||!Number.isSafeInteger(Number(x))))return null;
-        const sorted=ids.sort((a,b)=>Number(a)-Number(b)),i=sorted.indexOf(String(current));
-        if(i<0)return null;
-        // The native navigation may also visit other building types. The label
-        // counts ONLY this category, not all destinations of the native buttons.
-        if(previous!=null&&(!/^[1-9]\d*$/.test(String(previous))||Number(previous)>=Number(current)))return null;
-        if(next!=null&&(!/^[1-9]\d*$/.test(String(next))||Number(next)<=Number(current)))return null;
-        return {before:i,after:sorted.length-i-1,total:sorted.length};
-    }
     const category = b => {const t=int(b?.building_type);return b?.small_building===true?({0:18,2:20,6:19}[t]??t):t;};
     const phase = b => b.hiring_automatic===true?'auto':
         b.hiring_automatic===false&&int(b.hiring_phase)!==null?(int(b.hiring_phase)>0?'manual':'off'):'unknown';
@@ -152,9 +128,9 @@
         }
         return {trained,learning,names,combinations,unbound,untrained,inClass};
     }
-    async function readSchools(read, origin, progress=()=>{}, limit=2000, onIndex=()=>{}) {
+    async function readSchools(read, origin, progress=()=>{}, limit=2000) {
         let url='/api/v2/buildings?limit='+limit, total=null, count=0;
-        const seen=new Set(), pages=new Set(), schools=[],index=[];
+        const seen=new Set(), pages=new Set(), schools=[];
         while(url){
             if(pages.size>=10000||pages.has(url))throw Error('Wiederholte oder zu viele API-Seiten');
             pages.add(url);progress(pages.size,count,total);
@@ -169,7 +145,7 @@
             for(const x of list){
                 const key=String(x?.id??'');
                 if(!/^[1-9]\d*$/.test(key)||seen.has(key))throw Error('Ungültige oder doppelte Gebäude-ID');
-                seen.add(key);count++;index.push({id:key,building_type:int(x.building_type),small_building:x.small_building===true,leitstelle_building_id:x.leitstelle_building_id??null});
+                seen.add(key);count++;
                 if(schoolTypes.has(Number(x.building_type)))schools.push({id:key,caption:norm(x.caption),building_type:Number(x.building_type),leitstelle_building_id:x.leitstelle_building_id??null});
             }
             const next=paging.next_page;
@@ -185,7 +161,7 @@
             if(total!==null&&(count>total||(!url&&count!==total)))throw Error('Gebäudeliste unvollständig');
         }
         progress(pages.size,count,total);
-        onIndex(index);return schools;
+        return schools;
     }
     function findPanelMount(doc,heading,isPersonnel){
         if(!isPersonnel){
@@ -213,7 +189,7 @@
         return {compact,rows:selected,skipped:rows.length-selected.length};
     }
     if(typeof module==='object'&&module.exports){
-        module.exports={int,group,category,phase,countdown,timestamp,extState,levelCosts,capacity,demand,summarizePeople,readSchools,findPanelMount,crewTextNode,relevantSchoolTypes,schoolSelection,navigationCounts,navigationScope,assignmentInputs,clockDisplay};return;
+        module.exports={int,group,category,phase,countdown,timestamp,extState,levelCosts,capacity,demand,summarizePeople,readSchools,findPanelMount,crewTextNode,relevantSchoolTypes,schoolSelection,assignmentInputs,clockDisplay};return;
     }
     const match=location.pathname.match(/^\/buildings\/([1-9]\d*)(\/personals)?\/?$/);
     if(!match||document.getElementById('lss-wa-panel'))return;
@@ -295,7 +271,7 @@
     const education=detail('Ausbildungen & Ausbildungsbedarf'),schools=detail('Schulen / Lehrgänge'),assigner=detail('Personalzuweiser / Einstellungen');
     const debug=new URLSearchParams(location.search).get('lss-wa-debug')==='1';
     const diag=debug?detail('Diagnose'):null;
-    if(diag)diag.s.title='Version 1.0.0-dev.4 · Ladezeiten';
+    if(diag)diag.s.title='Version 1.0.0-dev.5 · Ladezeiten';
     const extensionBox=el('div','lss-wa-extensions'),ext={body:el('div','lss-wa-extension-grid')};
     extensionBox.append(ext.body);extensionBox.hidden=true;
     const mount=findPanelMount(document,heading,isPersonnel);
@@ -534,80 +510,34 @@
             people=parsePeople(doc);renderEducation();timed('Personalauswertung gesamt',performance.now()-t);
         }catch(e){education.body.textContent=e.message;education.body.append(button('Erneut laden',loadPeople));}
     }
-    let schoolLoading=false,indexPromise=null,indexCache=null;
-    const cacheKey='lss-wa-building-index-v4:'+String(window.user_id??'session');
-    function readIndexCache(){
-        if(indexCache)return indexCache;
+    let schoolLoading=false,schoolCache=null;
+    const cacheKey='lss-wa-schools-v5:'+String(window.user_id??'session');
+    // Remove obsolete navigation indices without touching unrelated script settings.
+    try{
+        for(let i=sessionStorage.length-1;i>=0;i--){
+            const key=sessionStorage.key(i);
+            if(key?.startsWith('lss-wa-building-index-v3:')||key?.startsWith('lss-wa-building-index-v4:'))sessionStorage.removeItem(key);
+        }
+    }catch{}
+    async function loadSchoolList(progress=()=>{}){
+        const valid=c=>c&&Date.now()>=c.at&&Date.now()-c.at<900000&&Array.isArray(c.schools)&&c.schools.every(x=>/^[1-9]\d*$/.test(String(x.id))&&schoolTypes.has(Number(x.building_type)));
+        if(valid(schoolCache))return schoolCache.schools;
         try{
             const c=JSON.parse(sessionStorage.getItem(cacheKey));
-            if(c&&Date.now()>=c.at&&Date.now()-c.at<900000&&Array.isArray(c.index)&&Array.isArray(c.schools)&&c.index.some(x=>String(x.id)===id))return indexCache=c;
+            if(valid(c)){schoolCache=c;return c.schools;}
         }catch{}
-        return null;
-    }
-    async function loadIndex(progress=()=>{}){
-        const cached=readIndexCache();if(cached)return cached;
-        if(indexPromise)return indexPromise;
-        indexPromise=(async()=>{
-            const t=performance.now();let index;
-            const schools=await readSchools(url=>request(url),origin,progress,2000,x=>index=x);
-            if(!index?.some(x=>String(x.id)===id))throw Error('Aktuelle Wache fehlt im Gebäudeindex');
-            const data={at:Date.now(),index,schools};indexCache=data;
-            try{sessionStorage.setItem(cacheKey,JSON.stringify(data));}catch{}
-            timed('Gebäudeindex gesamt',performance.now()-t);
-            return data;
-        })();
-        try{return await indexPromise;}finally{indexPromise=null;}
-    }
-    function navigationLinks(){
-        const links=[...document.querySelectorAll('a[href]')];
-        const prev=links.find(a=>/^Vorheriges Gebäude$/i.test(norm(a.textContent)));
-        const next=links.find(a=>/^Nächstes Gebäude$/i.test(norm(a.textContent)));
-        const neighbor=a=>a?linkPath(a)?.match(/^\/buildings\/([1-9]\d*)\/?$/)?.[1]??undefined:null;
-        return {prev,next,previous:neighbor(prev),following:neighbor(next)};
-    }
-    let navLinks=null,navLoad=null;
-    function updateNavigation(data){
-        if(!navLinks)return false;
-        const {prev,next,previous,following}=navLinks;
-        if(previous===undefined||following===undefined)return false;
-        const counts=navigationScope(data.index,id,previous,following);
-        if(!counts)return false;
-        for(const [a,count,side] of [[prev,counts.before,'vorher'],[next,counts.after,'nachher']]){
-            if(!a)continue;
-            let span=a.querySelector('.lss-wa-nav-count');
-            if(!span){span=el('span','lss-wa-nav-count');a.append(span);}
-            span.textContent=' ('+fmt(count)+')';span.title=fmt(count)+' Gebäude desselben Typs '+side+' · Index max. 15 Minuten alt';
-        }
-        if(navLoad){navLoad.textContent='↻';navLoad.title='Gebäudeanzahl aktualisieren';}
-        return true;
-    }
-    function initNavigation(){
-        if(isPersonnel)return;
-        navLinks=navigationLinks();
-        if(!navLinks.prev&&!navLinks.next)return;
-        if(navLinks.previous===undefined||navLinks.following===undefined)return;
-        const anchorNode=navLinks.next??navLinks.prev;
-        navLoad=button('Anzahl laden',async()=>{
-            if(navLoad.disabled)return;
-            navLoad.disabled=true;navLoad.textContent='…';
-            try{
-                if(navLoad.title==='Gebäudeanzahl aktualisieren'){indexCache=null;try{sessionStorage.removeItem(cacheKey);}catch{}}
-                const data=await loadIndex((page,n,total)=>{navLoad.title='Seite '+page+' · '+fmt(n)+(total===null?'':' / '+fmt(total));});
-                if(!updateNavigation(data)){navLoad.textContent='Anzahl unklar';navLoad.title='Kaufreihenfolge oder Gebäudetyp nicht eindeutig';}
-            }catch(e){navLoad.textContent='Anzahl laden';navLoad.title=e.message;}
-            finally{navLoad.disabled=false;}
-        });
-        navLoad.style.marginLeft='4px';anchorNode.after(navLoad);
-        const cached=readIndexCache();if(cached)updateNavigation(cached);
+        const schools=await readSchools(url=>request(url),origin,progress);
+        schoolCache={at:Date.now(),schools};
+        try{sessionStorage.setItem(cacheKey,JSON.stringify(schoolCache));}catch{}
+        return schools;
     }
     async function loadSchools(refresh=false){
         if(schoolLoading)return;schoolLoading=true;schools.body.textContent='Eigene Schulen werden gesucht …';
         try{
-            if(refresh){indexCache=null;try{sessionStorage.removeItem(cacheKey);}catch{}}
+            if(refresh){schoolCache=null;try{sessionStorage.removeItem(cacheKey);}catch{}}
             const t=performance.now();
-            const data=await loadIndex((page,count,total)=>{schools.body.textContent='Schulen suchen · Seite '+page+' · '+fmt(count)+(total===null?'':' / '+fmt(total))+' Gebäude geprüft …';});
-            updateNavigation(data);
-            const selected=schoolSelection(data.schools,b.building_type);
+            const list=await loadSchoolList((page,count,total)=>{schools.body.textContent='Schulen suchen · Seite '+page+' · '+fmt(count)+(total===null?'':' / '+fmt(total))+' Gebäude geprüft …';});
+            const selected=schoolSelection(list,b.building_type);
             selected.sort((x,y)=>Number(String(y.leitstelle_building_id)===String(b.leitstelle_building_id))-Number(String(x.leitstelle_building_id)===String(b.leitstelle_building_id))||norm(x.caption).localeCompare(norm(y.caption),'de'));
             renderTable(schools.body,['Passende eigene Schule',''],selected.map(x=>[norm(x.caption),anchor('Lehrgänge öffnen','/buildings/'+x.id)]));
             schools.body.append(button('Schulliste aktualisieren',()=>loadSchools(true)));
@@ -722,7 +652,7 @@
             b=await readBuilding();
             if(!types.has(Number(b.building_type))&&Number(b.building_type)!==14){panel.remove();recruit.remove();return;}
             if(!isPersonnel&&!ownedHint&&Number(b.building_type)!==14){panel.remove();recruit.remove();return;}
-            renderRecruit();renderExtensions();initNavigation();report('Wachendaten geladen.');
+            renderRecruit();renderExtensions();report('Wachendaten geladen.');
             if(Number(b.building_type)===14){recruit.hidden=true;education.s.hidden=true;schools.s.hidden=true;assigner.s.hidden=true;}
             if(isPersonnel){openSection(education);void loadPeople();}
             // Ein Wachenabruf, keine globale Fahrzeugliste. Metadaten parallel.
