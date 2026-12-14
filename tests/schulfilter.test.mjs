@@ -40,9 +40,10 @@ test('standalone release syntax and stable identity', () => {
     assert.match(source, /@namespace\s+lss-schulfilter/);
     const header = source.split('// ==/UserScript==')[0];
     const fields = [...header.matchAll(/^\/\/ @([\w-]+)\s+/gm)].map(match => match[1]);
-    assert.deepEqual(fields, ['name','license','version','author','description','namespace','match','match','grant','run-at','updateURL','downloadURL']);
+    assert.deepEqual(fields, ['name','license','version','author','icon','description','namespace','match','match','grant','run-at','updateURL','downloadURL']);
     assert.match(source, /@name\s+LSS Lehrgangserweiterungsfilter/);
     assert.match(source, /@author\s+cpu99 x ChatGPT/);
+    assert.ok(header.includes('@icon         https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/assets/branding/cpu99_icon_64.png'));
     assert.ok(source.includes('HINWEISE & HAFTUNGSAUSSCHLUSS'));
     assert.ok(source.includes('Copyright (c) 2026 cpu99'));
     assert.match(source, /@grant\s+none/);
