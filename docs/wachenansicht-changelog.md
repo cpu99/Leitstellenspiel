@@ -1,0 +1,61 @@
+# LSS Erweiterte Wachenansicht
+
+## 1.0.0 – 14.12.2026
+
+Erste stabile öffentliche Version nach Freigabe der dev.5 durch den Projektverantwortlichen.
+
+- Kompakte Erweiterung der nativen Wachenansicht: Personalziel, Personalwerbung, gruppierte Erweiterungen und Restzeiten.
+- Besatzungsanzeige, Fahrzeug-Personalzuweisungslinks und FMS-Wechsel 2/6.
+- Einzelqualifikationen, laufende Lehrgänge, rechnerischer Ausbildungsbedarf und bedarfsgesteuerte Schulsuche nach Organisation.
+- Personalzuweiser mit gemeinsamen Dashboard-Modulen, Sollwerten, Vorschau, Bestätigung und Abbruch; keine automatische Entfernung vorhandener Bindungen.
+- Native Gebäudenavigation unverändert, ohne zusätzliche Navigationszahlen.
+- Stabile Update-/Download-URLs auf main, Dokumentation und Installationslink in der README.
+- Diagnose optional über lss-wa-debug=1; keine zusätzliche Funktion im Standardlayout.
+- Keine funktionalen Änderungen gegenüber dev.5. Restzeiten bleiben von den verfügbaren Spielinformationen abhängig; vollständige Kompatibilität aller Sonderwachen und Fremdscripts ist nicht garantiert.
+
+## 1.0.0-dev.5
+
+- Navigationszahlen und zusätzliche Lade-/Aktualisierungsschaltfläche vollständig entfernt. Native Gebäudenavigation unverändert.
+- Vollständiger Gebäudeindex und alte Index-Caches entfernt; paginierte Schulsuche bleibt bedarfsgesteuert, mit 15 Minuten Cache ausschließlich für Schuldaten.
+- Keine weiteren funktionalen oder gestalterischen Änderungen.
+
+## 1.0.0-dev.4
+
+- Navigationszahlen ausschließlich für denselben Gebäudetyp nach Kauf-ID, unabhängig von fremden Kategorien in den nativen Nachbarlinks. Kleinwachen als eigene Kategorie; kein zusätzlicher Abruf je Wachenwechsel. Indexschema v4 mit Kleinwachenmerkmal.
+- Personalwerbung und Ziel neben den nativen Personalbuttons, Fallback unter der Funktionsleiste bei abweichendem HTML.
+- Personalzuweiser / Einstellungen eindeutig bezeichnet; Fahrzeug-Sollwerte und Ignorieren standardmäßig sichtbar beim Öffnen, weiterhin nur vorhandene Typen.
+- Ausbau-/Warteschlangenstatus kontrastreich, Restzeit als eigene größere Anzeige mit ausgeschriebenen Tagen bei lokalem Countdown. Native Zeittexte unverändert bis auf T-Abkürzung; kein roher Nullwert als Restzeit.
+- Layout, Kleinwachen-Kategorie und tatsächliche Spiel-Countdowns weiter im Live-Spiel zu prüfen.
+
+## 1.0.0-dev.3
+
+- Ausbaukosten und Fahrzeugbestand entfernt; Diagnose nur über URL-Parameter lss-wa-debug=1.
+- Erweiterungen dauerhaft unter Gebäudeinformationen, gruppiert und mit nativen Countdown-Quellen.
+- Schulfilter nach Organisation; gemeinsamer paginierter Gebäudeindex für Schul- und Navigationssuche.
+- Navigation: Kaufreihenfolge anhand IDs, Abgleich mit nativen Nachbarlinks. Index initial auf Klick, danach 15 Minuten im Sitzungscache; keine Anzeige bei Widerspruch. Bei abweichendem Umfang nur eindeutige passende Teilmenge.
+- Wachenweiser Personalzuweiser verwendet die bestehenden vier Dashboard-Module, mit Plan/Bestätigung, eigenem Soll, Ignorieren, Überspringen, optionaler Teilbesetzung, Fortschritt, Abbruch nach laufendem Fahrzeug und bestätigter Live-Anzeige. Keine Entfernung bestehender Bindungen, getrennte Einstellungen, kein Direktlauf.
+- Vorlage src/wachenansicht/main.user.js; Bundle regenerieren mit node scripts/build-wachenansicht.mjs. CI prüft die Übereinstimmung.
+- Spieltests erforderlich: Navigation und native Erweiterungszeit, Schultypen bei Sonderwachen, Zuweisung und Laufzeiten. Keine vollständige Live-Validierung ohne Spielsession.
+
+## 1.0.0-dev.2
+
+- Kompakte horizontale Funktionsleiste vor den nativen Wachen-Tabs statt neben der Überschrift; jeweils ein Detailbereich, standardmäßig geschlossen.
+- Doppelte Personal-Soll-Ist- und Stellplatz-Kennzahlen entfernt. Besatzungsübersicht im Fahrzeugbestand.
+- Größerer, ausgeschriebener Personalzuweisungsbutton; native einzelne Besatzungszahl wird bei eindeutiger Zuordnung ersetzt, nicht verdoppelt.
+- Schulsuche über paginierte V2-API mit 2.000 Gebäuden je Seite, Fortschritt, Vollständigkeitsprüfung und 15 Minuten Cache bei bestätigter Benutzer-ID. Kein Abruf beim Seitenstart.
+- Layout und Schulsuche im Live-Spiel noch zu prüfen.
+
+## 1.0.0-dev.1
+
+Eigenständiges Userscript im Entwicklungsbranch. Keine Freigabe auf main.
+
+- Personalziel und Werbung (manuell, Premium, Abbruch), bestätigte Einzelaktionen.
+- Bestand/Soll, Stellplätze aus der nativen Ansicht, Fahrzeugtypen, Besatzungsdaten, Zuweisungslinks, FMS 2/6.
+- Gruppierte Erweiterungen mit getrennten nativen Countdown-Quellen; bei fehlenden eindeutigen Zeitdaten ausdrücklicher Hinweis.
+- Personalliste nur auf Klick bzw. direkt auf der Personalseite. Mehrfachausbildungen einzeln zählen; Lehrgänge getrennt. Bedarf ist eine rechnerische Qualifikationsquote, keine Zuweisungsplanung.
+- Ausbaukosten anhand der LSSM-Metadaten; reguläre Reststufen als Summe, Erweiterungen als Einzelpreis/Katalogrestmenge (keine unzulässige Summe konkurrierender Optionen).
+- Eigene Schulen nur auf Klick über die Gebäudeliste. Keine automatische Anmeldung. Bei sehr großen Accounts potenziell langsam.
+- Metadaten 24 h pro Browsersitzung, lokale Countdown-Aktualisierung, keine regelmäßigen Serverabfragen. Diagnose zeigt tatsächliche Abrufzeiten.
+- Kein Schreibzugriff bei fehlender Bestätigung; nach unklarem Resultat Reload erforderlich.
+- Vor Veröffentlichung Spieltests: aktive/deaktivierte, im Bau befindliche und wartende Erweiterungen, tatsächliche Countdown-/Werbezeitfelder, große Wachen, Kleinwachen, THW, Bereitstellungsraum, Premium/Nichtpremium, FMS und Personaltabelle. API-Besatzungszähler sind keine individuell geprüften Bindungen. Schulzugriff öffnet nur die Schule, keine Vorauswahl des Lehrgangs.
+- Funktionsinspiration: Personalhelfer (DrTraxx) und Erweiterte Wachenansicht (Allure149/Sanni); eigenständige Umsetzung.
