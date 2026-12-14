@@ -10,7 +10,7 @@ const scriptPath = join(__dirname, '..', 'userscripts', 'LSS-Einsatzfreigabe.use
 const scriptSource = readFileSync(scriptPath, 'utf8');
 const scriptModule = { exports: {} };
 compileFunction(scriptSource, ['module'], { filename: scriptPath })(scriptModule);
-const { normalizeSettings, selectMissions, replyBody, runBatch, MAX_MISSIONS, REQUEST_DELAY } = scriptModule.exports;
+const { normalizeSettings, selectMissions, resolveMessageTemplate, replyBody, runBatch, MAX_MISSIONS, REQUEST_DELAY } = scriptModule.exports;
 const mission = (id, credits = 5000, status = 'red', extra = {}) => ({ id: String(id), name: `Mission ${id}`, credits, status, ...extra });
 const plan = [mission(1), mission(2), mission(3)];
 function fakeIO(overrides = {}) {
@@ -144,11 +144,48 @@ test('dialog flex layout is active only while open, with separately scrolling co
 });
 
 test('stable release metadata and permanent distribution path', () => {
-    assert.match(scriptSource, /^\/\/ @version\s+1\.0\.0\s*$/m);
+    assert.match(scriptSource, /^\/\/ @version\s+1\.1\.0\s*$/m);
     assert.ok(scriptSource.includes('// @license      MIT'));
     assert.ok(scriptSource.includes('// @author       cpu99 x ChatGPT'));
     assert.ok(scriptSource.includes('// @updateURL    https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Einsatzfreigabe.user.js'));
     assert.ok(scriptSource.includes('// @downloadURL  https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Einsatzfreigabe.user.js'));
     assert.ok(scriptSource.includes('HINWEISE & HAFTUNGSAUSSCHLUSS'));
     assert.ok(scriptSource.includes('MIT License'));
+});
+
+test('resolve exactly four supported date placeholders, case-insensitively and repeatedly', () => {
+    const now = new Date(2026, 11, 14, 12);
+    const template = '{wochentag}, {datum} – {WOCHENTAG+1}, {DATUM+1} ({datum+1})';
+    assert.equal(resolveMessageTemplate(template, now), 'Montag, 14.12.2026 – Dienstag, 15.12.2026 (15.12.2026)');
+    assert.equal(resolveMessageTemplate('{datum+2} {wochentag+2} {datum+0} {datum-1} {unbekannt}', now),
+        '{datum+2} {wochentag+2} {datum+0} {datum-1} {unbekannt}');
+    assert.equal(resolveMessageTemplate('Bitte "anfahren" & Grüße', now), 'Bitte "anfahren" & Grüße');
+    assert.equal(resolveMessageTemplate('', now), '');
+    assert.equal(normalizeSettings({ templates: [template] }).templates[0], template);
+    assert.equal(now.getDate(), 14);
+});
+test('tomorrow handles month, year and leap-day boundaries', () => {
+    for (const [year, month, day, expected] of [
+        [2026, 0, 31, 'Sonntag, 01.02.2026'],
+        [2026, 11, 31, 'Freitag, 01.01.2027'],
+        [2028, 1, 28, 'Dienstag, 29.02.2028'],
+        [2028, 1, 29, 'Mittwoch, 01.03.2028'],
+        [2027, 1, 28, 'Montag, 01.03.2027'],
+        [2026, 2, 28, 'Sonntag, 29.03.2026'],
+        [2026, 9, 24, 'Sonntag, 25.10.2026']
+    ]) {
+        assert.equal(resolveMessageTemplate('{wochentag+1}, {datum+1}', new Date(year, month, day, 23, 59)), expected);
+    }
+});
+test('one resolved message is sent to every mission in the batch', async () => {
+    const f = fakeIO();
+    const message = resolveMessageTemplate('Bis {wochentag+1}, {datum+1} 21.00 Uhr', new Date(2026, 11, 14, 23, 59));
+    const result = await runBatch(plan, message, f.io);
+    assert.equal(result.replies, 3);
+    assert.deepEqual(f.calls.filter(x => x.type === 'reply').map(x => x.message), Array(3).fill('Bis Dienstag, 15.12.2026 21.00 Uhr'));
+});
+test('live preview uses resolved text and batch captures a single message at start', () => {
+    assert.match(scriptSource, /ui\('messagePreview'\)\.textContent = message/);
+    assert.match(scriptSource, /const message = selectedMessage\(new Date\(\)\);\s*refreshSummary\(planned, message\)/);
+    assert.match(scriptSource, /await runBatch\(plan, message,/);
 });
