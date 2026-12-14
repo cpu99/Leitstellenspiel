@@ -1,8 +1,9 @@
 // ==UserScript==
 // @name         LSS Statistik-Dashboard
 // @license      MIT
-// @version      3.4.0
+// @version      3.4.1
 // @author       cpu99 x ChatGPT
+// @icon         https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/assets/branding/cpu99_icon_64.png
 // @description  Nur lesende Gebäude- und Fahrzeugstatistiken, Erweiterungsübersicht, Filter, Diagramme und CSV-Export
 // @namespace    local.lss.statistics.readonly
 // @match        https://www.leitstellenspiel.de/

@@ -1,5 +1,9 @@
 # LSS Erweiterte Wachenansicht
 
+## 1.0.1 – 14.12.2026
+
+- Einheitliches cpu99-Script-Icon. Keine funktionalen Änderungen.
+
 ## 1.0.0 – 14.12.2026
 
 Erste stabile öffentliche Version nach Freigabe der dev.5 durch den Projektverantwortlichen.

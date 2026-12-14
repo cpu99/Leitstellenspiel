@@ -1,8 +1,9 @@
 // ==UserScript==
 // @name         LSS Einsatzfreigabe
 // @license      MIT
-// @version      1.1.0
+// @version      1.1.1
 // @author       cpu99 x ChatGPT
+// @icon         https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/assets/branding/cpu99_icon_64.png
 // @description  Gibt nach manueller Bestätigung bis zu 40 eigene Einsätze nach Creditwert frei, optional mit Rückmeldung.
 // @namespace    https://github.com/cpu99/Leitstellenspiel
 // @match        https://www.leitstellenspiel.de/

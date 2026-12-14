@@ -1,5 +1,9 @@
 # LSS Einsatzfreigabe – Versionshistorie
 
+## 1.1.1 – 2026-12-14
+
+- Einheitliches cpu99-Script-Icon. Freigabelogik unverändert.
+
 ## 1.1.0 – 2026-12-14
 
 - Dynamische Platzhalter in Rückmeldungen: `{wochentag}`, `{datum}`, `{wochentag+1}` und `{datum+1}` für heute bzw. morgen.

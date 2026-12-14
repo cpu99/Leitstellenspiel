@@ -144,7 +144,7 @@ test('dialog flex layout is active only while open, with separately scrolling co
 });
 
 test('stable release metadata and permanent distribution path', () => {
-    assert.match(scriptSource, /^\/\/ @version\s+1\.1\.0\s*$/m);
+    assert.match(scriptSource, /^\/\/ @version\s+1\.1\.1\s*$/m);
     assert.ok(scriptSource.includes('// @license      MIT'));
     assert.ok(scriptSource.includes('// @author       cpu99 x ChatGPT'));
     assert.ok(scriptSource.includes('// @updateURL    https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Einsatzfreigabe.user.js'));

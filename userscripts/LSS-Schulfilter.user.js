@@ -1,8 +1,9 @@
 // ==UserScript==
 // @name         LSS Lehrgangserweiterungsfilter
 // @license      MIT
-// @version      1.0.4
+// @version      1.0.5
 // @author       cpu99 x ChatGPT
+// @icon         https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/assets/branding/cpu99_icon_64.png
 // @description  Filtert die Personalauswahl in Schulen nach vorhandenen Erweiterungen, unabhängig vom Ausbaustatus.
 // @namespace    lss-schulfilter
 // @match        https://www.leitstellenspiel.de/buildings/*

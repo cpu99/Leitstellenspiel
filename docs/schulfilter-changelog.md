@@ -1,5 +1,9 @@
 # LSS Lehrgangserweiterungsfilter – Versionshistorie
 
+## 1.0.5 – 2026-12-14
+
+- Einheitliches cpu99-Script-Icon. Filterlogik unverändert.
+
 ## 1.0.4 – 2026-12-07
 
 - Anzeigename auf LSS Lehrgangserweiterungsfilter geändert.

@@ -1,3 +1,7 @@
+## [3.4.1] – 2026-12-14
+
+- Einheitliches cpu99-Script-Icon für beide Dashboard-Editionen. Keine funktionalen Änderungen.
+
 ## [3.4.0] – 2026-12-01
 
 ### Neu (Verwaltungs-Dashboard)
