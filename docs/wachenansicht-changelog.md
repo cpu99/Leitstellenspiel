@@ -1,5 +1,13 @@
 # LSS Erweiterte Wachenansicht
 
+## 1.0.0-dev.4
+
+- Navigationszahlen ausschließlich für denselben Gebäudetyp nach Kauf-ID, unabhängig von fremden Kategorien in den nativen Nachbarlinks. Kleinwachen als eigene Kategorie; kein zusätzlicher Abruf je Wachenwechsel. Indexschema v4 mit Kleinwachenmerkmal.
+- Personalwerbung und Ziel neben den nativen Personalbuttons, Fallback unter der Funktionsleiste bei abweichendem HTML.
+- Personalzuweiser / Einstellungen eindeutig bezeichnet; Fahrzeug-Sollwerte und Ignorieren standardmäßig sichtbar beim Öffnen, weiterhin nur vorhandene Typen.
+- Ausbau-/Warteschlangenstatus kontrastreich, Restzeit als eigene größere Anzeige mit ausgeschriebenen Tagen bei lokalem Countdown. Native Zeittexte unverändert bis auf T-Abkürzung; kein roher Nullwert als Restzeit.
+- Layout, Kleinwachen-Kategorie und tatsächliche Spiel-Countdowns weiter im Live-Spiel zu prüfen.
+
 ## 1.0.0-dev.3
 
 - Ausbaukosten und Fahrzeugbestand entfernt; Diagnose nur über URL-Parameter lss-wa-debug=1.

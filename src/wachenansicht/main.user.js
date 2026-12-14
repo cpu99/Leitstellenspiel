@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Erweiterte Wachenansicht
 // @license      MIT
-// @version      1.0.0-dev.3
+// @version      1.0.0-dev.4
 // @author       cpu99 x ChatGPT
 // @description  Kompakte Fahrzeug-, Personal-, Ausbildungs- und Erweiterungsübersicht für einzelne Wachen.
 // @namespace    cpu99
@@ -49,21 +49,34 @@
     }
     function navigationScope(list,current,previous,next){
         const here=list.find(x=>String(x.id)===String(current));if(!here)return null;
-        // Prefer the explicitly requested all-building order, if both real neighbors agree.
-        const all=navigationCounts(list,current,previous,next);if(all)return all;
-        const center=x=>String(x.leitstelle_building_id??'')===String(here.leitstelle_building_id??'');
-        const type=x=>Number(x.building_type)===Number(here.building_type);
-        const candidates=[list.filter(center),list.filter(type),list.filter(x=>center(x)&&type(x))].map(x=>navigationCounts(x,current,previous,next)).filter(Boolean);
-        if(candidates.length&&candidates.every(x=>x.before===candidates[0].before&&x.after===candidates[0].after))return candidates[0];
-        return null;
+        const type=category(here);
+        if(int(type)===null)return null;
+        const same=list.filter(x=>category(x)===type);
+        const ids=same.map(x=>String(x.id));
+        if(new Set(ids).size!==ids.length||ids.some(x=>!/^[1-9]\d*$/.test(x)||!Number.isSafeInteger(Number(x))))return null;
+        const sorted=ids.sort((a,b)=>Number(a)-Number(b)),i=sorted.indexOf(String(current));
+        if(i<0)return null;
+        // The native navigation may also visit other building types. The label
+        // counts ONLY this category, not all destinations of the native buttons.
+        if(previous!=null&&(!/^[1-9]\d*$/.test(String(previous))||Number(previous)>=Number(current)))return null;
+        if(next!=null&&(!/^[1-9]\d*$/.test(String(next))||Number(next)<=Number(current)))return null;
+        return {before:i,after:sorted.length-i-1,total:sorted.length};
     }
-    const category = b => b.small_building===true ? ({0:18,2:20,6:19}[b.building_type] ?? b.building_type) : b.building_type;
+    const category = b => {const t=int(b?.building_type);return b?.small_building===true?({0:18,2:20,6:19}[t]??t):t;};
     const phase = b => b.hiring_automatic===true?'auto':
         b.hiring_automatic===false&&int(b.hiring_phase)!==null?(int(b.hiring_phase)>0?'manual':'off'):'unknown';
     function countdown(ms, now=Date.now()) {
         const s=Math.max(0,Math.ceil((ms-now)/1000));
         return (Math.floor(s/86400)?Math.floor(s/86400)+' T ':'')+
             [Math.floor(s/3600)%24,Math.floor(s/60)%60,s%60].map(n=>String(n).padStart(2,'0')).join(':');
+    }
+    function clockDisplay(text,end,now=Date.now()){
+        const native=norm(text);
+        // Preserve the game's wording where it provides an actual duration.
+        // A raw initial "0" is not a useful countdown.
+        if(native&&!/^(?:0|[-–—]+)$/.test(native))return native.replace(/^(\d+)\s*T\s+(?=\d\d:)/i,(_,n)=>n+' '+(n==='1'?'Tag':'Tage')+' · ');
+        if(end!==null&&end!==undefined)return countdown(end,now).replace(/^(\d+)\s*T\s+/i,(_,n)=>n+' '+(n==='1'?'Tag':'Tage')+' · ');
+        return 'Restzeit nicht verfügbar';
     }
     function timestamp(value) {
         if(typeof value==='number' || /^\d{10,13}$/.test(String(value))) {
@@ -156,7 +169,7 @@
             for(const x of list){
                 const key=String(x?.id??'');
                 if(!/^[1-9]\d*$/.test(key)||seen.has(key))throw Error('Ungültige oder doppelte Gebäude-ID');
-                seen.add(key);count++;index.push({id:key,building_type:Number(x.building_type),leitstelle_building_id:x.leitstelle_building_id??null});
+                seen.add(key);count++;index.push({id:key,building_type:int(x.building_type),small_building:x.small_building===true,leitstelle_building_id:x.leitstelle_building_id??null});
                 if(schoolTypes.has(Number(x.building_type)))schools.push({id:key,caption:norm(x.caption),building_type:Number(x.building_type),leitstelle_building_id:x.leitstelle_building_id??null});
             }
             const next=paging.next_page;
@@ -200,7 +213,7 @@
         return {compact,rows:selected,skipped:rows.length-selected.length};
     }
     if(typeof module==='object'&&module.exports){
-        module.exports={int,group,category,phase,countdown,timestamp,extState,levelCosts,capacity,demand,summarizePeople,readSchools,findPanelMount,crewTextNode,relevantSchoolTypes,schoolSelection,navigationCounts,navigationScope,assignmentInputs};return;
+        module.exports={int,group,category,phase,countdown,timestamp,extState,levelCosts,capacity,demand,summarizePeople,readSchools,findPanelMount,crewTextNode,relevantSchoolTypes,schoolSelection,navigationCounts,navigationScope,assignmentInputs,clockDisplay};return;
     }
     const match=location.pathname.match(/^\/buildings\/([1-9]\d*)(\/personals)?\/?$/);
     if(!match||document.getElementById('lss-wa-panel'))return;
@@ -225,8 +238,12 @@
         '#lss-wa-panel .wa-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px}'+
         '#lss-wa-panel .wa-title{font-size:13px;font-weight:600;white-space:nowrap}'+
         '#lss-wa-panel .wa-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:5px 0}'+
-        '#lss-wa-panel .wa-recruit{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.35)}'+
-        '#lss-wa-panel .wa-recruit:empty{display:none}'+
+        '.lss-wa-recruit{display:inline-flex;align-items:center;gap:7px;flex-wrap:wrap;vertical-align:middle;margin-left:12px;padding:2px 0;max-width:100%;text-align:left}'+
+        '.lss-wa-recruit.wa-recruit-fallback{display:flex;margin:0;padding:7px 10px;border-top:1px solid rgba(128,128,128,.35)}'+
+        '.lss-wa-recruit:empty{display:none}'+
+        '.lss-wa-recruit .wa-muted{font-size:12px;opacity:.9}'+
+        '.lss-wa-recruit input[type=number]{width:80px;height:26px;padding:2px 6px}'+
+        '.lss-wa-recruit .btn{font-size:12px;padding:4px 8px;line-height:1.35}'+
         '#lss-wa-panel .wa-nav{display:flex;align-items:center;gap:5px;flex-wrap:wrap}'+
         '#lss-wa-panel .wa-nav .btn{font-size:12px;padding:5px 10px;line-height:1.35}'+
         '#lss-wa-panel .wa-nav .wa-selected{background:#bd2529!important;color:#fff!important;border-color:#a51e22!important}'+
@@ -245,7 +262,12 @@
         '.lss-wa-extensions[hidden],#lss-wa-extension-label[hidden]{display:none!important}'+
         '.lss-wa-extension-grid{display:flex;flex-direction:column;gap:3px;align-items:flex-start}'+
         '.lss-wa-extension-item{display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-height:20px;white-space:normal}'+
-        '.lss-wa-extension-item .label{font-size:11px;line-height:1.4;padding:2px 5px}'+
+        '.lss-wa-extension-item .label{font-size:12px;line-height:1.5;padding:2px 6px}'+
+        '.lss-wa-extension-item .lss-wa-build-state{background:#ffcf70!important;color:#382500!important;font-weight:700;font-size:12px;border:1px solid #b58027;border-radius:4px;padding:3px 7px;line-height:1.4;white-space:nowrap}'+
+        '.lss-wa-clock{display:inline-block;background:rgba(127,127,127,.13);color:inherit;border:1px solid #b58027;border-radius:4px;padding:3px 8px;font-size:13px;font-weight:600;line-height:1.4;white-space:nowrap;font-variant-numeric:tabular-nums}'+
+        '#lss-wa-panel .wa-assignment-heading{font-size:14px;font-weight:600;margin:0 0 7px}'+
+        '#lss-wa-panel .wa-assignment-config{margin:8px 0;padding:8px;border:1px solid rgba(128,128,128,.35);border-radius:4px}'+
+        '#lss-wa-panel .wa-assignment-config summary{cursor:pointer;font-weight:600;margin-bottom:6px}'+
         '#lss-wa-panel .wa-assignment-settings{display:flex;gap:10px;align-items:center;flex-wrap:wrap}'+
         '#lss-wa-panel .wa-assignment-settings label{margin:0;font-weight:normal}'+
         '.lss-wa-vehicle-action{display:inline-flex;align-items:center;gap:8px;margin-left:10px;white-space:nowrap;vertical-align:middle}'+
@@ -253,9 +275,9 @@
         '#vehicle_table .lss-wa-crew{font-variant-numeric:tabular-nums;white-space:nowrap}';
     document.head.append(style);
     const panel=el('section');panel.id='lss-wa-panel';
-    const recruit=el('div','wa-recruit'),top=el('div','wa-toolbar'),nav=el('div','wa-nav'),title=el('strong','wa-title','Erweiterte Wachenansicht');
+    const recruit=el('span','lss-wa-recruit'),top=el('div','wa-toolbar'),nav=el('div','wa-nav'),title=el('strong','wa-title','Erweiterte Wachenansicht');
     const status=el('div','wa-status','Wachendaten werden geladen …');status.setAttribute('role','status');
-    top.append(title,nav);panel.append(recruit,top,status);
+    top.append(title,nav);panel.append(top,status,recruit);recruit.classList.add('wa-recruit-fallback');
     const sections=[];let activeSection=null;
     function openSection(section){
         activeSection=activeSection===section?null:section;
@@ -270,10 +292,10 @@
         d.id='lss-wa-section-'+sections.length;s.setAttribute('aria-controls',d.id);
         sections.push(section);nav.append(s);panel.append(d);return section;
     }
-    const education=detail('Ausbildungen & Ausbildungsbedarf'),schools=detail('Schulen / Lehrgänge'),assigner=detail('Personalzuweiser');
+    const education=detail('Ausbildungen & Ausbildungsbedarf'),schools=detail('Schulen / Lehrgänge'),assigner=detail('Personalzuweiser / Einstellungen');
     const debug=new URLSearchParams(location.search).get('lss-wa-debug')==='1';
     const diag=debug?detail('Diagnose'):null;
-    if(diag)diag.s.title='Version 1.0.0-dev.3 · Ladezeiten';
+    if(diag)diag.s.title='Version 1.0.0-dev.4 · Ladezeiten';
     const extensionBox=el('div','lss-wa-extensions'),ext={body:el('div','lss-wa-extension-grid')};
     extensionBox.append(ext.body);extensionBox.hidden=true;
     const mount=findPanelMount(document,heading,isPersonnel);
@@ -283,6 +305,15 @@
         const dt=el('dt',null,'Erweiterungen:'),dd=el('dd');dd.append(extensionBox);
         dt.id='lss-wa-extension-label';dt.hidden=true;info.append(dt,dd);
     }else if(!isPersonnel)panel.before(extensionBox);
+    // Append to the existing Personal: value, after its native advertising
+    // controls. If the markup differs, use the lower row inside the panel.
+    if(!isPersonnel&&info){
+        const personalLabel=[...info.querySelectorAll('dt')].find(dt=>/^Personal\s*:?\s*$/i.test(norm(dt.textContent)));
+        const personalValue=personalLabel?.nextElementSibling;
+        if(personalValue?.tagName==='DD'){
+            personalValue.append(recruit);recruit.classList.remove('wa-recruit-fallback');
+        }
+    }
     const report=(msg,error=false)=>{status.textContent=msg;status.hidden=!error&&/^(Übersicht geladen\.|Wachendaten geladen\.)$/.test(msg);status.classList.toggle('wa-red',error);};
     const times=new Map();const timed=(key,t)=>{times.set(key,t);if(diag)diag.body.textContent=[...times].map(([k,v])=>k+': '+Math.round(v)+' ms').join(' · ');};
     const clocks=new Map();let ticker=null;
@@ -295,7 +326,7 @@
         for(const [target,x] of clocks){
             if(!target.isConnected){clocks.delete(target);continue;}
             const text=x.source?.isConnected?norm(x.source.textContent):'';
-            target.textContent=text||(x.end!==null&&x.end!==undefined?countdown(x.end):'Restzeit nicht verfügbar');
+            const display=clockDisplay(text,x.end);if(target.textContent!==display)target.textContent=display;
         }
         if(!clocks.size&&ticker){clearInterval(ticker);ticker=null;}
     }
@@ -358,9 +389,9 @@
         recruit.append(el('span',null,'Personalziel:'),input,save);
         const info=el('span','wa-muted',p==='auto'?'Automatische Werbung aktiv':p==='manual'?'Werbephase: '+int(b.hiring_phase)+' Tag(e) laut API':p==='off'?'Keine Werbung aktiv':'Werbestatus unbekannt');
         recruit.append(info);
-        const timer=[...document.querySelectorAll('[id*="hir" i][id*="countdown" i], [id*="recruit" i][id*="countdown" i]')].find(x=>!panel.contains(x));
+        const timer=[...document.querySelectorAll('[id*="hir" i][id*="countdown" i], [id*="recruit" i][id*="countdown" i]')].find(x=>!panel.contains(x)&&!recruit.contains(x));
         const end=timestamp(b.hiring_end_at??b.hiring_ends_at??b.hiring_phase_end_at);
-        if(p==='manual'&&(timer||end!==null)){const clock=el('span','label label-warning');recruit.append(clock);bindClock(clock,timer,end);}
+        if(p==='manual'&&(timer||end!==null)){const clock=el('span','lss-wa-clock');recruit.append(clock);bindClock(clock,timer,end);}
         else if(p==='manual')recruit.append(el('span','wa-muted','(genaue Restzeit nicht verfügbar)'));
         const hire=mode=>write('Personalwerbung',async()=>{
             const fresh=await readBuilding();
@@ -411,8 +442,8 @@
             item.append(el('strong',null,name));
             for(const st of states){
                 const text=(st.n>1?st.n+'× ':'')+(st.state==='Aktiv'?'✓':st.state==='Nicht gebaut'?'✕':st.state);
-                const badge=el('span','label '+cls(st.state),text);badge.title=st.n+' × '+st.state;item.append(badge);
-                for(const timer of st.timers??[]){const c=el('span','label label-warning');item.append(c);bindClock(c,timer.source,timer.end);}
+                const badge=el('span','label '+cls(st.state),text);if(st.state.includes('Bau')||st.state==='Warteschlange')badge.classList.add('lss-wa-build-state');badge.title=st.n+' × '+st.state;item.append(badge);
+                for(const timer of st.timers??[]){const c=el('span','lss-wa-clock');item.append(c);bindClock(c,timer.source,timer.end);}
             }
             ext.body.append(item);
         }
@@ -504,7 +535,7 @@
         }catch(e){education.body.textContent=e.message;education.body.append(button('Erneut laden',loadPeople));}
     }
     let schoolLoading=false,indexPromise=null,indexCache=null;
-    const cacheKey='lss-wa-building-index-v3:'+String(window.user_id??'session');
+    const cacheKey='lss-wa-building-index-v4:'+String(window.user_id??'session');
     function readIndexCache(){
         if(indexCache)return indexCache;
         try{
@@ -545,7 +576,7 @@
             if(!a)continue;
             let span=a.querySelector('.lss-wa-nav-count');
             if(!span){span=el('span','lss-wa-nav-count');a.append(span);}
-            span.textContent=' ('+fmt(count)+')';span.title=fmt(count)+' Gebäude '+side+' · Index max. 15 Minuten alt';
+            span.textContent=' ('+fmt(count)+')';span.title=fmt(count)+' Gebäude desselben Typs '+side+' · Index max. 15 Minuten alt';
         }
         if(navLoad){navLoad.textContent='↻';navLoad.title='Gebäudeanzahl aktualisieren';}
         return true;
@@ -562,7 +593,7 @@
             try{
                 if(navLoad.title==='Gebäudeanzahl aktualisieren'){indexCache=null;try{sessionStorage.removeItem(cacheKey);}catch{}}
                 const data=await loadIndex((page,n,total)=>{navLoad.title='Seite '+page+' · '+fmt(n)+(total===null?'':' / '+fmt(total));});
-                if(!updateNavigation(data)){navLoad.textContent='Anzahl unklar';navLoad.title='Native Navigationsreihenfolge stimmt nicht eindeutig mit dem Index überein';}
+                if(!updateNavigation(data)){navLoad.textContent='Anzahl unklar';navLoad.title='Kaufreihenfolge oder Gebäudetyp nicht eindeutig';}
             }catch(e){navLoad.textContent='Anzahl laden';navLoad.title=e.message;}
             finally{navLoad.disabled=false;}
         });
@@ -611,7 +642,7 @@
     function renderAssigner(){
         assigner.body.replaceChildren();
         if(!vm||!vehicles){assigner.body.textContent='Fahrzeugdaten oder Metadaten fehlen.';return;}
-        const settings=el('div','wa-assignment-settings'),note=el('div','wa-muted','Nur diese Wache · bestehende Bindungen bleiben erhalten · keine Zuweisung ohne Bestätigung.');
+        const settings=el('div','wa-assignment-settings'),settingsTitle=el('div','wa-assignment-heading','Einstellungen Personalzuweiser'),note=el('div','wa-muted','Nur diese Wache · bestehende Bindungen bleiben erhalten · keine Zuweisung ohne Bestätigung.');
         const policy=el('select','form-control input-sm');policy.style.width='auto';
         for(const [value,name] of [['strict','Ohne Ausbildung: nur ungeschultes Personal'],['prefer','Ohne Ausbildung: ungeschult bevorzugen'],['any','Ohne Ausbildung: beliebiges Personal']]){
             const opt=el('option',null,name);opt.value=value;policy.append(opt);
@@ -622,7 +653,7 @@
         check('Ohne Ausbildungsanforderungen überspringen','skipUntrained');
         check('API-Besatzung erfüllt überspringen','skipFull');
         check('Teilbesetzung zulassen','allowPartial');
-        const config=el('details'),summary=el('summary',null,'Soll-Besatzung je vorhandenem Fahrzeugtyp'),configBody=el('div');
+        const config=el('details','wa-assignment-config'),summary=el('summary',null,'Fahrzeug-Einstellungen · Eigenes Soll / Ignorieren'),configBody=el('div');config.open=true;
         const rows=[];
         for(const [type,items] of group(vehicles,v=>String(v.vehicle_type))){
             const m=vm[type],bounds=assignment.personnelBounds(m);if(!bounds)continue;
@@ -637,7 +668,7 @@
         const bar=el('div','wa-row'),output=el('div'),progress=el('div','wa-muted');
         const planBtn=button('Zuweisungsplan prüfen',prepare,'btn-primary'),runBtn=button('Zuweisung bestätigen',execute,'btn-success'),stopBtn=button('Abbrechen',()=>{stopAssignment=true;stopBtn.disabled=true;progress.textContent='Abbruch nach dem laufenden Fahrzeug …';},'btn-danger');
         runBtn.disabled=true;stopBtn.disabled=true;bar.append(planBtn,runBtn,stopBtn,progress);
-        assigner.body.append(note,settings,config,bar,output);
+        assigner.body.append(settingsTitle,note,settings,config,bar,output);
         function invalidate(){savePrefs();runBtn.disabled=true;output.replaceChildren();progress.textContent='Einstellungen geändert – neu planen.';}
         function setRunning(value){assignmentRunning=value;lock(value);planBtn.disabled=value||blocked;runBtn.disabled=value||blocked||!approved;stopBtn.disabled=!value;
             for(const x of [...settings.querySelectorAll('input,select'),...configBody.querySelectorAll('input')])x.disabled=value;}
@@ -689,8 +720,8 @@
     async function init(){
         try{
             b=await readBuilding();
-            if(!types.has(Number(b.building_type))&&Number(b.building_type)!==14){panel.remove();return;}
-            if(!isPersonnel&&!ownedHint&&Number(b.building_type)!==14){panel.remove();return;}
+            if(!types.has(Number(b.building_type))&&Number(b.building_type)!==14){panel.remove();recruit.remove();return;}
+            if(!isPersonnel&&!ownedHint&&Number(b.building_type)!==14){panel.remove();recruit.remove();return;}
             renderRecruit();renderExtensions();initNavigation();report('Wachendaten geladen.');
             if(Number(b.building_type)===14){recruit.hidden=true;education.s.hidden=true;schools.s.hidden=true;assigner.s.hidden=true;}
             if(isPersonnel){openSection(education);void loadPeople();}

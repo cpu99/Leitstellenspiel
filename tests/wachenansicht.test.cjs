@@ -102,3 +102,18 @@ test('assignment adapter uses dashboard type bounds and skips fulfilled API only
 test('standalone userscript matches generated shared sources',()=>{
     require('node:child_process').execFileSync(process.execPath,['scripts/build-wachenansicht.mjs','--check'],{cwd:path.join(__dirname,'..')});
 });
+
+test('navigation counts only the current building category regardless of other adjacent types',()=>{
+    const list=[{id:1,building_type:0},{id:2,building_type:6},{id:3,building_type:0},
+        {id:4,building_type:0,small_building:true},{id:5,building_type:6},{id:6,building_type:0},{id:7,building_type:2}];
+    const c=m.navigationScope(list,'3','2','4');
+    assert.equal(c.before,1);assert.equal(c.after,1);assert.equal(c.total,3);
+    const small=m.navigationScope(list,'4','3','5');assert.equal(small.total,1);
+    assert.equal(m.navigationScope(list,'3','6','4'),null);
+});
+test('countdown preserves useful game text, formats fallback, ignores raw zero',()=>{
+    assert.equal(m.clockDisplay('2 Tage 03:04:05',null),'2 Tage 03:04:05');
+    assert.equal(m.clockDisplay('0',90061000,0),'1 Tag · 01:01:01');
+    assert.equal(m.clockDisplay('0',null),'Restzeit nicht verfügbar');
+    assert.equal(m.clockDisplay('2 T 03:04:05',null),'2 Tage · 03:04:05');
+});
