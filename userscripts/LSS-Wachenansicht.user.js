@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Erweiterte Wachenansicht
 // @license      MIT
-// @version      1.0.0-dev.5
+// @version      1.0.0
 // @author       cpu99 x ChatGPT
 // @description  Kompakte Fahrzeug-, Personal-, Ausbildungs- und Erweiterungsübersicht für einzelne Wachen.
 // @namespace    cpu99
@@ -9,8 +9,8 @@
 // @match        https://leitstellenspiel.de/buildings/*
 // @grant        none
 // @run-at       document-idle
-// @updateURL    https://raw.githubusercontent.com/cpu99/Leitstellenspiel/development/wachenansicht-v1.0.0/userscripts/LSS-Wachenansicht.user.js
-// @downloadURL  https://raw.githubusercontent.com/cpu99/Leitstellenspiel/development/wachenansicht-v1.0.0/userscripts/LSS-Wachenansicht.user.js
+// @updateURL    https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Wachenansicht.user.js
+// @downloadURL  https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Wachenansicht.user.js
 // ==/UserScript==
 
 /*
@@ -1021,7 +1021,7 @@ return { planActionCount, executable, sameApprovedPlan, directBuildingTargets, a
     const education=detail('Ausbildungen & Ausbildungsbedarf'),schools=detail('Schulen / Lehrgänge'),assigner=detail('Personalzuweiser / Einstellungen');
     const debug=new URLSearchParams(location.search).get('lss-wa-debug')==='1';
     const diag=debug?detail('Diagnose'):null;
-    if(diag)diag.s.title='Version 1.0.0-dev.5 · Ladezeiten';
+    if(diag)diag.s.title='Version 1.0.0 · Ladezeiten';
     const extensionBox=el('div','lss-wa-extensions'),ext={body:el('div','lss-wa-extension-grid')};
     extensionBox.append(ext.body);extensionBox.hidden=true;
     const mount=findPanelMount(document,heading,isPersonnel);

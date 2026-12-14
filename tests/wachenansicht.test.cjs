@@ -106,3 +106,10 @@ test('native navigation is untouched and no full building index is retained',()=
     assert.doesNotMatch(source,/initNavigation|navigationCounts|navigationScope|lss-wa-nav-count|Anzahl laden|index\.push/);
     assert.equal(typeof m.navigationScope,'undefined');
 });
+
+test('stable Wachenansicht metadata uses the public main path',()=>{
+    const source=fs.readFileSync(path.join(__dirname,'../userscripts/LSS-Wachenansicht.user.js'),'utf8');
+    assert.match(source,/^\/\/ @version\s+1\.0\.0$/m);
+    assert.match(source,/^\/\/ @updateURL\s+https:\/\/raw\.githubusercontent\.com\/cpu99\/Leitstellenspiel\/main\/userscripts\/LSS-Wachenansicht\.user\.js$/m);
+    assert.match(source,/^\/\/ @downloadURL\s+https:\/\/raw\.githubusercontent\.com\/cpu99\/Leitstellenspiel\/main\/userscripts\/LSS-Wachenansicht\.user\.js$/m);
+});

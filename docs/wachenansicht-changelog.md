@@ -1,5 +1,18 @@
 # LSS Erweiterte Wachenansicht
 
+## 1.0.0 – 14.12.2026
+
+Erste stabile öffentliche Version nach Freigabe der dev.5 durch den Projektverantwortlichen.
+
+- Kompakte Erweiterung der nativen Wachenansicht: Personalziel, Personalwerbung, gruppierte Erweiterungen und Restzeiten.
+- Besatzungsanzeige, Fahrzeug-Personalzuweisungslinks und FMS-Wechsel 2/6.
+- Einzelqualifikationen, laufende Lehrgänge, rechnerischer Ausbildungsbedarf und bedarfsgesteuerte Schulsuche nach Organisation.
+- Personalzuweiser mit gemeinsamen Dashboard-Modulen, Sollwerten, Vorschau, Bestätigung und Abbruch; keine automatische Entfernung vorhandener Bindungen.
+- Native Gebäudenavigation unverändert, ohne zusätzliche Navigationszahlen.
+- Stabile Update-/Download-URLs auf main, Dokumentation und Installationslink in der README.
+- Diagnose optional über lss-wa-debug=1; keine zusätzliche Funktion im Standardlayout.
+- Keine funktionalen Änderungen gegenüber dev.5. Restzeiten bleiben von den verfügbaren Spielinformationen abhängig; vollständige Kompatibilität aller Sonderwachen und Fremdscripts ist nicht garantiert.
+
 ## 1.0.0-dev.5
 
 - Navigationszahlen und zusätzliche Lade-/Aktualisierungsschaltfläche vollständig entfernt. Native Gebäudenavigation unverändert.

@@ -2,7 +2,7 @@
 
 Kostenlose, inoffizielle Userscripts für [Leitstellenspiel.de](https://www.leitstellenspiel.de/), insbesondere für Spieler mit großen Gebäude- und Fahrzeugbeständen.
 
-Seit Dashboard-Version **3.0.0** stehen zwei Dashboard-Varianten auf einer gemeinsamen Codebasis zur Verfügung. Zusätzlich gibt es die eigenständigen Scripts LSS Lehrgangserweiterungsfilter und LSS Einsatzfreigabe. Alle Scripts sind kostenlos.
+Seit Dashboard-Version **3.0.0** stehen zwei Dashboard-Varianten auf einer gemeinsamen Codebasis zur Verfügung. Zusätzlich gibt es die eigenständigen Scripts LSS Lehrgangserweiterungsfilter, LSS Einsatzfreigabe und LSS Erweiterte Wachenansicht. Alle Scripts sind kostenlos.
 
 ## 📥 Installation
 
@@ -14,6 +14,7 @@ Voraussetzung ist eine Userscript-Erweiterung wie [Tampermonkey](https://www.tam
 | **LSS Verwaltungs-Dashboard** | Alle Statistikfunktionen sowie Verwaltungsfunktionen | [Installieren](https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Verwaltungs-Dashboard.user.js) |
 | **LSS Lehrgangserweiterungsfilter** | Wachen in Schulen nach vorhandenen Erweiterungen filtern | [Installieren](https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Schulfilter.user.js) |
 | **LSS Einsatzfreigabe** | Eigene Einsätze nach durchschnittlichem Creditwert im Verband freigeben, optional mit Rückmeldung | [Installieren](https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Einsatzfreigabe.user.js) |
+| **LSS Erweiterte Wachenansicht** | Personalwerbung, Erweiterungsstatus, Ausbildung und Personalzuweisung direkt an der Wache | [Installieren](https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Wachenansicht.user.js) |
 
 ### Dashboards
 
@@ -61,6 +62,27 @@ Ein manueller Abbruch beendet zuerst den laufenden Einsatz einschließlich der g
 Die Entwicklungsversion einmalig über den stabilen Installationslink aktualisieren; danach sind Update- und Download-URL auf den Main-Branch gerichtet.
 
 Versionshistorie: [Einsatzfreigabe-Changelog](docs/einsatzfreigabe-changelog.md).
+
+### LSS Erweiterte Wachenansicht
+
+Eigenständiges Userscript mit eigener Versionsnummer. Die vorhandene Wachenansicht wird ergänzt, ohne dass eines der Dashboards installiert sein muss.
+
+- Personalziel und Personalwerbung (1–3 Tage, automatisch bei Premium, Abbruch) direkt bei den Personalinformationen.
+- Gruppierte Erweiterungsübersicht mit Bauzustand und lokaler Restzeitanzeige, sofern eindeutige Zeitinformationen verfügbar sind.
+- Aktuelle und maximale Fahrzeugbesatzung, Schnellzugriff auf die Personalzuweisung und Wechsel zwischen FMS 2 und 6.
+- Ausbildungsübersicht mit Einzelqualifikationen, laufenden Lehrgängen und rechnerischem Ausbildungsbedarf.
+- Schnellzugriff auf eigene Schulen passend zur Organisation der Wache.
+- Personalzuweiser für die aktuelle Wache mit individuell einstellbaren Soll-Besatzungen, Ausbildungsanforderungen, Vorschau, ausdrücklicher Bestätigung und Abbruchmöglichkeit.
+
+Personalauswertung und Schulsuche werden bei Bedarf geladen. Die Schulsuche verwendet die paginierte V2-API und speichert nur die Schuldaten bis zu 15 Minuten in der Browsersitzung. Bei großen Beständen können die Suche und die Prüfung tatsächlicher Personalbindungen länger dauern. Fahrzeug- und Gebäudemetadaten stammen ergänzend aus der LSSM-API.
+
+Der Personalzuweiser verwendet dieselbe Planungs- und Prüflogik wie das Verwaltungs-Dashboard, speichert seine Einstellungen jedoch separat. Bestehende Bindungen werden nicht automatisch gelöst. Schreibaktionen erfolgen nur nach Benutzerinteraktion; die Personalzuweisung erfordert eine Planprüfung und Bestätigung. Bei unklarem Serverzustand muss die Seite neu geladen werden. Die Ausbildungsbedarfsanzeige ist eine rechnerische Qualifikationsquote, keine vollständige individuelle Zuordnungsprüfung.
+
+Für die Installation den obigen Link öffnen, im Userscript-Manager bestätigen und eine eigene Wache im Spiel öffnen. Andere Scripts mit vergleichbaren Wachen- oder Personalzuweisungsfunktionen können zu doppelten Bedienelementen führen; bei Konflikten bitte die entsprechenden Fremdscripts deaktivieren.
+
+Wer bisher die Entwicklungsversion installiert hat, sollte einmalig den stabilen Installationslink verwenden. Die Update- und Download-URL zeigen danach auf den Main-Branch.
+
+Funktionsinspiration: Personalhelfer (DrTraxx) und Erweiterte Wachenansicht (Allure149/Sanni); eigenständige Implementierung. Versionshistorie: [Wachenansicht-Changelog](docs/wachenansicht-changelog.md).
 
 ## ✨ Funktionsumfang der Dashboards
 
@@ -128,7 +150,7 @@ Spieldaten werden im Browser verarbeitet. Verwaltungsvorgaben können lokal im U
 
 ## 🛠️ Entwicklung
 
-Die installierbaren Dashboard-Userscripts werden aus den Modulen unter `src/` erzeugt. Der Schulfilter und die Einsatzfreigabe werden unabhängig davon als eigenständige Quelldateien unter `userscripts/` gepflegt und durch eigene Tests im gemeinsamen Testlauf überprüft. Für die Entwicklung werden Node.js und npm benötigt (die CI verwendet Node.js 24).
+Die installierbaren Dashboard-Userscripts werden aus den Modulen unter `src/` erzeugt. Der Schulfilter und die Einsatzfreigabe werden unabhängig davon als eigenständige Quelldateien unter `userscripts/` gepflegt. Die Wachenansicht wird aus `src/wachenansicht/main.user.js` und den gemeinsamen Personalmodulen erzeugt. Alle drei Scripts werden durch eigene Tests im gemeinsamen Testlauf überprüft. Für die Entwicklung werden Node.js und npm benötigt (die CI verwendet Node.js 24).
 
 ```sh
 npm ci
@@ -136,13 +158,13 @@ npm test
 npm run build
 ```
 
-Die Entwicklungsdateien entstehen in `dist/`. Für eine freigegebene stabile Versionsnummer erzeugt `npm run build -- --release` die produktiven Metadaten. Änderungen sollten in den Quelldateien erfolgen, nicht direkt im generierten Userscript. Anschließend müssen die produktiven Builds für eine Veröffentlichung in `userscripts/` übernommen werden.
+Die Wachenansicht wird mit `node scripts/build-wachenansicht.mjs` regeneriert; `node scripts/build-wachenansicht.mjs --check` prüft die Übereinstimmung mit den Quelldateien. Die Dashboard-Entwicklungsdateien entstehen in `dist/`. Für eine freigegebene stabile Versionsnummer erzeugt `npm run build -- --release` die produktiven Metadaten. Änderungen sollten in den Quelldateien erfolgen, nicht direkt im generierten Userscript. Anschließend müssen die produktiven Builds für eine Veröffentlichung in `userscripts/` übernommen werden.
 
 Die wichtigsten Voreinstellungen befinden sich in `src/core/config.js`: `MIN_CHART_COUNT` (10), `PAGE_LIMIT` (4000), `PAGE_ROWS` (100) und `ACTION_DELAY_MS` (200). Änderungen erfordern einen neuen Build. Die Pause für Schreibaktionen sollte nicht reduziert werden.
 
 GitHub Actions führt die automatisierten Tests und Entwicklungsbuilds aus; eine automatische Veröffentlichung ist nicht eingerichtet. Ein synthetischer Performance-Test kann mit `node scripts/benchmark.mjs` ausgeführt werden.
 
-Änderungen zu den Dashboards: [CHANGELOG.md](CHANGELOG.md). Änderungen zum Schulfilter: [Schulfilter-Changelog](docs/schulfilter-changelog.md). Änderungen zur Einsatzfreigabe: [Einsatzfreigabe-Changelog](docs/einsatzfreigabe-changelog.md).
+Änderungen zu den Dashboards: [CHANGELOG.md](CHANGELOG.md). Änderungen zum Schulfilter: [Schulfilter-Changelog](docs/schulfilter-changelog.md). Änderungen zur Einsatzfreigabe: [Einsatzfreigabe-Changelog](docs/einsatzfreigabe-changelog.md). Änderungen zur Wachenansicht: [Wachenansicht-Changelog](docs/wachenansicht-changelog.md).
 
 ## 🤖 Entwicklung mit KI
 
