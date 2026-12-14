@@ -1,5 +1,15 @@
 # LSS Erweiterte Wachenansicht
 
+## 1.0.0-dev.3
+
+- Ausbaukosten und Fahrzeugbestand entfernt; Diagnose nur über URL-Parameter lss-wa-debug=1.
+- Erweiterungen dauerhaft unter Gebäudeinformationen, gruppiert und mit nativen Countdown-Quellen.
+- Schulfilter nach Organisation; gemeinsamer paginierter Gebäudeindex für Schul- und Navigationssuche.
+- Navigation: Kaufreihenfolge anhand IDs, Abgleich mit nativen Nachbarlinks. Index initial auf Klick, danach 15 Minuten im Sitzungscache; keine Anzeige bei Widerspruch. Bei abweichendem Umfang nur eindeutige passende Teilmenge.
+- Wachenweiser Personalzuweiser verwendet die bestehenden vier Dashboard-Module, mit Plan/Bestätigung, eigenem Soll, Ignorieren, Überspringen, optionaler Teilbesetzung, Fortschritt, Abbruch nach laufendem Fahrzeug und bestätigter Live-Anzeige. Keine Entfernung bestehender Bindungen, getrennte Einstellungen, kein Direktlauf.
+- Vorlage src/wachenansicht/main.user.js; Bundle regenerieren mit node scripts/build-wachenansicht.mjs. CI prüft die Übereinstimmung.
+- Spieltests erforderlich: Navigation und native Erweiterungszeit, Schultypen bei Sonderwachen, Zuweisung und Laufzeiten. Keine vollständige Live-Validierung ohne Spielsession.
+
 ## 1.0.0-dev.2
 
 - Kompakte horizontale Funktionsleiste vor den nativen Wachen-Tabs statt neben der Überschrift; jeweils ein Detailbereich, standardmäßig geschlossen.

@@ -72,3 +72,33 @@ test('replace plain crew number without duplicating text or overwriting controls
     assert.equal(m.crewTextNode({childNodes:[n,{nodeType:1,textContent:'Other script'}]}),n);
     assert.equal(m.crewTextNode({childNodes:[{nodeType:3,textContent:'2 / 3'}]}),null);
 });
+
+test('school types match organization',()=>{
+    assert.equal(JSON.stringify(m.relevantSchoolTypes(6)),'[8]');
+    assert.equal(JSON.stringify(m.relevantSchoolTypes(9)),'[10]');
+    assert.equal(JSON.stringify(m.relevantSchoolTypes(28)),'[27]');
+    assert.equal(m.schoolSelection([{building_type:1},{building_type:8}],6).length,1);
+});
+test('navigation uses purchase IDs and verifies both neighbors',()=>{
+    const list=[{id:30},{id:10},{id:20},{id:40}];
+    assert.equal(m.navigationCounts(list,'20','10','30').before,1);
+    assert.equal(m.navigationCounts(list,'20','10','30').after,2);
+    assert.equal(m.navigationCounts(list,'10',null,'20').before,0);
+    assert.equal(m.navigationCounts(list,'20','10','40'),null);
+});
+test('building index retains purchase IDs across pages',async()=>{
+    let index;
+    const schools=await m.readSchools(async()=>({result:[{id:1,building_type:6},{id:2,building_type:8}],paging:{count_total:2}}),'https://www.leitstellenspiel.de',()=>{},2000,x=>index=x);
+    assert.equal(schools.length,1);assert.equal(index.length,2);
+});
+test('assignment adapter uses dashboard type bounds and skips fulfilled API only if configured',()=>{
+    const raw=[{id:1,building_id:9,vehicle_type:2,caption:'LF',assigned_personnel_count:3}];
+    const meta={2:{caption:'LF',staff:{min:1,max:3}}},station={id:'9'};
+    const prefs={types:{},skipFull:true};
+    assert.equal(m.assignmentInputs(raw,meta,station,prefs).rows.length,0);
+    const rows=m.assignmentInputs(raw,meta,station,{...prefs,skipFull:false}).rows;
+    assert.equal(rows.length,1);assert.equal(rows[0].target,3);
+});
+test('standalone userscript matches generated shared sources',()=>{
+    require('node:child_process').execFileSync(process.execPath,['scripts/build-wachenansicht.mjs','--check'],{cwd:path.join(__dirname,'..')});
+});
