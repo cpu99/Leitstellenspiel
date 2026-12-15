@@ -1,5 +1,13 @@
 # LSS Erweiterte Wachenansicht
 
+## 1.1.0 – 15.12.2026
+
+- Personalbedarf direkt unter der Personalzeile: Summe der maximalen Besatzungen aller vorhandenen Fahrzeuge einschließlich Status 6 und individueller Fahrzeugmaxima. Anhänger und Abrollbehälter ohne eigene Besatzung zählen nicht; keine zusätzlichen API-Abfragen.
+- Fertiggestellte, eindeutig zuordenbare Erweiterungen direkt über den grünen oder grauen Status aktivieren bzw. deaktivieren.
+- Optimierter Umschaltvorgang mit sofortiger erster Serverbestätigung, einmaligem Schreibzugriff und lokaler Aktualisierung ohne automatischen Seitenreload. Bei Bedarf erneute Statusprüfungen mit 500 ms Pause. Unklare Änderungen werden nicht automatisch wiederholt.
+- Ladeindikator und optionaler Hinweis zur Aktualisierung der nativen Spielansicht.
+- Stabile Update-/Download-URLs auf main; Script-Icon unverändert. Keine funktionalen Änderungen gegenüber der freigegebenen dev.2.
+
 ## 1.1.0-dev.2
 
 - Erweiterungswechsel ohne automatisches Neuladen der gesamten Wache. Statusbutton nach Serverbestätigung unmittelbar aus lokalen Daten neu aufgebaut; Ladeindikator während der Aktion.
