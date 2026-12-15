@@ -69,6 +69,8 @@ Eigenständiges Userscript mit eigener Versionsnummer. Die vorhandene Wachenansi
 
 - Personalziel und Personalwerbung (1–3 Tage, automatisch bei Premium, Abbruch) direkt bei den Personalinformationen.
 - Gruppierte Erweiterungsübersicht mit Bauzustand und lokaler Restzeitanzeige, sofern eindeutige Zeitinformationen verfügbar sind.
+- Personalbedarf als Summe der maximalen Besatzungen vorhandener Fahrzeuge, einschließlich Status 6 und individueller Fahrzeugmaxima, ohne zusätzliche Personalreserve.
+- Fertiggestellte, eindeutig zuordenbare Erweiterungen direkt über ihren Status aktivieren oder deaktivieren. Die Anzeige wird nach Serverbestätigung ohne automatisches Neuladen aktualisiert; die native Spielansicht kann bis zur manuellen Aktualisierung veraltet sein.
 - Aktuelle und maximale Fahrzeugbesatzung, Schnellzugriff auf die Personalzuweisung und Wechsel zwischen FMS 2 und 6.
 - Ausbildungsübersicht mit Einzelqualifikationen, laufenden Lehrgängen und rechnerischem Ausbildungsbedarf.
 - Schnellzugriff auf eigene Schulen passend zur Organisation der Wache.

@@ -1,5 +1,28 @@
 # LSS Erweiterte Wachenansicht
 
+## 1.1.0 – 15.12.2026
+
+- Personalbedarf direkt unter der Personalzeile: Summe der maximalen Besatzungen aller vorhandenen Fahrzeuge einschließlich Status 6 und individueller Fahrzeugmaxima. Anhänger und Abrollbehälter ohne eigene Besatzung zählen nicht; keine zusätzlichen API-Abfragen.
+- Fertiggestellte, eindeutig zuordenbare Erweiterungen direkt über den grünen oder grauen Status aktivieren bzw. deaktivieren.
+- Optimierter Umschaltvorgang mit sofortiger erster Serverbestätigung, einmaligem Schreibzugriff und lokaler Aktualisierung ohne automatischen Seitenreload. Bei Bedarf erneute Statusprüfungen mit 500 ms Pause. Unklare Änderungen werden nicht automatisch wiederholt.
+- Ladeindikator und optionaler Hinweis zur Aktualisierung der nativen Spielansicht.
+- Stabile Update-/Download-URLs auf main; Script-Icon unverändert. Keine funktionalen Änderungen gegenüber der freigegebenen dev.2.
+
+## 1.1.0-dev.2
+
+- Erweiterungswechsel ohne automatisches Neuladen der gesamten Wache. Statusbutton nach Serverbestätigung unmittelbar aus lokalen Daten neu aufgebaut; Ladeindikator während der Aktion.
+- Erste Bestätigungsabfrage sofort nach dem POST; 500 ms Pause erst vor einer erneuten Prüfung. Vorabprüfung, maximal drei Bestätigungsabfragen und genau ein Schreibzugriff bleiben erhalten.
+- Native Spielansicht kann bis zum manuellen Neuladen veraltet sein. Dezenter Hinweis mit optionaler Aktualisierung nach erfolgreichem Wechsel.
+- Diagnose misst zusätzlich die gesamte Umschaltzeit. Vier Regressionstests für sofortige Bestätigung, verzögerte Bestätigung, lokalen Zustand und fehlenden automatischen Reload.
+- Keine Änderungen an der Personalbedarfsberechnung.
+
+## 1.1.0-dev.1
+
+- Personalbedarf als Summe der maximalen Besatzung vorhandener Fahrzeuge direkt unter Personal. Individuelle Fahrzeugmaxima werden berücksichtigt, Status 6 wird mitgezählt. Anhänger und Abrollbehälter ohne eigene Besatzung zählen nicht. Unbekannte Kapazitäten werden ausdrücklich markiert. Keine zusätzlichen Leseabfragen für diese Anzeige.
+- Fertiggestellte, eindeutig zuordenbare Erweiterungen durch Klick auf grünen bzw. grauen Status umschalten. Gleiche Katalogindex-Zuordnung und POST-Route wie im Dashboard, Live-Zustandsprüfung vor und nach dem einmaligen Schreibzugriff. Nach Bestätigung wird die Seite neu geladen, damit auch die native Ansicht aktualisiert ist. Mehrdeutige, nicht gebaute und laufende Erweiterungen bleiben rein informativ.
+- Entwicklungsversion im eigenen Branch; Live-Spieltest der neuen Funktionen ausstehend.
+
+
 ## 1.0.1 – 14.12.2026
 
 - Einheitliches cpu99-Script-Icon. Keine funktionalen Änderungen.

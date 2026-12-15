@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Erweiterte Wachenansicht
 // @license      MIT
-// @version      1.0.1
+// @version      1.1.0
 // @author       cpu99 x ChatGPT
 // @icon         https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/assets/branding/cpu99_icon_64.png
 // @description  Kompakte Fahrzeug-, Personal-, Ausbildungs- und Erweiterungsübersicht für einzelne Wachen.
@@ -81,6 +81,62 @@
         if(max===null)return null;
         if(v.max_personnel_override!=null&&override===null)return null;
         return override>0&&override<=max?override:max;
+    }
+    // Maximalbesatzung aller vorhandenen Fahrzeuge, ohne Sollwerte oder FMS-Filter.
+    function staffingRequirement(vehicles,meta){
+        if(!Array.isArray(vehicles)||!meta)return null;
+        let total=0,unknown=0;
+        for(const v of vehicles){
+            const m=meta[v.vehicle_type], max=capacity(v,m),override=v.max_personnel_override;
+            if(max===null){unknown++;continue;}
+            if(max===0&&(m.isTrailer===true||m.isSwapBody===true||m.isRollOffContainer===true))continue;
+            const min=int(m.staff?.min??m.minPersonnel);
+            if(override!=null&&(int(override)===null||int(override)===0||(min!==null&&int(override)<min))){unknown++;continue;}
+            total+=max;
+        }
+        return {total,unknown};
+    }
+    // Same index mapping as the dashboard; never guess type_id == route index.
+    function extensionToggleSpec(building,meta,name,state){
+        if(!/^[1-9]\d*$/.test(String(building?.id??''))||!Array.isArray(building.extensions)||!name||!['Aktiv','Deaktiviert'].includes(state))return null;
+        const defs=meta?.[building.building_type]?.extensions;
+        if(!Array.isArray(defs))return null;
+        const matches=defs.map((m,i)=>({m,i})).filter(({m})=>m&&String(m.caption)===name);
+        const owned=building.extensions.filter(x=>String(x?.caption)===name);
+        if(matches.length!==1||owned.length!==1)return null;
+        const x=owned[0],typeKey=String(x.type_id??'');
+        if(!/^\d+$/.test(typeKey)||building.extensions.filter(e=>String(e?.type_id)===typeKey).length!==1||
+            x.available!==true||typeof x.enabled!=='boolean'||x.enabled!==(state==='Aktiv'))return null;
+        return {buildingId:String(building.id),buildingType:category(building),caption:name,typeKey,metaIndex:matches[0].i,enabled:x.enabled};
+    }
+    function inspectToggleState(payload,spec){
+        const list=Array.isArray(payload)?payload:payload?.result;
+        const matches=Array.isArray(list)?list.filter(x=>String(x?.id)===spec.buildingId):[];
+        if(matches.length!==1||category(matches[0])!==spec.buildingType||!Array.isArray(matches[0].extensions))throw Error('Wache oder Erweiterungsdaten nicht bestätigt');
+        const entries=matches[0].extensions.filter(x=>String(x?.type_id)===spec.typeKey);
+        if(entries.length!==1||String(entries[0].caption)!==spec.caption||
+            matches[0].extensions.filter(x=>String(x?.caption)===spec.caption).length!==1||
+            entries[0].available!==true||typeof entries[0].enabled!=='boolean')throw Error('Erweiterung nicht eindeutig oder noch im Bau');
+        return entries[0].enabled;
+    }
+    async function executeExtensionToggle(spec,io){
+        if(!spec||!Number.isInteger(spec.metaIndex)||spec.metaIndex<0||typeof spec.enabled!=='boolean')throw Error('Erweiterungsindex nicht eindeutig');
+        if(await io.read()!==spec.enabled)throw Error('Erweiterungsstatus hat sich geändert');
+        // Exactly one write. Read-only retries after the write; never repeat a toggle.
+        let postError=null;try{await io.post();}catch(e){postError=e;}
+        for(let i=0;i<3;i++){
+            // Confirm immediately; only back off if the preceding read was stale.
+            if(i>0)await io.wait();
+            if(await io.read()===!spec.enabled){
+                if(postError)throw Error('Status geändert, aber Server meldete einen Fehler: '+postError.message);
+                return true;
+            }
+        }
+        throw Error('Erweiterungsstatus nicht bestätigt'+(postError?' · '+postError.message:''));
+    }
+    function applyConfirmedExtension(building,spec,enabled){
+        if(enabled!==!spec.enabled||inspectToggleState([building],spec)!==spec.enabled)throw Error('Lokaler Erweiterungszustand nicht eindeutig');
+        return {...building,extensions:building.extensions.map(x=>String(x.type_id)===spec.typeKey?{...x,enabled}:x)};
     }
     function demand(vehicles,meta) {
         const needs=new Map();let unknown=0;
@@ -190,7 +246,7 @@
         return {compact,rows:selected,skipped:rows.length-selected.length};
     }
     if(typeof module==='object'&&module.exports){
-        module.exports={int,group,category,phase,countdown,timestamp,extState,levelCosts,capacity,demand,summarizePeople,readSchools,findPanelMount,crewTextNode,relevantSchoolTypes,schoolSelection,assignmentInputs,clockDisplay};return;
+        module.exports={int,group,category,phase,countdown,timestamp,extState,levelCosts,capacity,demand,summarizePeople,readSchools,findPanelMount,crewTextNode,relevantSchoolTypes,schoolSelection,assignmentInputs,clockDisplay,staffingRequirement,extensionToggleSpec,inspectToggleState,executeExtensionToggle,applyConfirmedExtension};return;
     }
     const match=location.pathname.match(/^\/buildings\/([1-9]\d*)(\/personals)?\/?$/);
     if(!match||document.getElementById('lss-wa-panel'))return;
@@ -240,6 +296,13 @@
         '.lss-wa-extension-grid{display:flex;flex-direction:column;gap:3px;align-items:flex-start}'+
         '.lss-wa-extension-item{display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-height:20px;white-space:normal}'+
         '.lss-wa-extension-item .label{font-size:12px;line-height:1.5;padding:2px 6px}'+
+        '.lss-wa-extension-item .lss-wa-toggle{border:1px solid transparent;cursor:pointer;vertical-align:middle;font-family:inherit}'+
+        '.lss-wa-extension-item .lss-wa-toggle:hover:not(:disabled),.lss-wa-extension-item .lss-wa-toggle:focus-visible{filter:brightness(1.13);outline:1px solid currentColor;outline-offset:1px}'+
+        '.lss-wa-extension-item .lss-wa-toggle:disabled{opacity:.65;cursor:wait}'+
+        '.lss-wa-extension-item .lss-wa-toggle[aria-busy="true"]{min-width:34px}'+
+        '.lss-wa-extension-refresh{margin-top:5px;font-size:12px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}'+
+        '.lss-wa-extension-refresh[hidden]{display:none!important}'+
+        '.lss-wa-staffing{font-weight:600;font-variant-numeric:tabular-nums}'+
         '.lss-wa-extension-item .lss-wa-build-state{background:#ffcf70!important;color:#382500!important;font-weight:700;font-size:12px;border:1px solid #b58027;border-radius:4px;padding:3px 7px;line-height:1.4;white-space:nowrap}'+
         '.lss-wa-clock{display:inline-block;background:rgba(127,127,127,.13);color:inherit;border:1px solid #b58027;border-radius:4px;padding:3px 8px;font-size:13px;font-weight:600;line-height:1.4;white-space:nowrap;font-variant-numeric:tabular-nums}'+
         '#lss-wa-panel .wa-assignment-heading{font-size:14px;font-weight:600;margin:0 0 7px}'+
@@ -272,9 +335,13 @@
     const education=detail('Ausbildungen & Ausbildungsbedarf'),schools=detail('Schulen / Lehrgänge'),assigner=detail('Personalzuweiser / Einstellungen');
     const debug=new URLSearchParams(location.search).get('lss-wa-debug')==='1';
     const diag=debug?detail('Diagnose'):null;
-    if(diag)diag.s.title='Version 1.0.1 · Ladezeiten';
+    if(diag)diag.s.title='Version 1.1.0 · Ladezeiten';
     const extensionBox=el('div','lss-wa-extensions'),ext={body:el('div','lss-wa-extension-grid')};
-    extensionBox.append(ext.body);extensionBox.hidden=true;
+    const extensionRefresh=el('div','lss-wa-extension-refresh');
+    extensionRefresh.hidden=true;
+    const reloadNative=button('Seite aktualisieren',()=>{if(!busy)location.reload();});
+    extensionRefresh.append(el('span',null,'Spielinterne Ausbauansicht ggf. veraltet.'),reloadNative);
+    extensionBox.append(ext.body,extensionRefresh);extensionBox.hidden=true;
     const mount=findPanelMount(document,heading,isPersonnel);
     if(mount.before)mount.node.before(panel);else mount.node.after(panel);
     const info=[...document.querySelectorAll('dl')].find(dl=>[...dl.querySelectorAll('dt')].some(dt=>/^(Stufe|Einsatzbereitschaft|Fahrzeuge|Personal)\s*:/i.test(norm(dt.textContent))));
@@ -284,11 +351,15 @@
     }else if(!isPersonnel)panel.before(extensionBox);
     // Append to the existing Personal: value, after its native advertising
     // controls. If the markup differs, use the lower row inside the panel.
+    let staffingLabel=null,staffingValue=null;
     if(!isPersonnel&&info){
         const personalLabel=[...info.querySelectorAll('dt')].find(dt=>/^Personal\s*:?\s*$/i.test(norm(dt.textContent)));
         const personalValue=personalLabel?.nextElementSibling;
         if(personalValue?.tagName==='DD'){
             personalValue.append(recruit);recruit.classList.remove('wa-recruit-fallback');
+            staffingLabel=el('dt',null,'Personalbedarf:');staffingValue=el('dd','lss-wa-staffing');
+            staffingLabel.hidden=true;staffingValue.hidden=true;
+            personalValue.after(staffingLabel,staffingValue);
         }
     }
     const report=(msg,error=false)=>{status.textContent=msg;status.hidden=!error&&/^(Übersicht geladen\.|Wachendaten geladen\.)$/.test(msg);status.classList.toggle('wa-red',error);};
@@ -339,7 +410,7 @@
     }
     let b=null,vehicles=null,vm=null,bm=null,people=null, busy=false, blocked=false;
     const pendingButtons=new Set();
-    function lock(v){busy=v;for(const x of pendingButtons)x.disabled=v||blocked;}
+    function lock(v){busy=v;for(const x of pendingButtons){if(!x.isConnected){pendingButtons.delete(x);continue;}x.disabled=v||blocked;}}
     function actionButton(label,fn,cls){const n=button(label,fn,cls);pendingButtons.add(n);n.disabled=busy||blocked;return n;}
     async function write(label,fn){
         if(busy||blocked)return;
@@ -393,6 +464,42 @@
             return {name,source,end,row};
         }).filter(x=>x.name);
     }
+    function renderStaffing(){
+        if(!staffingValue||!staffingLabel||!ownedHint||!types.has(Number(b?.building_type)))return;
+        staffingLabel.hidden=false;staffingValue.hidden=false;
+        const result=staffingRequirement(vehicles,vm);
+        staffingValue.textContent=!result?'Nicht verfügbar':result.unknown?
+            'Mindestens '+fmt(result.total)+' Personen ('+fmt(result.unknown)+' Fahrzeuge unklar)':
+            fmt(result.total)+' Personen';
+        staffingValue.title='Summe der maximalen Besatzungen vorhandener Fahrzeuge, inklusive Status 6 und individueller Fahrzeugmaxima; keine Reserve und keine Ausbildungsprüfung.';
+    }
+    async function toggleExtension(spec,badge){
+        if(busy||blocked)return;
+        const previousText=badge.textContent,t=performance.now();
+        badge.textContent='…';badge.setAttribute('aria-busy','true');
+        try{await write(spec.caption+(spec.enabled?' deaktivieren':' aktivieren'),async()=>{
+            const token=document.querySelector('meta[name="csrf-token"]')?.content;
+            if(!token)throw Error('CSRF-Token fehlt');
+            const buildingId=spec.buildingId;
+            if(buildingId!==id||!ownedHint)throw Error('Eigene Wache nicht bestätigt');
+            await executeExtensionToggle(spec,{
+                read:async()=>inspectToggleState(await request('/api/v2/buildings?after='+(Number(buildingId)-1)+'&limit=1'),spec),
+                post:()=>request('/buildings/'+buildingId+'/extension_ready/'+spec.metaIndex+'/'+buildingId,{
+                    method:'POST',headers:{'X-CSRF-Token':token,'X-Requested-With':'XMLHttpRequest'},
+                    body:new URLSearchParams({authenticity_token:token,_method:'post'})
+                },'none'),
+                wait:()=>new Promise(resolve=>setTimeout(resolve,500))
+            });
+            // The final live read confirmed the target. Update only the local
+            // extension state and custom summary; do not navigate or reload.
+            b=applyConfirmedExtension(b,spec,!spec.enabled);
+            renderExtensions();
+            extensionRefresh.hidden=false;
+            timed('Erweiterung umschalten gesamt',performance.now()-t);
+        });}finally{
+            if(badge.isConnected){badge.textContent=previousText;badge.removeAttribute('aria-busy');}
+        }
+    }
     function renderExtensions(){
         if(isPersonnel)return;
         const raw=Array.isArray(b?.extensions)?b.extensions:null,native=nativeExtRows();
@@ -419,7 +526,19 @@
             item.append(el('strong',null,name));
             for(const st of states){
                 const text=(st.n>1?st.n+'× ':'')+(st.state==='Aktiv'?'✓':st.state==='Nicht gebaut'?'✕':st.state);
-                const badge=el('span','label '+cls(st.state),text);if(st.state.includes('Bau')||st.state==='Warteschlange')badge.classList.add('lss-wa-build-state');badge.title=st.n+' × '+st.state;item.append(badge);
+                const spec=ownedHint&&st.n===1?extensionToggleSpec(b,bm,name,st.state):null;
+                let badge;
+                if(spec){
+                    badge=actionButton(text,()=>toggleExtension(spec,badge),'lss-wa-toggle');
+                    badge.className='label '+cls(st.state)+' lss-wa-toggle';
+                    const verb=spec.enabled?'deaktivieren':'aktivieren';
+                    badge.title=name+' '+verb;badge.setAttribute('aria-label',name+' '+verb);
+                }else{
+                    badge=el('span','label '+cls(st.state),text);
+                    badge.title=st.n+' × '+st.state;
+                }
+                if(st.state.includes('Bau')||st.state==='Warteschlange')badge.classList.add('lss-wa-build-state');
+                item.append(badge);
                 for(const timer of st.timers??[]){const c=el('span','lss-wa-clock');item.append(c);bindClock(c,timer.source,timer.end);}
             }
             ext.body.append(item);
@@ -669,7 +788,7 @@
             const mp=metadata('vehicles').then(x=>vm=x).catch(()=>{});
             const bp=isPersonnel?Promise.resolve():metadata('buildings').then(x=>{bm=x;renderExtensions();}).catch(()=>{});
             await Promise.allSettled([vPromise,mp,bp]);
-            augmentVehicles();if(people)renderEducation();if(types.has(Number(b.building_type))&&!isPersonnel&&ownedHint)renderAssigner();else assigner.s.hidden=true;
+            renderStaffing();augmentVehicles();if(people)renderEducation();if(types.has(Number(b.building_type))&&!isPersonnel&&ownedHint)renderAssigner();else assigner.s.hidden=true;
             timed('Grundansicht vollständig',performance.now()-start);
             report(vehicles&&vm&&(bm||isPersonnel)?'Übersicht geladen.':'Übersicht teilweise geladen – fehlende Daten werden nicht geschätzt.',!(vehicles&&vm&&(bm||isPersonnel)));
         }catch(e){report('Keine bestätigten Wachendaten: '+e.message,true);}

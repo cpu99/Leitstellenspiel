@@ -107,9 +107,91 @@ test('native navigation is untouched and no full building index is retained',()=
     assert.equal(typeof m.navigationScope,'undefined');
 });
 
-test('stable Wachenansicht metadata uses the public main path',()=>{
+test('Wachenansicht metadata matches stable or development installation path',()=>{
     const source=fs.readFileSync(path.join(__dirname,'../userscripts/LSS-Wachenansicht.user.js'),'utf8');
-    assert.match(source,/^\/\/ @version\s+1\.0\.1$/m);
-    assert.match(source,/^\/\/ @updateURL\s+https:\/\/raw\.githubusercontent\.com\/cpu99\/Leitstellenspiel\/main\/userscripts\/LSS-Wachenansicht\.user\.js$/m);
-    assert.match(source,/^\/\/ @downloadURL\s+https:\/\/raw\.githubusercontent\.com\/cpu99\/Leitstellenspiel\/main\/userscripts\/LSS-Wachenansicht\.user\.js$/m);
+    const version=source.match(/^\/\/ @version\s+(\d+\.\d+\.\d+)(-dev\.\d+)?$/m);
+    assert.ok(version);
+    const ref=version[2]?'development/wachenansicht-v'+version[1]:'main';
+    for(const field of ['updateURL','downloadURL']){
+        const line=source.split('\n').find(x=>x.startsWith('// @'+field+' '));
+        assert.equal(line?.trim().split(/\s+/).pop(),'https://raw.githubusercontent.com/cpu99/Leitstellenspiel/'+ref+'/userscripts/LSS-Wachenansicht.user.js');
+    }
+});
+test('staffing sums maximum seats including status 6 and individual caps; trailers add zero',()=>{
+    const meta={1:{staff:{min:1,max:9}},2:{isTrailer:true},3:{staff:{min:1,max:3}}};
+    const fleet=Array.from({length:9},(_,i)=>({vehicle_type:1,fms_real:i===0?6:2}));
+    assert.equal(m.staffingRequirement(fleet,meta).total,81);
+    assert.equal(m.staffingRequirement([...fleet,{vehicle_type:2},{vehicle_type:3,max_personnel_override:2}],meta).total,83);
+    assert.equal(m.staffingRequirement([{vehicle_type:99}],meta).unknown,1);
+    assert.equal(m.staffingRequirement([{vehicle_type:1,max_personnel_override:0}],meta).unknown,1);
+    assert.equal(m.staffingRequirement([],meta).total,0);
+    assert.equal(m.staffingRequirement(null,meta),null);
+});
+const building={id:123,building_type:0,extensions:[{caption:'Bahnrettung',type_id:40,available:true,enabled:false}]};
+const meta={0:{extensions:[{caption:'Other'},{caption:'Bahnrettung'}]}};
+test('extension toggle uses unique catalog index rather than API type id',()=>{
+    const spec=m.extensionToggleSpec(building,meta,'Bahnrettung','Deaktiviert');
+    assert.equal(spec.metaIndex,1);assert.equal(spec.typeKey,'40');assert.equal(spec.enabled,false);
+    assert.equal(m.extensionToggleSpec(building,meta,'Bahnrettung','Aktiv'),null);
+    assert.equal(m.extensionToggleSpec({...building,extensions:[{...building.extensions[0],available:false}]},meta,'Bahnrettung','Deaktiviert'),null);
+    assert.equal(m.extensionToggleSpec(building,{0:{extensions:[{caption:'Bahnrettung'},{caption:'Bahnrettung'}]}},'Bahnrettung','Deaktiviert'),null);
+    assert.equal(m.extensionToggleSpec({...building,extensions:[...building.extensions,...building.extensions]},meta,'Bahnrettung','Deaktiviert'),null);
+});
+test('live extension check rejects wrong building, changed caption and unfinished extension',()=>{
+    const spec=m.extensionToggleSpec(building,meta,'Bahnrettung','Deaktiviert');
+    assert.equal(m.inspectToggleState({result:[building]},spec),false);
+    assert.throws(()=>m.inspectToggleState({result:[{...building,id:124}]},spec),/Wache/);
+    assert.throws(()=>m.inspectToggleState({result:[{...building,extensions:[{...building.extensions[0],caption:'Other'}]}]},spec),/Erweiterung/);
+});
+test('toggle only writes once, verifies both directions and refuses stale state',async()=>{
+    for(const enabled of [false,true]){
+        let writes=0,reads=0;
+        const spec={metaIndex:1,enabled};
+        assert.equal(await m.executeExtensionToggle(spec,{read:async()=>++reads<3?enabled:!enabled,post:async()=>writes++,wait:async()=>{}}),true);
+        assert.equal(writes,1);
+        await assert.rejects(m.executeExtensionToggle(spec,{read:async()=>!enabled,post:async()=>writes++,wait:async()=>{}}),/geändert/);
+        assert.equal(writes,1);
+    }
+});
+test('unconfirmed extension write is never repeated',async()=>{
+    let writes=0;
+    await assert.rejects(m.executeExtensionToggle({metaIndex:1,enabled:false},{read:async()=>false,post:async()=>{writes++;throw Error('HTTP 503');},wait:async()=>{}}),/nicht bestätigt/);
+    assert.equal(writes,1);
+});
+
+test('extension toggle confirms immediately with no artificial delay on success',async()=>{
+    const calls=[];
+    let enabled=false;
+    await m.executeExtensionToggle({metaIndex:1,enabled:false},{
+        read:async()=>{calls.push('read');return enabled;},
+        post:async()=>{calls.push('post');enabled=true;},
+        wait:async()=>calls.push('wait')
+    });
+    assert.deepEqual(calls,['read','post','read']);
+});
+test('extension toggle only waits before retrying stale read, with exactly one write',async()=>{
+    const calls=[];let reads=0;
+    await m.executeExtensionToggle({metaIndex:1,enabled:true},{
+        read:async()=>{calls.push('read');return ++reads<4;},
+        post:async()=>calls.push('post'),
+        wait:async()=>calls.push('wait')
+    });
+    assert.deepEqual(calls,['read','post','read','wait','read','wait','read']);
+});
+test('confirmed local extension state can toggle in both directions without mutating original',()=>{
+    const spec=m.extensionToggleSpec(building,meta,'Bahnrettung','Deaktiviert');
+    const active=m.applyConfirmedExtension(building,spec,true);
+    assert.equal(building.extensions[0].enabled,false);
+    assert.equal(active.extensions[0].enabled,true);
+    const reverse=m.extensionToggleSpec(active,meta,'Bahnrettung','Aktiv');
+    assert.equal(m.applyConfirmedExtension(active,reverse,false).extensions[0].enabled,false);
+    assert.throws(()=>m.applyConfirmedExtension(building,spec,false),/nicht eindeutig/);
+});
+test('extension click updates local state without navigating the page',()=>{
+    const source=fs.readFileSync(path.join(__dirname,'../src/wachenansicht/main.user.js'),'utf8');
+    const block=source.slice(source.indexOf('async function toggleExtension(spec,badge)'),source.indexOf('function renderExtensions(){'));
+    assert.match(block,/await executeExtensionToggle/);
+    assert.match(block,/b=applyConfirmedExtension/);
+    assert.match(block,/renderExtensions\(\)/);
+    assert.doesNotMatch(block,/location\.reload|location\.href/);
 });
