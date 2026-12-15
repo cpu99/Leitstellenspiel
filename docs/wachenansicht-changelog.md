@@ -1,5 +1,12 @@
 # LSS Erweiterte Wachenansicht
 
+## 1.1.0-dev.1
+
+- Personalbedarf als Summe der maximalen Besatzung vorhandener Fahrzeuge direkt unter Personal. Individuelle Fahrzeugmaxima werden berücksichtigt, Status 6 wird mitgezählt. Anhänger und Abrollbehälter ohne eigene Besatzung zählen nicht. Unbekannte Kapazitäten werden ausdrücklich markiert. Keine zusätzlichen Leseabfragen für diese Anzeige.
+- Fertiggestellte, eindeutig zuordenbare Erweiterungen durch Klick auf grünen bzw. grauen Status umschalten. Gleiche Katalogindex-Zuordnung und POST-Route wie im Dashboard, Live-Zustandsprüfung vor und nach dem einmaligen Schreibzugriff. Nach Bestätigung wird die Seite neu geladen, damit auch die native Ansicht aktualisiert ist. Mehrdeutige, nicht gebaute und laufende Erweiterungen bleiben rein informativ.
+- Entwicklungsversion im eigenen Branch; Live-Spieltest der neuen Funktionen ausstehend.
+
+
 ## 1.0.1 – 14.12.2026
 
 - Einheitliches cpu99-Script-Icon. Keine funktionalen Änderungen.
