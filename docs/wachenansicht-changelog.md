@@ -1,5 +1,13 @@
 # LSS Erweiterte Wachenansicht
 
+## 1.1.0-dev.2
+
+- Erweiterungswechsel ohne automatisches Neuladen der gesamten Wache. Statusbutton nach Serverbestätigung unmittelbar aus lokalen Daten neu aufgebaut; Ladeindikator während der Aktion.
+- Erste Bestätigungsabfrage sofort nach dem POST; 500 ms Pause erst vor einer erneuten Prüfung. Vorabprüfung, maximal drei Bestätigungsabfragen und genau ein Schreibzugriff bleiben erhalten.
+- Native Spielansicht kann bis zum manuellen Neuladen veraltet sein. Dezenter Hinweis mit optionaler Aktualisierung nach erfolgreichem Wechsel.
+- Diagnose misst zusätzlich die gesamte Umschaltzeit. Vier Regressionstests für sofortige Bestätigung, verzögerte Bestätigung, lokalen Zustand und fehlenden automatischen Reload.
+- Keine Änderungen an der Personalbedarfsberechnung.
+
 ## 1.1.0-dev.1
 
 - Personalbedarf als Summe der maximalen Besatzung vorhandener Fahrzeuge direkt unter Personal. Individuelle Fahrzeugmaxima werden berücksichtigt, Status 6 wird mitgezählt. Anhänger und Abrollbehälter ohne eigene Besatzung zählen nicht. Unbekannte Kapazitäten werden ausdrücklich markiert. Keine zusätzlichen Leseabfragen für diese Anzeige.

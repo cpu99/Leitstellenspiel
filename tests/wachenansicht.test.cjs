@@ -158,3 +158,40 @@ test('unconfirmed extension write is never repeated',async()=>{
     await assert.rejects(m.executeExtensionToggle({metaIndex:1,enabled:false},{read:async()=>false,post:async()=>{writes++;throw Error('HTTP 503');},wait:async()=>{}}),/nicht bestätigt/);
     assert.equal(writes,1);
 });
+
+test('extension toggle confirms immediately with no artificial delay on success',async()=>{
+    const calls=[];
+    let enabled=false;
+    await m.executeExtensionToggle({metaIndex:1,enabled:false},{
+        read:async()=>{calls.push('read');return enabled;},
+        post:async()=>{calls.push('post');enabled=true;},
+        wait:async()=>calls.push('wait')
+    });
+    assert.deepEqual(calls,['read','post','read']);
+});
+test('extension toggle only waits before retrying stale read, with exactly one write',async()=>{
+    const calls=[];let reads=0;
+    await m.executeExtensionToggle({metaIndex:1,enabled:true},{
+        read:async()=>{calls.push('read');return ++reads<4;},
+        post:async()=>calls.push('post'),
+        wait:async()=>calls.push('wait')
+    });
+    assert.deepEqual(calls,['read','post','read','wait','read','wait','read']);
+});
+test('confirmed local extension state can toggle in both directions without mutating original',()=>{
+    const spec=m.extensionToggleSpec(building,meta,'Bahnrettung','Deaktiviert');
+    const active=m.applyConfirmedExtension(building,spec,true);
+    assert.equal(building.extensions[0].enabled,false);
+    assert.equal(active.extensions[0].enabled,true);
+    const reverse=m.extensionToggleSpec(active,meta,'Bahnrettung','Aktiv');
+    assert.equal(m.applyConfirmedExtension(active,reverse,false).extensions[0].enabled,false);
+    assert.throws(()=>m.applyConfirmedExtension(building,spec,false),/nicht eindeutig/);
+});
+test('extension click updates local state without navigating the page',()=>{
+    const source=fs.readFileSync(path.join(__dirname,'../src/wachenansicht/main.user.js'),'utf8');
+    const block=source.slice(source.indexOf('async function toggleExtension(spec,badge)'),source.indexOf('function renderExtensions(){'));
+    assert.match(block,/await executeExtensionToggle/);
+    assert.match(block,/b=applyConfirmedExtension/);
+    assert.match(block,/renderExtensions\(\)/);
+    assert.doesNotMatch(block,/location\.reload|location\.href/);
+});

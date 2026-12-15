@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Erweiterte Wachenansicht
 // @license      MIT
-// @version      1.1.0-dev.1
+// @version      1.1.0-dev.2
 // @author       cpu99 x ChatGPT
 // @icon         https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/assets/branding/cpu99_icon_64.png
 // @description  Kompakte Fahrzeug-, Personal-, Ausbildungs- und Erweiterungsübersicht für einzelne Wachen.
@@ -125,13 +125,18 @@
         // Exactly one write. Read-only retries after the write; never repeat a toggle.
         let postError=null;try{await io.post();}catch(e){postError=e;}
         for(let i=0;i<3;i++){
-            await io.wait();
+            // Confirm immediately; only back off if the preceding read was stale.
+            if(i>0)await io.wait();
             if(await io.read()===!spec.enabled){
                 if(postError)throw Error('Status geändert, aber Server meldete einen Fehler: '+postError.message);
                 return true;
             }
         }
         throw Error('Erweiterungsstatus nicht bestätigt'+(postError?' · '+postError.message:''));
+    }
+    function applyConfirmedExtension(building,spec,enabled){
+        if(enabled!==!spec.enabled||inspectToggleState([building],spec)!==spec.enabled)throw Error('Lokaler Erweiterungszustand nicht eindeutig');
+        return {...building,extensions:building.extensions.map(x=>String(x.type_id)===spec.typeKey?{...x,enabled}:x)};
     }
     function demand(vehicles,meta) {
         const needs=new Map();let unknown=0;
@@ -241,7 +246,7 @@
         return {compact,rows:selected,skipped:rows.length-selected.length};
     }
     if(typeof module==='object'&&module.exports){
-        module.exports={int,group,category,phase,countdown,timestamp,extState,levelCosts,capacity,demand,summarizePeople,readSchools,findPanelMount,crewTextNode,relevantSchoolTypes,schoolSelection,assignmentInputs,clockDisplay,staffingRequirement,extensionToggleSpec,inspectToggleState,executeExtensionToggle};return;
+        module.exports={int,group,category,phase,countdown,timestamp,extState,levelCosts,capacity,demand,summarizePeople,readSchools,findPanelMount,crewTextNode,relevantSchoolTypes,schoolSelection,assignmentInputs,clockDisplay,staffingRequirement,extensionToggleSpec,inspectToggleState,executeExtensionToggle,applyConfirmedExtension};return;
     }
     const match=location.pathname.match(/^\/buildings\/([1-9]\d*)(\/personals)?\/?$/);
     if(!match||document.getElementById('lss-wa-panel'))return;
@@ -294,6 +299,9 @@
         '.lss-wa-extension-item .lss-wa-toggle{border:1px solid transparent;cursor:pointer;vertical-align:middle;font-family:inherit}'+
         '.lss-wa-extension-item .lss-wa-toggle:hover:not(:disabled),.lss-wa-extension-item .lss-wa-toggle:focus-visible{filter:brightness(1.13);outline:1px solid currentColor;outline-offset:1px}'+
         '.lss-wa-extension-item .lss-wa-toggle:disabled{opacity:.65;cursor:wait}'+
+        '.lss-wa-extension-item .lss-wa-toggle[aria-busy="true"]{min-width:34px}'+
+        '.lss-wa-extension-refresh{margin-top:5px;font-size:12px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}'+
+        '.lss-wa-extension-refresh[hidden]{display:none!important}'+
         '.lss-wa-staffing{font-weight:600;font-variant-numeric:tabular-nums}'+
         '.lss-wa-extension-item .lss-wa-build-state{background:#ffcf70!important;color:#382500!important;font-weight:700;font-size:12px;border:1px solid #b58027;border-radius:4px;padding:3px 7px;line-height:1.4;white-space:nowrap}'+
         '.lss-wa-clock{display:inline-block;background:rgba(127,127,127,.13);color:inherit;border:1px solid #b58027;border-radius:4px;padding:3px 8px;font-size:13px;font-weight:600;line-height:1.4;white-space:nowrap;font-variant-numeric:tabular-nums}'+
@@ -327,9 +335,13 @@
     const education=detail('Ausbildungen & Ausbildungsbedarf'),schools=detail('Schulen / Lehrgänge'),assigner=detail('Personalzuweiser / Einstellungen');
     const debug=new URLSearchParams(location.search).get('lss-wa-debug')==='1';
     const diag=debug?detail('Diagnose'):null;
-    if(diag)diag.s.title='Version 1.1.0-dev.1 · Ladezeiten';
+    if(diag)diag.s.title='Version 1.1.0-dev.2 · Ladezeiten';
     const extensionBox=el('div','lss-wa-extensions'),ext={body:el('div','lss-wa-extension-grid')};
-    extensionBox.append(ext.body);extensionBox.hidden=true;
+    const extensionRefresh=el('div','lss-wa-extension-refresh');
+    extensionRefresh.hidden=true;
+    const reloadNative=button('Seite aktualisieren',()=>{if(!busy)location.reload();});
+    extensionRefresh.append(el('span',null,'Spielinterne Ausbauansicht ggf. veraltet.'),reloadNative);
+    extensionBox.append(ext.body,extensionRefresh);extensionBox.hidden=true;
     const mount=findPanelMount(document,heading,isPersonnel);
     if(mount.before)mount.node.before(panel);else mount.node.after(panel);
     const info=[...document.querySelectorAll('dl')].find(dl=>[...dl.querySelectorAll('dt')].some(dt=>/^(Stufe|Einsatzbereitschaft|Fahrzeuge|Personal)\s*:/i.test(norm(dt.textContent))));
@@ -461,8 +473,11 @@
             fmt(result.total)+' Personen';
         staffingValue.title='Summe der maximalen Besatzungen vorhandener Fahrzeuge, inklusive Status 6 und individueller Fahrzeugmaxima; keine Reserve und keine Ausbildungsprüfung.';
     }
-    function toggleExtension(spec){
-        return write(spec.caption+(spec.enabled?' deaktivieren':' aktivieren'),async()=>{
+    async function toggleExtension(spec,badge){
+        if(busy||blocked)return;
+        const previousText=badge.textContent,t=performance.now();
+        badge.textContent='…';badge.setAttribute('aria-busy','true');
+        try{await write(spec.caption+(spec.enabled?' deaktivieren':' aktivieren'),async()=>{
             const token=document.querySelector('meta[name="csrf-token"]')?.content;
             if(!token)throw Error('CSRF-Token fehlt');
             const buildingId=spec.buildingId;
@@ -475,9 +490,15 @@
                 },'none'),
                 wait:()=>new Promise(resolve=>setTimeout(resolve,500))
             });
-            // Reload also updates the native extension and vehicle-market tabs.
-            location.reload();
-        });
+            // The final live read confirmed the target. Update only the local
+            // extension state and custom summary; do not navigate or reload.
+            b=applyConfirmedExtension(b,spec,!spec.enabled);
+            renderExtensions();
+            extensionRefresh.hidden=false;
+            timed('Erweiterung umschalten gesamt',performance.now()-t);
+        });}finally{
+            if(badge.isConnected){badge.textContent=previousText;badge.removeAttribute('aria-busy');}
+        }
     }
     function renderExtensions(){
         if(isPersonnel)return;
@@ -508,7 +529,7 @@
                 const spec=ownedHint&&st.n===1?extensionToggleSpec(b,bm,name,st.state):null;
                 let badge;
                 if(spec){
-                    badge=actionButton(text,()=>toggleExtension(spec),'lss-wa-toggle');
+                    badge=actionButton(text,()=>toggleExtension(spec,badge),'lss-wa-toggle');
                     badge.className='label '+cls(st.state)+' lss-wa-toggle';
                     const verb=spec.enabled?'deaktivieren':'aktivieren';
                     badge.title=name+' '+verb;badge.setAttribute('aria-label',name+' '+verb);
