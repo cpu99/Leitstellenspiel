@@ -1,3 +1,13 @@
+## [3.4.2] – 2026-12-16
+
+### Behoben (Verwaltungs-Dashboard)
+- Personalzuweisung für GW TeSi und LKW Technik (Notstrom) mit den bekannten Anhängerkombinationen korrigiert.
+- Alle Sollplätze von GW TeSi, LKW Technik (Notstrom) und MTW TeSi werden mit der Ausbildung Technik und Sicherheit geplant. Mindestquoten bleiben erhalten; unbekannte überlappende Anhängerquoten werden weiterhin blockiert.
+- Regressionstests für Ausbildungsquoten, fehlendes Personal und die sichere Entfernung überschüssiger Besatzung ergänzt.
+
+### Erweiterte Wachenansicht 1.2.1
+- Gemeinsame Personalzuweisungsmodule mit derselben Korrektur neu generiert.
+
 ## [3.4.1] – 2026-12-14
 
 - Einheitliches cpu99-Script-Icon für beide Dashboard-Editionen. Keine funktionalen Änderungen.
