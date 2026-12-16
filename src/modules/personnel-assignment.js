@@ -2,6 +2,9 @@
 import { verificationEntry } from './personnel-verification.js';
 const integer = value => Number.isSafeInteger(value) && value >= 0;
 
+// Dashboard policy: all TeSi crew seats require the TeSi training.
+export const tesiFullCrew = typeId => ['171','172','173'].includes(String(typeId));
+
 export function personnelBounds(meta) {
     if (!meta || meta.isTrailer === true || meta.isSwapBody === true ||
         meta.isRollOffContainer === true) return null;
@@ -27,7 +30,7 @@ export function definitelyNoTraining(meta) {
 // station, but no longer disable the filter across the entire account.
 // Do not assume a cached coupling is current; the planner checks live links.
 function localTrainingSkips(data) {
-    const noTraining = new Set(Object.entries(data.vehicleMeta).filter(([id,m])=>String(id)!=='173' && definitelyNoTraining(m)).map(([id])=>String(id)));
+    const noTraining = new Set(Object.entries(data.vehicleMeta).filter(([id,m])=>!tesiFullCrew(id) && definitelyNoTraining(m)).map(([id])=>String(id)));
     const byStation = new Map();
     const fleet = data.compactVehicles;
     if (!Array.isArray(fleet)) return () => false;

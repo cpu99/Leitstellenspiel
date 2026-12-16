@@ -1,5 +1,5 @@
 // Reine Planung. Keine Spiel-Schreibzugriffe und keine Speicherung von Personal-IDs.
-import { assignmentRow, emptyTrainingTree, definitelyNoTraining } from './personnel-assignment.js';
+import { assignmentRow, emptyTrainingTree, definitelyNoTraining, tesiFullCrew } from './personnel-assignment.js';
 
 // staff.training enthält technische Schlüssel, schooling nur die Anzeigenamen.
 // Doppelte Schlüssel verschiedener Abteilungen werden nicht doppelt gezählt.
@@ -7,8 +7,11 @@ import { assignmentRow, emptyTrainingTree, definitelyNoTraining } from './person
 // mit getrennten Personen belegt. Ein benannter Lehrgang mit min:0
 // bleibt relevant (z.B. Dekon-P); wie im bisherigen Personalzuweiser
 // wird dafür mindestens eine qualifizierte Person eingeplant.
-export function trainingRules(metaList) {
+export function trainingRules(metaList, fullCrewKey = null) {
     const rules = new Map();
+    // Only documented TeSi combinations pass this policy. The same qualified
+    // crew serves the tractor and trailer; preserve every actual minimum.
+    if (fullCrewKey) rules.set(fullCrewKey, {key:fullCrewKey, all:true, min:0});
     for (const meta of metaList) {
         if (!meta) throw Error('Fahrzeug-/Anhängermetadaten fehlen');
         if (definitelyNoTraining(meta)) continue;
@@ -109,12 +112,19 @@ export function planBuilding(rows, snapshot, metaByType, prefs) {
             if (!raw.has(id)) throw Error('Fahrzeug fehlt im aktuellen Bestand');
             const meta = metaByType[r.v.typeId];
             const attached = trailers.get(id) ?? [];
-            // MTW-TeSi (173): Transportfahrzeug, dessen Spiel-API ggf. nur eine
-            // Mindestquote liefert. In unserer Zuweisungspolitik jeder Sollplatz
-            // mit TeSi-Ausbildung; keine Änderung für MTW-TZ (40) oder Dekon.
-            const rules = trainingRules([meta,...attached.map(v=>metaByType[v.vehicle_type])]);
-            if (String(r.v.typeId)==='173') {
-                const key='disaster_response_technology';
+            const typeId=String(r.v.typeId);
+            const key='disaster_response_technology';
+            // Documented pairs: GW TeSi (171) + Anh TeSi (174), LKW Technik
+            // (172) + NEA50 (175). All crew seats are qualified, and the
+            // trailer minimum refers to those same seats. Other ambiguous
+            // combinations keep the original overlapping-quota guard.
+            const expectedTrailer=({'171':'174','172':'175'})[typeId];
+            const knownPair=!!expectedTrailer && (attached.length===0 ||
+                (attached.length===1 && String(attached[0].vehicle_type)===expectedTrailer));
+            const rules=trainingRules([meta,...attached.map(v=>metaByType[v.vehicle_type])],knownPair?key:null);
+            // Retain the existing MTW TeSi full-crew policy; also enforce it
+            // for the two tractors when metadata reports only a minimum.
+            if (tesiFullCrew(typeId)) {
                 const known=rules.find(rule=>rule.key===key);
                 if (known) known.all=true;
                 else rules.push({key,all:true,min:0});
