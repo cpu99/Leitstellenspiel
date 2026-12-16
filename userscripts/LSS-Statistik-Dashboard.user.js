@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Statistik-Dashboard
 // @license      MIT
-// @version      3.4.1
+// @version      3.4.2
 // @author       cpu99 x ChatGPT
 // @icon         https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/assets/branding/cpu99_icon_64.png
 // @description  Nur lesende Gebäude- und Fahrzeugstatistiken, Erweiterungsübersicht, Filter, Diagramme und CSV-Export
@@ -3764,794 +3764,794 @@ ${p.ready.length ? "" : "disabled"}
   }
 
   // src/ui/styles.css
-  var styles_default = `\r
- #lssstat-launcher {\r
-   display:block!important;\r
-   position:static!important;\r
-   padding:15px!important;\r
-   margin:0!important;\r
-   background:transparent!important;\r
-   color:white!important;\r
-   border:0!important;\r
-   box-shadow:none!important;\r
-   font:14px system-ui!important;\r
-   cursor:pointer!important;\r
- }\r
-\r
- #lssstat-launcher:hover {\r
-   background:#0002!important;\r
- }\r
-\r
- #lssstat-nav-item.lssstat-fallback {\r
-   position:fixed!important;\r
-   left:18px!important;\r
-   bottom:18px!important;\r
-   z-index:2147483600!important;\r
-   background:#b8242e!important;\r
-   border-radius:9px!important;\r
-   list-style:none!important;\r
- }\r
-\r
- #lssstat-root {\r
-   --bg:#14181e;\r
-   --panel:#202630;\r
-   --alt:#252c36;\r
-   --head:#363f4b;\r
-   --text:#f0f3f6;\r
-   --muted:#afbac7;\r
-   --line:#414955;\r
-   --input:#292f39;\r
-   --link:#ffa0a5;\r
-   --hover:#343d49;\r
-   --notice:#262d37;\r
-   --red:#b8242e;\r
-\r
-   position:fixed!important;\r
-   inset:3vh 3vw!important;\r
-   z-index:2147483601!important;\r
-   display:none;\r
-   flex-direction:column!important;\r
-   overflow:hidden!important;\r
-   border-radius:14px!important;\r
-   border:1px solid var(--line)!important;\r
-   background:var(--bg)!important;\r
-   color:var(--text)!important;\r
-   font:16px/1.5 system-ui,sans-serif!important;\r
-   box-shadow:0 20px 70px #000b!important;\r
-   color-scheme:dark!important;\r
- }\r
-\r
- #lssstat-root[data-theme=light] {\r
-   --bg:#f3f5f8;\r
-   --panel:#fff;\r
-   --alt:#f5f7fa;\r
-   --head:#e5e9ee;\r
-   --text:#202631;\r
-   --muted:#64717e;\r
-   --line:#d3dbe5;\r
-   --input:#fff;\r
-   --link:#a6212e;\r
-   --hover:#e9edf2;\r
-   --notice:#e8edf3;\r
-   color-scheme:light!important;\r
- }\r
-\r
- #lssstat-root * {\r
-   box-sizing:border-box!important;\r
- }\r
-\r
- #lssstat-root header {\r
-   display:flex!important;\r
-   align-items:center!important;\r
-   justify-content:space-between!important;\r
-   gap:10px!important;\r
-   flex-wrap:wrap!important;\r
-   padding:12px 18px!important;\r
-   background:linear-gradient(\r
-     100deg,#b8242e,#751722\r
-   )!important;\r
-   color:white!important;\r
- }\r
-\r
- #lssstat-root h2 {\r
-   font:700 21px system-ui!important;\r
-   color:white!important;\r
-   margin:0!important;\r
- }\r
-\r
- #lssstat-root h3 {\r
-   font-size:21px!important;\r
-   color:var(--text)!important;\r
-   margin:15px 0 10px!important;\r
- }\r
-\r
- #lssstat-root button,\r
- #lssstat-root input,\r
- #lssstat-root select {\r
-   font:inherit!important;\r
-   min-height:34px!important;\r
-   border:1px solid var(--line)!important;\r
-   border-radius:7px!important;\r
-   padding:7px 10px!important;\r
-   background:var(--input)!important;\r
-   color:var(--text)!important;\r
- }\r
-\r
- #lssstat-root button {\r
-   cursor:pointer!important;\r
-   font-weight:600!important;\r
- }\r
- #lssstat-root button.lssstat-detail-btn {\r
-    min-height: 26px !important;\r
-    padding: 3px 9px !important;\r
-    margin-left: 12px !important;\r
-    font-size: 13px !important;\r
-    font-weight: 500 !important;\r
-    color: var(--muted) !important;\r
-    background: var(--panel) !important;\r
-    border: 1px solid var(--line) !important;\r
-}\r
-\r
-#lssstat-root button.lssstat-detail-btn:hover {\r
-    color: var(--text) !important;\r
-    border-color: var(--link) !important;\r
-}\r
-\r
-  /* ==========================================\r
-     STATUSBUTTONS – AKTIV / INAKTIV\r
-     ========================================== */\r
-\r
-  #lssstat-root button.lssstat-status-active {\r
-    background: rgba(63, 142, 106, 0.18) !important;\r
-    border: 1px solid rgba(95, 170, 130, 0.48) !important;\r
-    color: #91d5aa !important;\r
-    font-weight: 600 !important;\r
-    min-width: 92px !important;\r
-    transition: background .15s ease, border-color .15s ease !important;\r
-  }\r
-\r
-  #lssstat-root button.lssstat-status-inactive {\r
-    background: rgba(184, 91, 94, 0.18) !important;\r
-    border: 1px solid rgba(200, 110, 115, 0.48) !important;\r
-    color: #eba0a4 !important;\r
-    font-weight: 600 !important;\r
-    min-width: 92px !important;\r
-    transition: background .15s ease, border-color .15s ease !important;\r
-  }\r
-\r
-  #lssstat-root button.lssstat-status-active:hover:not(:disabled) {\r
-    background: rgba(63, 142, 106, 0.30) !important;\r
-    border-color: #73b791 !important;\r
-  }\r
-\r
-  #lssstat-root button.lssstat-status-inactive:hover:not(:disabled) {\r
-    background: rgba(184, 91, 94, 0.30) !important;\r
-    border-color: #d18b90 !important;\r
-  }\r
-\r
-  /* Angepasste Farben für den Light Mode */\r
-\r
-  #lssstat-root[data-theme=light] button.lssstat-status-active {\r
-    background: #e1f1e7 !important;\r
-    border-color: #a5cbb3 !important;\r
-    color: #276b46 !important;\r
-  }\r
-\r
-  #lssstat-root[data-theme=light] button.lssstat-status-inactive {\r
-    background: #f8e6e7 !important;\r
-    border-color: #dbafb2 !important;\r
-    color: #97454c !important;\r
-  }\r
-\r
-\r
- #lssstat-root button:disabled {\r
-   opacity:.42!important;\r
-   cursor:default!important;\r
- }\r
-\r
- #lssstat-root button:hover:not(:disabled) {\r
-   border-color:#df6870!important;\r
-   background:var(--hover)!important;\r
- }\r
-\r
- #lssstat-root button.primary,\r
- #lssstat-root .tabs button.active {\r
-   background:var(--red)!important;\r
-   border-color:#e45760!important;\r
-   color:white!important;\r
- }\r
-\r
- #lssstat-root .toolbar,\r
- #lssstat-root .tabs {\r
-   display:flex!important;\r
-   gap:8px!important;\r
-   flex-wrap:wrap!important;\r
-   align-items:center!important;\r
-   padding:10px 17px!important;\r
-   background:var(--panel)!important;\r
-   border-bottom:1px solid var(--line)!important;\r
- }\r
-\r
- /* Zentraler Fortschritt für bestätigte Massenaktionen */\r
- #lssstat-root #lssstat-batch-progress {\r
-   flex:1 1 270px;\r
-   max-width:540px;\r
-   min-width:0;\r
-   display:grid;\r
-   gap:3px;\r
-   font-size:12px;\r
-   line-height:1.35;\r
-   color:var(--text);\r
-   --batch-color:#d5a848;\r
-   --batch-ok:#91d5aa;\r
-   --batch-error:#ee858b;\r
- }\r
- #lssstat-root #lssstat-batch-progress[hidden],\r
- #lssstat-root #lssstat-progress[hidden] {display:none!important;}\r
- #lssstat-root[data-theme=light] #lssstat-batch-progress {\r
-   --batch-ok:#247344;\r
-   --batch-error:#ad2632;\r
- }\r
- #lssstat-root #lssstat-batch-progress[data-phase="done"] {--batch-color:var(--batch-ok);}\r
- #lssstat-root #lssstat-batch-progress[data-phase="error"] {--batch-color:var(--batch-error);}\r
- #lssstat-root #lssstat-batch-progress[data-phase="preparing"],\r
- #lssstat-root #lssstat-batch-progress[data-phase="aborted"] {--batch-color:var(--muted);}\r
- #lssstat-root .batch-progress-head {\r
-   display:flex;\r
-   justify-content:space-between;\r
-   align-items:baseline;\r
-   flex-wrap:wrap;\r
-   gap:2px 10px;\r
-   font-weight:600;\r
- }\r
- #lssstat-root #lssstat-batch-count {white-space:nowrap;font-variant-numeric:tabular-nums;}\r
- #lssstat-root #lssstat-batch-bar {\r
-   appearance:none;\r
-   display:block;\r
-   width:100%;\r
-   height:7px;\r
-   border:0;\r
-   border-radius:999px;\r
-   overflow:hidden;\r
-   background:var(--line);\r
-   color:var(--batch-color);\r
- }\r
- #lssstat-root #lssstat-batch-bar::-webkit-progress-bar {background:var(--line);}\r
- #lssstat-root #lssstat-batch-bar::-webkit-progress-value {background:var(--batch-color);border-radius:999px;}\r
- #lssstat-root #lssstat-batch-bar::-moz-progress-bar {background:var(--batch-color);border-radius:999px;}\r
- #lssstat-root .batch-progress-details {display:flex;flex-wrap:wrap;gap:2px 10px;color:var(--muted);}\r
- #lssstat-root #lssstat-batch-changed {color:var(--batch-ok);}\r
- #lssstat-root #lssstat-batch-progress[data-phase="error"] #lssstat-batch-errors {color:var(--batch-error);}\r
-\r
- #lssstat-root .body {\r
-   flex:1!important;\r
-   min-height:0!important;\r
-   overflow:auto!important;\r
-   padding:16px 18px!important;\r
-   background:var(--bg)!important;\r
-   color:var(--text)!important;\r
- }\r
-\r
- #lssstat-root .notice {\r
-   padding:10px 13px!important;\r
-   background:var(--notice)!important;\r
-   color:var(--text)!important;\r
-   border:1px solid var(--line)!important;\r
-   border-radius:8px!important;\r
-   margin:0 0 12px!important;\r
-   font-size:16px!important;\r
- }\r
-\r
- #lssstat-root .error {\r
-   border-color:#d24f5b!important;\r
- }\r
-\r
- #lssstat-root .muted {\r
-   color:var(--muted)!important;\r
- }\r
-\r
- #lssstat-root .metrics {\r
-   display:grid!important;\r
-   grid-template-columns:\r
-     repeat(auto-fit,minmax(175px,1fr))!important;\r
-   gap:12px!important;\r
-   margin:12px 0 20px!important;\r
- }\r
-\r
- #lssstat-root .metric,\r
- #lssstat-root .chart {\r
-   background:var(--panel)!important;\r
-   color:var(--text)!important;\r
-   border:1px solid var(--line)!important;\r
-   border-radius:11px!important;\r
-   padding:15px!important;\r
- }\r
-\r
- #lssstat-root .metric strong {\r
-   display:block!important;\r
-   font-size:29px!important;\r
-   color:var(--text)!important;\r
- }\r
-\r
- #lssstat-root .tablebox {\r
-   width:100%!important;\r
-   overflow-x:auto!important;\r
-   border:1px solid var(--line)!important;\r
-   border-radius:9px!important;\r
- }\r
-\r
- #lssstat-root table {\r
-   width:100%!important;\r
-   border-collapse:collapse!important;\r
-   table-layout:fixed!important;\r
-   color:var(--text)!important;\r
-   background:var(--panel)!important;\r
- }\r
-\r
- #lssstat-root th,\r
- #lssstat-root td {\r
-   padding:9px 12px!important;\r
-   border-bottom:1px solid var(--line)!important;\r
-   color:var(--text)!important;\r
-   vertical-align:top!important;\r
-   font-size:18px!important;\r
-   overflow-wrap:anywhere!important;\r
- }\r
-\r
- #lssstat-root th {\r
-   background:var(--head)!important;\r
-   text-align:left!important;\r
- }\r
-\r
- #lssstat-root tr:nth-child(even) td {\r
-   background:var(--alt)!important;\r
- }\r
-\r
- #lssstat-root tr:hover td {\r
-   background:var(--hover)!important;\r
- }\r
-\r
- #lssstat-root .num {\r
-   text-align:right!important;\r
-   white-space:nowrap!important;\r
-   font-variant-numeric:tabular-nums!important;\r
- }\r
-\r
- #lssstat-root .linkbtn {\r
-   border:0!important;\r
-   min-height:0!important;\r
-   padding:0!important;\r
-   background:transparent!important;\r
-   color:var(--link)!important;\r
-   font-size:18px!important;\r
-   text-decoration:underline!important;\r
- }\r
-\r
- #lssstat-root a,\r
- #lssstat-root summary {\r
-   color:var(--link)!important;\r
-   cursor:pointer!important;\r
- }\r
-\r
- #lssstat-root .subrow td {\r
-   font-size:18px!important;\r
-   color:var(--muted)!important;\r
- }\r
-\r
- #lssstat-root .indent {\r
-   padding-left:30px!important;\r
- }\r
-\r
- #lssstat-root .pager {\r
-   display:flex!important;\r
-   gap:12px!important;\r
-   align-items:center!important;\r
-   justify-content:center!important;\r
-   margin:15px!important;\r
- }\r
-\r
- #lssstat-root .charts {\r
-   display:grid!important;\r
-   grid-template-columns:\r
-     repeat(auto-fit,minmax(410px,1fr))!important;\r
-   gap:14px!important;\r
-   margin:15px 0!important;\r
- }\r
-\r
- #lssstat-root .chartrow {\r
-   display:flex!important;\r
-   gap:16px!important;\r
-   align-items:center!important;\r
-   flex-wrap:wrap!important;\r
- }\r
-\r
- #lssstat-root .legend {\r
-   flex:1!important;\r
-   min-width:170px!important;\r
-   max-height:300px!important;\r
-   overflow:auto!important;\r
- }\r
-\r
- #lssstat-root .legenditem {\r
-   display:flex!important;\r
-   gap:8px!important;\r
-   align-items:flex-start!important;\r
-   margin:5px 0!important;\r
-   font-size:14px!important;\r
-   cursor:pointer!important;\r
-   padding:3px!important;\r
-   border-radius:5px!important;\r
- }\r
-\r
- #lssstat-root .legenditem.active {\r
-   background:var(--hover)!important;\r
-   font-weight:700!important;\r
- }\r
-\r
- #lssstat-root .swatch {\r
-   width:11px!important;\r
-   height:11px!important;\r
-   min-width:11px!important;\r
-   margin-top:5px!important;\r
-   border-radius:3px!important;\r
- }\r
-\r
- #lssstat-root .pie {\r
-   width:220px!important;\r
-   height:220px!important;\r
-   flex:none!important;\r
-   overflow:visible!important;\r
- }\r
-\r
- #lssstat-root .pie-segment {\r
-   cursor:pointer!important;\r
-   transition:transform .12s ease,\r
-     opacity .12s ease!important;\r
-   transform-box:fill-box!important;\r
-   transform-origin:center!important;\r
- }\r
-\r
- #lssstat-root .pie-segment.active {\r
-   transform:scale(1.035)!important;\r
-   filter:brightness(1.16)!important;\r
-   stroke:var(--panel)!important;\r
-   stroke-width:2px!important;\r
- }\r
-\r
- /* ==========================================\r
-   AUSBAUSTUFEN\r
-   ========================================== */\r
-\r
-#lssstat-root .level-info {\r
-    min-width: 65px !important;\r
-    max-width: 120px !important;\r
-}\r
-\r
-#lssstat-root .level-text {\r
-    font-size: 15px !important;\r
-    font-weight: 600 !important;\r
-    white-space: nowrap !important;\r
-}\r
-\r
-#lssstat-root .level-track {\r
-    width: 100% !important;\r
-    height: 6px !important;\r
-    margin-top: 5px !important;\r
-    background: var(--line) !important;\r
-    border-radius: 4px !important;\r
-    overflow: hidden !important;\r
-}\r
-\r
-#lssstat-root .level-fill {\r
-    height: 100% !important;\r
-    background: var(--red) !important;\r
-    border-radius: 4px !important;\r
-}\r
-\r
-#lssstat-root .level-fill.complete {\r
-    background: #47986c !important;\r
-}\r
- /* ==========================================\r
-   PERSONALVERWALTUNG\r
-   ========================================== */\r
-\r
-#lssstat-root .personnel-defaults {\r
-    border: 1px solid var(--line) !important;\r
-    background: var(--panel) !important;\r
-    border-radius: 9px !important;\r
-    padding: 12px 15px !important;\r
-    margin: 12px 0 !important;\r
-}\r
-\r
-#lssstat-root .personnel-defaults summary {\r
-    font-size: 16px !important;\r
-    font-weight: 600 !important;\r
-    cursor: pointer !important;\r
-    user-select: none !important;\r
-}\r
-\r
-#lssstat-root .personnel-defaults-content {\r
-    margin-top: 15px !important;\r
-}\r
-\r
-#lssstat-root .personnel-defaults-table {\r
-    max-width: 700px !important;\r
-}\r
-\r
-#lssstat-root .personnel-defaults-table td {\r
-    vertical-align: middle !important;\r
-    padding: 6px 12px !important;\r
-    font-size: 16px !important;\r
-}\r
-\r
-#lssstat-root .personnel-defaults-table input {\r
-    width: 110px !important;\r
-}\r
-\r
-#lssstat-root .personnel-defaults-footer {\r
-    display: flex !important;\r
-    align-items: center !important;\r
-    flex-wrap: wrap !important;\r
-    gap: 12px !important;\r
-    margin-top: 12px !important;\r
-}\r
-\r
-#lssstat-root .lssstat-personnel-table {\r
-    min-width: 1100px !important;\r
-}\r
-\r
-#lssstat-root .lssstat-personnel-table td {\r
-    vertical-align: middle !important;\r
-}\r
-\r
-#lssstat-root .lssstat-personnel-table .actions {\r
-    flex-wrap: wrap !important;\r
-}\r
-\r
-#lssstat-root .lssstat-personnel-table .actions button {\r
-    font-size: 14px !important;\r
-    padding: 5px 9px !important;\r
-}\r
-\r
- #lssstat-root .chart-focus {\r
-   margin-top:10px!important;\r
-   min-height:25px!important;\r
-   font-size:14px!important;\r
-   color:var(--text)!important;\r
- }\r
-\r
- #lssstat-root .stat {\r
-   display:inline-block!important;\r
-   padding:3px 7px!important;\r
-   background:var(--head)!important;\r
-   color:var(--text)!important;\r
-   border-radius:5px!important;\r
-   font-size:18px!important;\r
- }\r
-\r
- #lssstat-root .actionline {\r
-   display:flex!important;\r
-   gap:8px!important;\r
-   align-items:center!important;\r
-   flex-wrap:wrap!important;\r
- }\r
-\r
- #lssstat-root .danger {\r
-   border-color:#a82d39!important;\r
-   color:#f08088!important;\r
- }\r
-\r
- #lssstat-root .actions {\r
-    display: flex !important;\r
-    gap: 8px !important;\r
-    align-items: center !important;\r
-    flex-wrap: nowrap !important;\r
-}\r
-\r
- #lssstat-root .confirmbox {\r
-   border:2px solid #b8242e!important;\r
-   padding:14px!important;\r
-   border-radius:10px!important;\r
-   margin:12px 0!important;\r
-   background:var(--panel)!important;\r
- }\r
- /* Breite Wachenliste mit horizontalem Scrollen */\r
-\r
-#lssstat-root .tablebox:has(\r
-    table.lssstat-stations-table\r
-) table {\r
-    min-width: 1250px !important;\r
-}\r
-\r
- @media(max-width:700px) {\r
-   #lssstat-root {\r
-     inset:0!important;\r
-     border-radius:0!important;\r
-   }\r
-\r
-   #lssstat-root .charts {\r
-     grid-template-columns:1fr!important;\r
-   }\r
-\r
-   #lssstat-root .body {\r
-     padding:10px!important;\r
-   }\r
-\r
-   #lssstat-root table {\r
-     min-width:650px!important;\r
-   }\r
- }\r
-\r
-/* Shared sortable headers (both editions). */\r
-#lssstat-root th button.lssstat-sort-header {\r
-    display: inline-flex !important;\r
-    min-height: 0 !important;\r
-    align-items: center !important;\r
-    gap: 5px !important;\r
-    background: transparent !important;\r
-    border: 0 !important;\r
-    box-shadow: none !important;\r
-    padding: 0 !important;\r
-    margin: 0 !important;\r
-    color: inherit !important;\r
-    font: inherit !important;\r
-    text-align: inherit !important;\r
-    cursor: pointer !important;\r
-    white-space: normal !important;\r
-}\r
-#lssstat-root .lssstat-sort-arrow { color: var(--muted); flex-shrink: 0; }\r
-#lssstat-root th button.lssstat-sort-header.selected,\r
-#lssstat-root th button.lssstat-sort-header:hover,\r
-#lssstat-root th button.lssstat-sort-header.selected .lssstat-sort-arrow {\r
-    color: var(--link) !important;\r
-}\r
-#lssstat-root th button.lssstat-sort-header:focus-visible { outline: 2px solid var(--link) !important; }\r
-\r
-/* Personalzuweisung: nur im Verwaltungs-Tab sichtbar. */\r
-#lssstat-root #lssstat-assignment-settings input.assignment-switch {\r
-    appearance: none !important;\r
-    -webkit-appearance: none !important;\r
-    display: inline-block !important;\r
-    position: relative !important;\r
-    width: 42px !important;\r
-    height: 24px !important;\r
-    min-height: 24px !important;\r
-    padding: 0 !important;\r
-    border-radius: 20px !important;\r
-    background: var(--head) !important;\r
-    vertical-align: middle !important;\r
-    cursor: pointer !important;\r
-}\r
-#lssstat-root #lssstat-assignment-settings input.assignment-switch::after {\r
-    content: '';\r
-    position: absolute;\r
-    top: 3px;\r
-    left: 3px;\r
-    width: 16px;\r
-    height: 16px;\r
-    border-radius: 50%;\r
-    background: #fff;\r
-    transition: transform .15s ease;\r
-}\r
-#lssstat-root #lssstat-assignment-settings input.assignment-switch:checked {\r
-    background: var(--red) !important;\r
-}\r
-#lssstat-root #lssstat-assignment-settings input.assignment-switch:checked::after {\r
-    transform: translateX(18px);\r
-}\r
-#lssstat-root #lssstat-assignment-settings input:disabled {\r
-    opacity: .45 !important;\r
-    cursor: not-allowed !important;\r
-}\r
-#lssstat-root #lssstat-assignment-settings input[type=number] {\r
-    width: 100% !important;\r
-    max-width: 130px !important;\r
-}\r
-\r
-/* Gemeinsame Protokolle: zehn sichtbare Einträge, ältere per Scroll erreichbar. */\r
-#lssstat-root .lssstat-action-log { margin: 6px 0; }\r
-#lssstat-root .lssstat-action-log-scroll {\r
-  box-sizing: content-box;\r
-  line-height: 1.5;\r
-  max-height: 15em;\r
-  overflow: auto;\r
-  white-space: pre;\r
-  font-family: monospace;\r
-  padding: 0 8px;\r
-}\r
-#lssstat-root .lssstat-action-log-entry {\r
-  line-height: 1.5em;\r
-  height: 1.5em;\r
-  min-width: max-content;\r
-}\r
-#lssstat-root .lssstat-purchase-summary {\r
-  margin-left: auto;\r
-  font-weight: 600;\r
-  color: var(--text, inherit);\r
-}\r
-\r
-#lssstat-root .lssstat-log-vehicle { color: var(--link) !important; text-decoration: underline !important; cursor: pointer; }\r
-\r
-/* Einheitliche Auswahlkästchen in Erweiterungsbau, Fahrzeugkauf und Wachenausbau. */\r
-#lssstat-root input[type="checkbox"][data-extbuild-station],\r
-#lssstat-root input[type="checkbox"][data-extbuild-target],\r
-#lssstat-root input[type="checkbox"][data-cart-select],\r
-#lssstat-root input[type="checkbox"][data-exp-check],\r
-#lssstat-root input[type="checkbox"]#cart-expand {\r
-  box-sizing: border-box !important;\r
-  width: 20px !important;\r
-  height: 20px !important;\r
-  min-width: 20px !important;\r
-  min-height: 20px !important;\r
-  margin: 3px 4px !important;\r
-  vertical-align: middle !important;\r
-  cursor: pointer;\r
-}\r
-#lssstat-root input[type="checkbox"]:disabled {\r
-  cursor: not-allowed;\r
-}\r
-\r
-/* Collapsible extension cart and catalog: keep section headings visibly clickable. */\r
-#lssstat-root .extbuild-section { margin: 8px 0; }\r
-#lssstat-root .extbuild-section > summary {\r
-    cursor: pointer;\r
-    font-size: 15px;\r
-    font-weight: 600;\r
-    padding: 8px 10px;\r
-    background: var(--surface, transparent);\r
-}\r
-\r
-/* Primary batch actions: independent of theme and the action's direction. */\r
-#lssstat-root button.lssstat-bulk-action {\r
-  background: var(--red) !important;\r
-  color: #fff !important;\r
-  border-color: #e45760 !important;\r
-  min-height: 34px !important;\r
-  font-weight: 600 !important;\r
-}\r
-#lssstat-root button.lssstat-bulk-action:hover:not(:disabled) {\r
-  background: #991c25 !important;\r
-  border-color: #e45760 !important;\r
-  color: #fff !important;\r
-}\r
-#lssstat-root button.lssstat-bulk-action:disabled {\r
-  opacity: .60 !important;\r
-  cursor: default !important;\r
-}\r
-#lssstat-root button.lssstat-bulk-action:focus-visible {\r
-  outline: 2px solid var(--link) !important;\r
-  outline-offset: 2px !important;\r
-}\r
-#lssstat-root .lssstat-extension-purchase-bar .lssstat-purchase-summary {\r
-  margin-left: auto;\r
-  overflow-wrap: anywhere;\r
-}\r
-\r
-/* Activation and deactivation commands share geometry, but use semantic colors. */\r
-#lssstat-root button.lssstat-bulk-action[data-building-bulk="on"],\r
-#lssstat-root button.lssstat-bulk-action[data-row-bulk="activate"],\r
-#lssstat-root button.lssstat-bulk-action[data-bulk="activate"],\r
-#lssstat-root button.lssstat-bulk-action[data-single][data-target="on"],\r
-#lssstat-root button.lssstat-bulk-action[data-action-direction="activate"] {\r
-  background: #237b48 !important;\r
-  color: #fff !important;\r
-  border-color: #42a76b !important;\r
-}\r
-#lssstat-root button.lssstat-bulk-action[data-building-bulk="on"]:hover:not(:disabled),\r
-#lssstat-root button.lssstat-bulk-action[data-row-bulk="activate"]:hover:not(:disabled),\r
-#lssstat-root button.lssstat-bulk-action[data-bulk="activate"]:hover:not(:disabled),\r
-#lssstat-root button.lssstat-bulk-action[data-single][data-target="on"]:hover:not(:disabled),\r
-#lssstat-root button.lssstat-bulk-action[data-action-direction="activate"]:hover:not(:disabled) {\r
-  background: #186038 !important;\r
-  color: #fff !important;\r
-  border-color: #42a76b !important;\r
-}\r
-\r
-/* Shared purchase toolbars: compact option, summary and consistent wrapping. */\r
-#lssstat-root .lssstat-inline-check { display:inline-flex !important; align-items:center !important; gap:5px !important; cursor:pointer; }\r
-#lssstat-root .lssstat-inline-check input[type="checkbox"] { padding:0 !important; flex:none; }\r
-#lssstat-root .lssstat-plan-summary { margin-left:auto; font-weight:600; overflow-wrap:anywhere; min-width:0; }\r
-#lssstat-root .lssstat-purchase-summary { min-width:0; overflow-wrap:anywhere; }\r
+  var styles_default = `
+ #lssstat-launcher {
+   display:block!important;
+   position:static!important;
+   padding:15px!important;
+   margin:0!important;
+   background:transparent!important;
+   color:white!important;
+   border:0!important;
+   box-shadow:none!important;
+   font:14px system-ui!important;
+   cursor:pointer!important;
+ }
+
+ #lssstat-launcher:hover {
+   background:#0002!important;
+ }
+
+ #lssstat-nav-item.lssstat-fallback {
+   position:fixed!important;
+   left:18px!important;
+   bottom:18px!important;
+   z-index:2147483600!important;
+   background:#b8242e!important;
+   border-radius:9px!important;
+   list-style:none!important;
+ }
+
+ #lssstat-root {
+   --bg:#14181e;
+   --panel:#202630;
+   --alt:#252c36;
+   --head:#363f4b;
+   --text:#f0f3f6;
+   --muted:#afbac7;
+   --line:#414955;
+   --input:#292f39;
+   --link:#ffa0a5;
+   --hover:#343d49;
+   --notice:#262d37;
+   --red:#b8242e;
+
+   position:fixed!important;
+   inset:3vh 3vw!important;
+   z-index:2147483601!important;
+   display:none;
+   flex-direction:column!important;
+   overflow:hidden!important;
+   border-radius:14px!important;
+   border:1px solid var(--line)!important;
+   background:var(--bg)!important;
+   color:var(--text)!important;
+   font:16px/1.5 system-ui,sans-serif!important;
+   box-shadow:0 20px 70px #000b!important;
+   color-scheme:dark!important;
+ }
+
+ #lssstat-root[data-theme=light] {
+   --bg:#f3f5f8;
+   --panel:#fff;
+   --alt:#f5f7fa;
+   --head:#e5e9ee;
+   --text:#202631;
+   --muted:#64717e;
+   --line:#d3dbe5;
+   --input:#fff;
+   --link:#a6212e;
+   --hover:#e9edf2;
+   --notice:#e8edf3;
+   color-scheme:light!important;
+ }
+
+ #lssstat-root * {
+   box-sizing:border-box!important;
+ }
+
+ #lssstat-root header {
+   display:flex!important;
+   align-items:center!important;
+   justify-content:space-between!important;
+   gap:10px!important;
+   flex-wrap:wrap!important;
+   padding:12px 18px!important;
+   background:linear-gradient(
+     100deg,#b8242e,#751722
+   )!important;
+   color:white!important;
+ }
+
+ #lssstat-root h2 {
+   font:700 21px system-ui!important;
+   color:white!important;
+   margin:0!important;
+ }
+
+ #lssstat-root h3 {
+   font-size:21px!important;
+   color:var(--text)!important;
+   margin:15px 0 10px!important;
+ }
+
+ #lssstat-root button,
+ #lssstat-root input,
+ #lssstat-root select {
+   font:inherit!important;
+   min-height:34px!important;
+   border:1px solid var(--line)!important;
+   border-radius:7px!important;
+   padding:7px 10px!important;
+   background:var(--input)!important;
+   color:var(--text)!important;
+ }
+
+ #lssstat-root button {
+   cursor:pointer!important;
+   font-weight:600!important;
+ }
+ #lssstat-root button.lssstat-detail-btn {
+    min-height: 26px !important;
+    padding: 3px 9px !important;
+    margin-left: 12px !important;
+    font-size: 13px !important;
+    font-weight: 500 !important;
+    color: var(--muted) !important;
+    background: var(--panel) !important;
+    border: 1px solid var(--line) !important;
+}
+
+#lssstat-root button.lssstat-detail-btn:hover {
+    color: var(--text) !important;
+    border-color: var(--link) !important;
+}
+
+  /* ==========================================
+     STATUSBUTTONS – AKTIV / INAKTIV
+     ========================================== */
+
+  #lssstat-root button.lssstat-status-active {
+    background: rgba(63, 142, 106, 0.18) !important;
+    border: 1px solid rgba(95, 170, 130, 0.48) !important;
+    color: #91d5aa !important;
+    font-weight: 600 !important;
+    min-width: 92px !important;
+    transition: background .15s ease, border-color .15s ease !important;
+  }
+
+  #lssstat-root button.lssstat-status-inactive {
+    background: rgba(184, 91, 94, 0.18) !important;
+    border: 1px solid rgba(200, 110, 115, 0.48) !important;
+    color: #eba0a4 !important;
+    font-weight: 600 !important;
+    min-width: 92px !important;
+    transition: background .15s ease, border-color .15s ease !important;
+  }
+
+  #lssstat-root button.lssstat-status-active:hover:not(:disabled) {
+    background: rgba(63, 142, 106, 0.30) !important;
+    border-color: #73b791 !important;
+  }
+
+  #lssstat-root button.lssstat-status-inactive:hover:not(:disabled) {
+    background: rgba(184, 91, 94, 0.30) !important;
+    border-color: #d18b90 !important;
+  }
+
+  /* Angepasste Farben für den Light Mode */
+
+  #lssstat-root[data-theme=light] button.lssstat-status-active {
+    background: #e1f1e7 !important;
+    border-color: #a5cbb3 !important;
+    color: #276b46 !important;
+  }
+
+  #lssstat-root[data-theme=light] button.lssstat-status-inactive {
+    background: #f8e6e7 !important;
+    border-color: #dbafb2 !important;
+    color: #97454c !important;
+  }
+
+
+ #lssstat-root button:disabled {
+   opacity:.42!important;
+   cursor:default!important;
+ }
+
+ #lssstat-root button:hover:not(:disabled) {
+   border-color:#df6870!important;
+   background:var(--hover)!important;
+ }
+
+ #lssstat-root button.primary,
+ #lssstat-root .tabs button.active {
+   background:var(--red)!important;
+   border-color:#e45760!important;
+   color:white!important;
+ }
+
+ #lssstat-root .toolbar,
+ #lssstat-root .tabs {
+   display:flex!important;
+   gap:8px!important;
+   flex-wrap:wrap!important;
+   align-items:center!important;
+   padding:10px 17px!important;
+   background:var(--panel)!important;
+   border-bottom:1px solid var(--line)!important;
+ }
+
+ /* Zentraler Fortschritt für bestätigte Massenaktionen */
+ #lssstat-root #lssstat-batch-progress {
+   flex:1 1 270px;
+   max-width:540px;
+   min-width:0;
+   display:grid;
+   gap:3px;
+   font-size:12px;
+   line-height:1.35;
+   color:var(--text);
+   --batch-color:#d5a848;
+   --batch-ok:#91d5aa;
+   --batch-error:#ee858b;
+ }
+ #lssstat-root #lssstat-batch-progress[hidden],
+ #lssstat-root #lssstat-progress[hidden] {display:none!important;}
+ #lssstat-root[data-theme=light] #lssstat-batch-progress {
+   --batch-ok:#247344;
+   --batch-error:#ad2632;
+ }
+ #lssstat-root #lssstat-batch-progress[data-phase="done"] {--batch-color:var(--batch-ok);}
+ #lssstat-root #lssstat-batch-progress[data-phase="error"] {--batch-color:var(--batch-error);}
+ #lssstat-root #lssstat-batch-progress[data-phase="preparing"],
+ #lssstat-root #lssstat-batch-progress[data-phase="aborted"] {--batch-color:var(--muted);}
+ #lssstat-root .batch-progress-head {
+   display:flex;
+   justify-content:space-between;
+   align-items:baseline;
+   flex-wrap:wrap;
+   gap:2px 10px;
+   font-weight:600;
+ }
+ #lssstat-root #lssstat-batch-count {white-space:nowrap;font-variant-numeric:tabular-nums;}
+ #lssstat-root #lssstat-batch-bar {
+   appearance:none;
+   display:block;
+   width:100%;
+   height:7px;
+   border:0;
+   border-radius:999px;
+   overflow:hidden;
+   background:var(--line);
+   color:var(--batch-color);
+ }
+ #lssstat-root #lssstat-batch-bar::-webkit-progress-bar {background:var(--line);}
+ #lssstat-root #lssstat-batch-bar::-webkit-progress-value {background:var(--batch-color);border-radius:999px;}
+ #lssstat-root #lssstat-batch-bar::-moz-progress-bar {background:var(--batch-color);border-radius:999px;}
+ #lssstat-root .batch-progress-details {display:flex;flex-wrap:wrap;gap:2px 10px;color:var(--muted);}
+ #lssstat-root #lssstat-batch-changed {color:var(--batch-ok);}
+ #lssstat-root #lssstat-batch-progress[data-phase="error"] #lssstat-batch-errors {color:var(--batch-error);}
+
+ #lssstat-root .body {
+   flex:1!important;
+   min-height:0!important;
+   overflow:auto!important;
+   padding:16px 18px!important;
+   background:var(--bg)!important;
+   color:var(--text)!important;
+ }
+
+ #lssstat-root .notice {
+   padding:10px 13px!important;
+   background:var(--notice)!important;
+   color:var(--text)!important;
+   border:1px solid var(--line)!important;
+   border-radius:8px!important;
+   margin:0 0 12px!important;
+   font-size:16px!important;
+ }
+
+ #lssstat-root .error {
+   border-color:#d24f5b!important;
+ }
+
+ #lssstat-root .muted {
+   color:var(--muted)!important;
+ }
+
+ #lssstat-root .metrics {
+   display:grid!important;
+   grid-template-columns:
+     repeat(auto-fit,minmax(175px,1fr))!important;
+   gap:12px!important;
+   margin:12px 0 20px!important;
+ }
+
+ #lssstat-root .metric,
+ #lssstat-root .chart {
+   background:var(--panel)!important;
+   color:var(--text)!important;
+   border:1px solid var(--line)!important;
+   border-radius:11px!important;
+   padding:15px!important;
+ }
+
+ #lssstat-root .metric strong {
+   display:block!important;
+   font-size:29px!important;
+   color:var(--text)!important;
+ }
+
+ #lssstat-root .tablebox {
+   width:100%!important;
+   overflow-x:auto!important;
+   border:1px solid var(--line)!important;
+   border-radius:9px!important;
+ }
+
+ #lssstat-root table {
+   width:100%!important;
+   border-collapse:collapse!important;
+   table-layout:fixed!important;
+   color:var(--text)!important;
+   background:var(--panel)!important;
+ }
+
+ #lssstat-root th,
+ #lssstat-root td {
+   padding:9px 12px!important;
+   border-bottom:1px solid var(--line)!important;
+   color:var(--text)!important;
+   vertical-align:top!important;
+   font-size:18px!important;
+   overflow-wrap:anywhere!important;
+ }
+
+ #lssstat-root th {
+   background:var(--head)!important;
+   text-align:left!important;
+ }
+
+ #lssstat-root tr:nth-child(even) td {
+   background:var(--alt)!important;
+ }
+
+ #lssstat-root tr:hover td {
+   background:var(--hover)!important;
+ }
+
+ #lssstat-root .num {
+   text-align:right!important;
+   white-space:nowrap!important;
+   font-variant-numeric:tabular-nums!important;
+ }
+
+ #lssstat-root .linkbtn {
+   border:0!important;
+   min-height:0!important;
+   padding:0!important;
+   background:transparent!important;
+   color:var(--link)!important;
+   font-size:18px!important;
+   text-decoration:underline!important;
+ }
+
+ #lssstat-root a,
+ #lssstat-root summary {
+   color:var(--link)!important;
+   cursor:pointer!important;
+ }
+
+ #lssstat-root .subrow td {
+   font-size:18px!important;
+   color:var(--muted)!important;
+ }
+
+ #lssstat-root .indent {
+   padding-left:30px!important;
+ }
+
+ #lssstat-root .pager {
+   display:flex!important;
+   gap:12px!important;
+   align-items:center!important;
+   justify-content:center!important;
+   margin:15px!important;
+ }
+
+ #lssstat-root .charts {
+   display:grid!important;
+   grid-template-columns:
+     repeat(auto-fit,minmax(410px,1fr))!important;
+   gap:14px!important;
+   margin:15px 0!important;
+ }
+
+ #lssstat-root .chartrow {
+   display:flex!important;
+   gap:16px!important;
+   align-items:center!important;
+   flex-wrap:wrap!important;
+ }
+
+ #lssstat-root .legend {
+   flex:1!important;
+   min-width:170px!important;
+   max-height:300px!important;
+   overflow:auto!important;
+ }
+
+ #lssstat-root .legenditem {
+   display:flex!important;
+   gap:8px!important;
+   align-items:flex-start!important;
+   margin:5px 0!important;
+   font-size:14px!important;
+   cursor:pointer!important;
+   padding:3px!important;
+   border-radius:5px!important;
+ }
+
+ #lssstat-root .legenditem.active {
+   background:var(--hover)!important;
+   font-weight:700!important;
+ }
+
+ #lssstat-root .swatch {
+   width:11px!important;
+   height:11px!important;
+   min-width:11px!important;
+   margin-top:5px!important;
+   border-radius:3px!important;
+ }
+
+ #lssstat-root .pie {
+   width:220px!important;
+   height:220px!important;
+   flex:none!important;
+   overflow:visible!important;
+ }
+
+ #lssstat-root .pie-segment {
+   cursor:pointer!important;
+   transition:transform .12s ease,
+     opacity .12s ease!important;
+   transform-box:fill-box!important;
+   transform-origin:center!important;
+ }
+
+ #lssstat-root .pie-segment.active {
+   transform:scale(1.035)!important;
+   filter:brightness(1.16)!important;
+   stroke:var(--panel)!important;
+   stroke-width:2px!important;
+ }
+
+ /* ==========================================
+   AUSBAUSTUFEN
+   ========================================== */
+
+#lssstat-root .level-info {
+    min-width: 65px !important;
+    max-width: 120px !important;
+}
+
+#lssstat-root .level-text {
+    font-size: 15px !important;
+    font-weight: 600 !important;
+    white-space: nowrap !important;
+}
+
+#lssstat-root .level-track {
+    width: 100% !important;
+    height: 6px !important;
+    margin-top: 5px !important;
+    background: var(--line) !important;
+    border-radius: 4px !important;
+    overflow: hidden !important;
+}
+
+#lssstat-root .level-fill {
+    height: 100% !important;
+    background: var(--red) !important;
+    border-radius: 4px !important;
+}
+
+#lssstat-root .level-fill.complete {
+    background: #47986c !important;
+}
+ /* ==========================================
+   PERSONALVERWALTUNG
+   ========================================== */
+
+#lssstat-root .personnel-defaults {
+    border: 1px solid var(--line) !important;
+    background: var(--panel) !important;
+    border-radius: 9px !important;
+    padding: 12px 15px !important;
+    margin: 12px 0 !important;
+}
+
+#lssstat-root .personnel-defaults summary {
+    font-size: 16px !important;
+    font-weight: 600 !important;
+    cursor: pointer !important;
+    user-select: none !important;
+}
+
+#lssstat-root .personnel-defaults-content {
+    margin-top: 15px !important;
+}
+
+#lssstat-root .personnel-defaults-table {
+    max-width: 700px !important;
+}
+
+#lssstat-root .personnel-defaults-table td {
+    vertical-align: middle !important;
+    padding: 6px 12px !important;
+    font-size: 16px !important;
+}
+
+#lssstat-root .personnel-defaults-table input {
+    width: 110px !important;
+}
+
+#lssstat-root .personnel-defaults-footer {
+    display: flex !important;
+    align-items: center !important;
+    flex-wrap: wrap !important;
+    gap: 12px !important;
+    margin-top: 12px !important;
+}
+
+#lssstat-root .lssstat-personnel-table {
+    min-width: 1100px !important;
+}
+
+#lssstat-root .lssstat-personnel-table td {
+    vertical-align: middle !important;
+}
+
+#lssstat-root .lssstat-personnel-table .actions {
+    flex-wrap: wrap !important;
+}
+
+#lssstat-root .lssstat-personnel-table .actions button {
+    font-size: 14px !important;
+    padding: 5px 9px !important;
+}
+
+ #lssstat-root .chart-focus {
+   margin-top:10px!important;
+   min-height:25px!important;
+   font-size:14px!important;
+   color:var(--text)!important;
+ }
+
+ #lssstat-root .stat {
+   display:inline-block!important;
+   padding:3px 7px!important;
+   background:var(--head)!important;
+   color:var(--text)!important;
+   border-radius:5px!important;
+   font-size:18px!important;
+ }
+
+ #lssstat-root .actionline {
+   display:flex!important;
+   gap:8px!important;
+   align-items:center!important;
+   flex-wrap:wrap!important;
+ }
+
+ #lssstat-root .danger {
+   border-color:#a82d39!important;
+   color:#f08088!important;
+ }
+
+ #lssstat-root .actions {
+    display: flex !important;
+    gap: 8px !important;
+    align-items: center !important;
+    flex-wrap: nowrap !important;
+}
+
+ #lssstat-root .confirmbox {
+   border:2px solid #b8242e!important;
+   padding:14px!important;
+   border-radius:10px!important;
+   margin:12px 0!important;
+   background:var(--panel)!important;
+ }
+ /* Breite Wachenliste mit horizontalem Scrollen */
+
+#lssstat-root .tablebox:has(
+    table.lssstat-stations-table
+) table {
+    min-width: 1250px !important;
+}
+
+ @media(max-width:700px) {
+   #lssstat-root {
+     inset:0!important;
+     border-radius:0!important;
+   }
+
+   #lssstat-root .charts {
+     grid-template-columns:1fr!important;
+   }
+
+   #lssstat-root .body {
+     padding:10px!important;
+   }
+
+   #lssstat-root table {
+     min-width:650px!important;
+   }
+ }
+
+/* Shared sortable headers (both editions). */
+#lssstat-root th button.lssstat-sort-header {
+    display: inline-flex !important;
+    min-height: 0 !important;
+    align-items: center !important;
+    gap: 5px !important;
+    background: transparent !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    color: inherit !important;
+    font: inherit !important;
+    text-align: inherit !important;
+    cursor: pointer !important;
+    white-space: normal !important;
+}
+#lssstat-root .lssstat-sort-arrow { color: var(--muted); flex-shrink: 0; }
+#lssstat-root th button.lssstat-sort-header.selected,
+#lssstat-root th button.lssstat-sort-header:hover,
+#lssstat-root th button.lssstat-sort-header.selected .lssstat-sort-arrow {
+    color: var(--link) !important;
+}
+#lssstat-root th button.lssstat-sort-header:focus-visible { outline: 2px solid var(--link) !important; }
+
+/* Personalzuweisung: nur im Verwaltungs-Tab sichtbar. */
+#lssstat-root #lssstat-assignment-settings input.assignment-switch {
+    appearance: none !important;
+    -webkit-appearance: none !important;
+    display: inline-block !important;
+    position: relative !important;
+    width: 42px !important;
+    height: 24px !important;
+    min-height: 24px !important;
+    padding: 0 !important;
+    border-radius: 20px !important;
+    background: var(--head) !important;
+    vertical-align: middle !important;
+    cursor: pointer !important;
+}
+#lssstat-root #lssstat-assignment-settings input.assignment-switch::after {
+    content: '';
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #fff;
+    transition: transform .15s ease;
+}
+#lssstat-root #lssstat-assignment-settings input.assignment-switch:checked {
+    background: var(--red) !important;
+}
+#lssstat-root #lssstat-assignment-settings input.assignment-switch:checked::after {
+    transform: translateX(18px);
+}
+#lssstat-root #lssstat-assignment-settings input:disabled {
+    opacity: .45 !important;
+    cursor: not-allowed !important;
+}
+#lssstat-root #lssstat-assignment-settings input[type=number] {
+    width: 100% !important;
+    max-width: 130px !important;
+}
+
+/* Gemeinsame Protokolle: zehn sichtbare Einträge, ältere per Scroll erreichbar. */
+#lssstat-root .lssstat-action-log { margin: 6px 0; }
+#lssstat-root .lssstat-action-log-scroll {
+  box-sizing: content-box;
+  line-height: 1.5;
+  max-height: 15em;
+  overflow: auto;
+  white-space: pre;
+  font-family: monospace;
+  padding: 0 8px;
+}
+#lssstat-root .lssstat-action-log-entry {
+  line-height: 1.5em;
+  height: 1.5em;
+  min-width: max-content;
+}
+#lssstat-root .lssstat-purchase-summary {
+  margin-left: auto;
+  font-weight: 600;
+  color: var(--text, inherit);
+}
+
+#lssstat-root .lssstat-log-vehicle { color: var(--link) !important; text-decoration: underline !important; cursor: pointer; }
+
+/* Einheitliche Auswahlkästchen in Erweiterungsbau, Fahrzeugkauf und Wachenausbau. */
+#lssstat-root input[type="checkbox"][data-extbuild-station],
+#lssstat-root input[type="checkbox"][data-extbuild-target],
+#lssstat-root input[type="checkbox"][data-cart-select],
+#lssstat-root input[type="checkbox"][data-exp-check],
+#lssstat-root input[type="checkbox"]#cart-expand {
+  box-sizing: border-box !important;
+  width: 20px !important;
+  height: 20px !important;
+  min-width: 20px !important;
+  min-height: 20px !important;
+  margin: 3px 4px !important;
+  vertical-align: middle !important;
+  cursor: pointer;
+}
+#lssstat-root input[type="checkbox"]:disabled {
+  cursor: not-allowed;
+}
+
+/* Collapsible extension cart and catalog: keep section headings visibly clickable. */
+#lssstat-root .extbuild-section { margin: 8px 0; }
+#lssstat-root .extbuild-section > summary {
+    cursor: pointer;
+    font-size: 15px;
+    font-weight: 600;
+    padding: 8px 10px;
+    background: var(--surface, transparent);
+}
+
+/* Primary batch actions: independent of theme and the action's direction. */
+#lssstat-root button.lssstat-bulk-action {
+  background: var(--red) !important;
+  color: #fff !important;
+  border-color: #e45760 !important;
+  min-height: 34px !important;
+  font-weight: 600 !important;
+}
+#lssstat-root button.lssstat-bulk-action:hover:not(:disabled) {
+  background: #991c25 !important;
+  border-color: #e45760 !important;
+  color: #fff !important;
+}
+#lssstat-root button.lssstat-bulk-action:disabled {
+  opacity: .60 !important;
+  cursor: default !important;
+}
+#lssstat-root button.lssstat-bulk-action:focus-visible {
+  outline: 2px solid var(--link) !important;
+  outline-offset: 2px !important;
+}
+#lssstat-root .lssstat-extension-purchase-bar .lssstat-purchase-summary {
+  margin-left: auto;
+  overflow-wrap: anywhere;
+}
+
+/* Activation and deactivation commands share geometry, but use semantic colors. */
+#lssstat-root button.lssstat-bulk-action[data-building-bulk="on"],
+#lssstat-root button.lssstat-bulk-action[data-row-bulk="activate"],
+#lssstat-root button.lssstat-bulk-action[data-bulk="activate"],
+#lssstat-root button.lssstat-bulk-action[data-single][data-target="on"],
+#lssstat-root button.lssstat-bulk-action[data-action-direction="activate"] {
+  background: #237b48 !important;
+  color: #fff !important;
+  border-color: #42a76b !important;
+}
+#lssstat-root button.lssstat-bulk-action[data-building-bulk="on"]:hover:not(:disabled),
+#lssstat-root button.lssstat-bulk-action[data-row-bulk="activate"]:hover:not(:disabled),
+#lssstat-root button.lssstat-bulk-action[data-bulk="activate"]:hover:not(:disabled),
+#lssstat-root button.lssstat-bulk-action[data-single][data-target="on"]:hover:not(:disabled),
+#lssstat-root button.lssstat-bulk-action[data-action-direction="activate"]:hover:not(:disabled) {
+  background: #186038 !important;
+  color: #fff !important;
+  border-color: #42a76b !important;
+}
+
+/* Shared purchase toolbars: compact option, summary and consistent wrapping. */
+#lssstat-root .lssstat-inline-check { display:inline-flex !important; align-items:center !important; gap:5px !important; cursor:pointer; }
+#lssstat-root .lssstat-inline-check input[type="checkbox"] { padding:0 !important; flex:none; }
+#lssstat-root .lssstat-plan-summary { margin-left:auto; font-weight:600; overflow-wrap:anywhere; min-width:0; }
+#lssstat-root .lssstat-purchase-summary { min-width:0; overflow-wrap:anywhere; }
 `;
 
   // src/entries/statistics.js
