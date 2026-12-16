@@ -1,5 +1,14 @@
 # LSS Erweiterte Wachenansicht
 
+## 1.2.0 – 16.12.2026
+
+- Direktkauf verfügbarer Erweiterungen aus der Wachenübersicht mit angezeigtem Stückpreis in Credits.
+- Ein bewusster Klick je Kauf, ohne weiteren Bestätigungsdialog; keine Coins.
+- Live-Prüfung von Wachenkategorie, Erweiterungsbestand, Kaufangebot, Preis und Creditbestand; genau ein Schreibzugriff und anschließende Bestandsverifikation. Keine automatische Wiederholung unklarer Käufe.
+- Einmalige Seitenaktualisierung nach bestätigtem Kauf; Aktivieren und Deaktivieren weiterhin ohne automatischen Reload.
+- Fehlerhafte Kaufangebote beeinträchtigen nicht die übrige Wachenansicht. Keine zusätzlichen API-Abfragen beim normalen Seitenstart.
+- Automatisierte Kauf- und Browser-Starttests, stabile Update-/Download-URLs auf main. Keine funktionalen Änderungen gegenüber der im Spiel freigegebenen dev.3.
+
 ## 1.2.0-dev.3
 
 - Regressionstest für Erweiterungsumschaltung auf die Umschaltfunktion beschränkt (der separate Kauf darf neu laden).
