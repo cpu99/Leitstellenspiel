@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Erweiterte Wachenansicht
 // @license      MIT
-// @version      1.2.0-dev.2
+// @version      1.2.0-dev.3
 // @author       cpu99 x ChatGPT
 // @icon         https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/assets/branding/cpu99_icon_64.png
 // @description  Kompakte Fahrzeug-, Personal-, Ausbildungs- und Erweiterungsübersicht für einzelne Wachen.
@@ -530,7 +530,7 @@ function inspectExtensionOffers(doc,buildingId,name,origin){
     const education=detail('Ausbildungen & Ausbildungsbedarf'),schools=detail('Schulen / Lehrgänge'),assigner=detail('Personalzuweiser / Einstellungen');
     const debug=new URLSearchParams(location.search).get('lss-wa-debug')==='1';
     const diag=debug?detail('Diagnose'):null;
-    if(diag)diag.s.title='Version 1.2.0-dev.2 · Ladezeiten';
+    if(diag)diag.s.title='Version 1.2.0-dev.3 · Ladezeiten';
     const extensionBox=el('div','lss-wa-extensions'),ext={body:el('div','lss-wa-extension-grid')};
     const extensionRefresh=el('div','lss-wa-extension-refresh');
     extensionRefresh.hidden=true;
@@ -770,7 +770,12 @@ function inspectExtensionOffers(doc,buildingId,name,origin){
                 item.append(badge);
                 for(const timer of st.timers??[]){const c=el('span','lss-wa-clock');item.append(c);bindClock(c,timer.source,timer.end);}
             }
-            const quote=ownedHint?singleExtensionQuote(b,bm,name,document,origin):null;
+            // A malformed native offer must never prevent the rest of the station UI.
+            let quote=null;
+            if(ownedHint&&bm){
+                try{quote=singleExtensionQuote(b,bm,name,document,origin);}
+                catch(e){timed('Kaufangebot konnte nicht gelesen werden',0);console.warn('[LSS Wachenansicht] Kaufangebot',name,e);}
+            }
             if(quote){
                 const buy=actionButton('Kaufen · '+fmt(quote.offer.cost)+' Credits',()=>buyExtension(quote,buy),'btn-default');
                 buy.classList.add('lss-wa-buy');

@@ -1,5 +1,11 @@
 # LSS Erweiterte Wachenansicht
 
+## 1.2.0-dev.3
+
+- Regressionstest für Erweiterungsumschaltung auf die Umschaltfunktion beschränkt (der separate Kauf darf neu laden).
+- Fehler bei der Ermittlung einzelner Kaufangebote isoliert; übrige Wachenansicht bleibt nutzbar.
+- Browser-Starttest ohne CommonJS-Abkürzung mit simulierten DOM- und API-Daten einschließlich Preisbutton. Keine zusätzlichen Kaufanfragen beim Start.
+
 ## 1.2.0-dev.2
 
 - Korrektur des generierten Bundles: Kaufpreis-Regulärausdrücke werden unverändert übernommen. Keine funktionalen Änderungen.
