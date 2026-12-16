@@ -189,9 +189,117 @@ test('confirmed local extension state can toggle in both directions without muta
 });
 test('extension click updates local state without navigating the page',()=>{
     const source=fs.readFileSync(path.join(__dirname,'../src/wachenansicht/main.user.js'),'utf8');
-    const block=source.slice(source.indexOf('async function toggleExtension(spec,badge)'),source.indexOf('function renderExtensions(){'));
+    const block=source.slice(source.indexOf('async function toggleExtension(spec,badge)'),source.indexOf('async function buyExtension(quote,control)'));
     assert.match(block,/await executeExtensionToggle/);
     assert.match(block,/b=applyConfirmedExtension/);
     assert.match(block,/renderExtensions\(\)/);
     assert.doesNotMatch(block,/location\.reload|location\.href/);
+});
+
+const buyRaw={id:123,building_type:0,small_building:false,extensions:[],caption:'FW'};
+const buyOffer={path:'/buildings/123/extension/credits/40?redirect_building_id=123',typeId:'40',cost:100000,method:'POST'};
+const buyQuote={buildingId:'123',category:0,name:'Bahnrettung',count:0,offer:buyOffer};
+const fakeTokenDoc={querySelector:()=>({getAttribute:()=> 'csrf'})};
+test('direct purchase requires unchanged price, route, target and credits-only POST',()=>{
+    assert.equal(m.sameSingleOffer(buyQuote,{...buyQuote,offer:{...buyOffer}}),true);
+    for(const offer of [{...buyOffer,cost:100001},{...buyOffer,path:'/coins'},{...buyOffer,method:'GET'}])
+        assert.equal(m.sameSingleOffer(buyQuote,{...buyQuote,offer}),false);
+    assert.equal(m.sameSingleOffer(buyQuote,{...buyQuote,count:1}),false);
+});
+function buyIO(overrides={}){
+    let writes=0,reads=0;
+    const after={...buyRaw,extensions:[{caption:'Bahnrettung',type_id:40,available:false,enabled:false}]};
+    return {get writes(){return writes;},io:{readBuilding:async()=>++reads===1?buyRaw:after,readPage:async()=>fakeTokenDoc,
+        quote:()=>buyQuote,readCredits:async()=>100000,post:async()=>{writes++;},wait:async()=>{},...overrides}};
+}
+test('direct purchase verifies exactly one new extension and writes once',async()=>{
+    const f=buyIO();
+    const after=await m.executeSingleExtension(buyQuote,buyRaw,f.io);
+    assert.equal(f.writes,1);assert.equal(after.extensions.length,1);
+});
+test('changed offer or insufficient credits never sends purchase',async()=>{
+    for(const overrides of [{quote:()=>({...buyQuote,offer:{...buyOffer,cost:100001}})},{readCredits:async()=>99999}]){
+        const f=buyIO(overrides);
+        await assert.rejects(m.executeSingleExtension(buyQuote,buyRaw,f.io),/Kaufangebot|Credits/);
+        assert.equal(f.writes,0);
+    }
+});
+test('unconfirmed direct purchase is not repeated',async()=>{
+    const f=buyIO({readBuilding:async()=>buyRaw});
+    await assert.rejects(m.executeSingleExtension(buyQuote,buyRaw,f.io),/nicht eindeutig bestätigt/);
+    assert.equal(f.writes,1);
+});
+test('direct purchase only exposes eligible catalog/stock combinations',()=>{
+    assert.equal(m.singleExtensionQuote({...buyRaw,extensions:[{caption:'Bahnrettung',type_id:40,available:false}]},{0:{extensions:[{caption:'Bahnrettung',credits:100000}]}},'Bahnrettung',{},'https://www.leitstellenspiel.de'),null);
+});
+test('native credit offer yields displayed price and rejects disabled links',()=>{
+    const attrs={href:buyOffer.path,'data-method':'post'};
+    const label={textContent:'Bahnrettung',childNodes:[]};
+    const a={textContent:'100.000 Credits',getAttribute:k=>attrs[k]??null,matches:()=>false,closest:k=>k==='tr'?row:null};
+    const row={textContent:'Bahnrettung 100.000 Credits',childNodes:[],querySelectorAll:s=>s==='a[href]'?[a]:[label]};
+    const doc={querySelector:()=>null,querySelectorAll:()=>[a]};
+    const meta={0:{extensions:[{caption:'Bahnrettung',credits:100000}]}};
+    const q=m.singleExtensionQuote(buyRaw,meta,'Bahnrettung',doc,'https://www.leitstellenspiel.de');
+    assert.equal(q.offer.cost,100000);
+    a.matches=()=>true;
+    assert.equal(m.singleExtensionQuote(buyRaw,meta,'Bahnrettung',doc,'https://www.leitstellenspiel.de'),null);
+});
+
+test('browser startup on a real building URL mounts UI and renders credit offer without CommonJS branch',async()=>{
+    const source=fs.readFileSync(path.join(__dirname,'../userscripts/LSS-Wachenansicht.user.js'),'utf8');
+    const all=[];
+    class Element {
+        constructor(tag='div',text=''){this.tagName=tag.toUpperCase();this.textContent=text;this.children=[];this.attrs={};this.style={};this.isConnected=true;this.classList={add(){},remove(){},toggle(){},contains(){return false;}};all.push(this);}
+        append(...nodes){this.children.push(...nodes);}
+        replaceChildren(...nodes){this.children=nodes;}
+        before(...nodes){this.append(...nodes);}
+        after(...nodes){this.append(...nodes);}
+        remove(){this.isConnected=false;}
+        contains(x){return this===x||this.children.includes(x);}
+        setAttribute(k,v){this.attrs[k]=String(v);}
+        getAttribute(k){return this.attrs[k]??null;}
+        addEventListener(){}
+        querySelector(){return null;}
+        querySelectorAll(){return [];}
+        closest(){return null;}
+        matches(){return false;}
+    }
+    const heading=new Element('h1','FW'),personal=new Element('dt','Personal:'),value=new Element('dd');
+    personal.nextElementSibling=value;
+    const dl=new Element('dl');dl.querySelectorAll=s=>s==='dt'?[personal]:[];
+    const owner=new Element('a');owner.attrs.href='/buildings/123/edit';
+    const native=new Element('a','100.000 Credits');native.attrs={href:buyOffer.path,'data-method':'post'};
+    const label=new Element('b','Bahnrettung'),row=new Element('tr','Bahnrettung 100.000 Credits');
+    row.querySelectorAll=s=>s==='a[href]'?[native]:[label];
+    native.closest=s=>s==='tr'?row:null;
+    const scope=new Element();scope.querySelectorAll=s=>s==='a[href]'?[native]:[];
+    const doc={
+        head:new Element('head'),
+        createElement:t=>new Element(t),
+        createTextNode:t=>new Element('span',t),
+        getElementById:id=>all.find(e=>e.id===id)??null,
+        querySelector:s=>s==='h1[building_type], h1'?heading:s==='#ausbauten'?scope:null,
+        querySelectorAll:s=>s==='a[href]'?[owner,native]:s==='dt'?[personal]:s==='dl'?[dl]:[]
+    };
+    const storage={length:0,getItem:()=>null,setItem(){},key:()=>null,removeItem(){}};
+    const origin='https://www.leitstellenspiel.de',calls=[];
+    const context={document:doc,window:{user_id:1,user_premium:false},location:{origin,pathname:'/buildings/123',search:''},URL,URLSearchParams,AbortSignal,Node:Element,
+        performance:{now:()=>0},sessionStorage:storage,localStorage:storage,console,
+        fetch:async url=>{
+            calls.push(url);const p=new URL(url).pathname;
+            const data=p==='/api/buildings/123'?{...buyRaw,personal_count:10,personal_count_target:20,hiring_automatic:false,hiring_phase:0}:
+                p==='/api/v2/buildings/123/vehicles'?[]:p==='/de_DE/vehicles'?{}:p==='/de_DE/buildings'?{0:{extensions:[{caption:'Bahnrettung',credits:100000}]}}:null;
+            assert.notEqual(data,null,'Unexpected read: '+url);
+            return {ok:true,url,json:async()=>data};
+        }};
+    vm.runInNewContext(source,context);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.ok(doc.getElementById('lss-wa-panel'));
+    assert.ok(all.some(e=>e.textContent==='Kaufen · 100.000 Credits'));
+    assert.ok(all.some(e=>e.textContent==='Übersicht geladen.'),'Initialisierung vollständig');
+    assert.equal(calls.length,4,'no purchase requests during startup');
+});
+test('malformed purchase offer cannot stop extension rendering',()=>{
+    const source=fs.readFileSync(path.join(__dirname,'../src/wachenansicht/main.user.js'),'utf8');
+    assert.match(source,/try\{quote=singleExtensionQuote[\s\S]*?catch\(e\)/);
 });

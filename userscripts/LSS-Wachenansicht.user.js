@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Erweiterte Wachenansicht
 // @license      MIT
-// @version      1.1.0
+// @version      1.2.0
 // @author       cpu99 x ChatGPT
 // @icon         https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/assets/branding/cpu99_icon_64.png
 // @description  Kompakte Fahrzeug-, Personal-, Ausbildungs- und Erweiterungsübersicht für einzelne Wachen.
@@ -137,6 +137,200 @@
     function applyConfirmedExtension(building,spec,enabled){
         if(enabled!==!spec.enabled||inspectToggleState([building],spec)!==spec.enabled)throw Error('Lokaler Erweiterungszustand nicht eindeutig');
         return {...building,extensions:building.extensions.map(x=>String(x.type_id)===spec.typeKey?{...x,enabled}:x)};
+    }
+    // Native credit offer parser adapted from the dashboard's purchase API.
+    const buyOffers=(()=>{
+        function creditAmount(value){const n=int(value);if(n===null)throw Error('Ungültiger Creditbetrag');return n;}
+function parseCreditLinkText(text) {
+    const label=text.trim().replace(/\s+/g,' ');
+    // Explizite, ganzzahlige Creditpreise in üblichen Button-Beschriftungen.
+    // Mehrdeutige Beträge und Coins bleiben unzulässig.
+    const amount='(\\d{1,3}(?:\\.\\d{3})+|\\d{1,3}(?: \\d{3})+|\\d+)';
+    const match=label.match(new RegExp('^(?:Credits?\\s*:?\\s*)?'+amount+'(?:\\s+Credits?)?$','i')) ||
+        label.match(new RegExp('^(?:Ausbauen|Ausbau|Kaufen|Erweitern)(?:\\s+für)?\\s*[:–-]?\\s*(?:\\(\\s*'+amount+'\\s+Credits?\\s*\\)|'+amount+'\\s+Credits?)$','i'));
+    if (!match) throw Error('Creditpreis im Ausbauangebot nicht eindeutig. Linktext: '+JSON.stringify(label.slice(0,200)));
+    return creditAmount((match[1]??match[2]).replace(/[. ]/g,''));
+}
+
+const norm = text => String(text??'').trim().replace(/\s+/g,' ');
+function extensionOfferId(path,buildingId){
+    const id=String(buildingId);
+    if(!/^[1-9]\d*$/.test(id)||typeof path!=='string')return null;
+    const prefix='/buildings/'+id+'/extension/credits/',suffix='?redirect_building_id='+id;
+    if(!path.startsWith(prefix)||!path.endsWith(suffix))return null;
+    const type=path.slice(prefix.length,-suffix.length);
+    return /^\d+$/.test(type)&&!/[\r\n]/.test(type)?type:null;
+}
+// Match the exact normalized label inside a bounded local container, not the
+// whole page and not a substring (e.g. "Führung" vs "Führung (Spezial)").
+// HTML varies between table cells, headings and individual extension panels.
+const labelKey = text => norm(text).normalize('NFC').replace(/:\s*$/,'').toLocaleLowerCase('de');
+const LABELS = 'td,th,h1,h2,h3,h4,h5,h6,strong,b,span,label,dt,legend,.panel-title,.card-title';
+function hasLabel(scope,name){
+    if(!scope)return false;
+    const target=labelKey(name);
+    const labels=[scope,...(scope.querySelectorAll?.(LABELS)??[])];
+    return labels.some(el=>labelKey(el.textContent)===target||
+        [...(el.childNodes??[])].some(node=>node.nodeType===3&&labelKey(node.textContent)===target));
+}
+function creditIds(scope,buildingId,origin){
+    const ids=new Set();
+    for(const a of scope.querySelectorAll?.('a[href]')??[]){
+        try{
+            const u=new URL(a.getAttribute('href'),origin);
+            const id=extensionOfferId(u.pathname+u.search,buildingId);
+            if(u.origin===origin&&!u.hash&&!u.username&&!u.password&&id!==null)ids.add(id);
+        }catch{}
+    }
+    return ids;
+}
+function offerContext(a,buildingId,name,origin,typeId){
+    const row=a.closest?.('tr');
+    if(row){
+        // A table row is already a useful boundary; don't search other rows.
+        const ids=creditIds(row,buildingId,origin);
+        return {match:hasLabel(row,name)&&(ids.size===0||ids.size===1&&ids.has(typeId)),context:norm(row.textContent),source:'Tabellenzeile'};
+    }
+    let el=a.parentElement,context='';
+    for(let depth=0;el&&depth<6;depth++,el=el.parentElement){
+        if(/^(BODY|HTML|MAIN|TABLE|TBODY|FORM)$/i.test(el.tagName??''))break;
+        const text=norm(el.textContent);
+        if(text.length>2000)break;
+        if(text.length>context.length)context=text;
+        const ids=creditIds(el,buildingId,origin);
+        // Never climb through a container holding unrelated buy buttons.
+        if(ids.size>1)break;
+        if(ids.size===1&&ids.has(typeId)&&hasLabel(el,name))
+            return {match:true,context:text,source:'Lokaler Erweiterungsblock'};
+    }
+    return {match:false,context,source:'Kein eindeutiger Erweiterungsblock'};
+}
+function inspectExtensionOffers(doc,buildingId,name,origin){
+    const offers=[],diagnostics=[];
+    let candidateCount=0,routeCount=0;
+    for(const a of doc.querySelectorAll('a[href]')){
+        const href=a.getAttribute('href');
+        if(!String(href??'').includes('/extension/'))continue;
+        candidateCount++;
+        let u;
+        try{u=new URL(href,origin);}catch{continue;}
+        const path=u.pathname+u.search,typeId=extensionOfferId(path,buildingId);
+        if(u.origin!==origin||u.username||u.password||u.hash||typeId===null){
+            if(diagnostics.length<40&&String(href).includes('/extension/credits/'))
+                diagnostics.push({typeId:'?',href:String(href).slice(0,250),label:norm(a.textContent).slice(0,100),row:'Kaufpfad abweichend',disabled:false,method:'?',captionMatch:false,source:'Pfadprüfung'});
+            continue;
+        }
+        routeCount++;
+        const context=offerContext(a,buildingId,name,origin,typeId);
+        const disabled=a.matches('.disabled,[disabled],[aria-disabled="true"]')||
+            !!a.closest?.('.disabled,[disabled],[aria-disabled="true"]');
+        const method=(a.getAttribute('data-method')||'get').toLowerCase();
+        let cost=null,priceError='';
+        try{cost=parseCreditLinkText(a.textContent);}catch(e){priceError=e.message;}
+        const diagnostic={typeId,href:path,label:norm(a.textContent).slice(0,100),
+            row:context.context.slice(0,300),disabled,method,captionMatch:context.match,source:context.source,priceError};
+        if(diagnostics.length<40)diagnostics.push(diagnostic);
+        // In-game extension purchase links use Rails data-method="post".
+        // This is a read-only inspection; never follow the link during preflight.
+        if(!context.match||disabled||method!=='post'||!Number.isSafeInteger(cost)||cost<=0)continue;
+        const counters=[...context.context.matchAll(/\bGebaut\s+(\d+)\s*\/\s*(\d+)\b/gi)];
+        const offer={path,typeId,cost,method:'POST'};
+        if(counters.length===1){
+            const built=Number(counters[0][1]),limit=Number(counters[0][2]);
+            if(Number.isSafeInteger(built)&&Number.isSafeInteger(limit)&&built>=0&&limit>0&&built<=limit)
+                offer.counter={built,limit};
+        }
+        offers.push(offer);
+    }
+    if(new Set(offers.map(x=>x.typeId)).size!==offers.length)
+        return {offers:[],diagnostics,reason:'Mehrdeutige Kaufangebote'};
+    const reason=offers.length?'':routeCount?'Kein eindeutig zugeordnetes aktives Credit-Angebot ('+routeCount+' passende Credit-Links gefunden)': 
+        'Keine passenden Credit-Links im HTML ('+candidateCount+' Erweiterungslinks gefunden)';
+    return {offers,diagnostics,reason};
+}
+
+        return {inspectExtensionOffers,extensionOfferId};
+    })();
+    function extensionStock(raw){
+        if(!Array.isArray(raw?.extensions))return null;
+        const stock=new Map();
+        for(const e of raw.extensions){
+            const key=String(e?.type_id??''),name=norm(e?.caption);
+            if(!/^\d+$/.test(key)||!name||stock.has(key)||typeof e.available!=='boolean')return null;
+            stock.set(key,name);
+        }
+        return stock;
+    }
+    function sameStock(a,b){
+        const x=extensionStock(a),y=extensionStock(b);
+        return !!x&&!!y&&x.size===y.size&&[...x].every(([k,v])=>y.get(k)===v);
+    }
+    function samePurchaseStation(a,b){
+        return !!a&&!!b&&/^[1-9]\d*$/.test(String(a.id))&&String(a.id)===String(b.id)&&
+            int(a.building_type)!==null&&category(a)===category(b)&&
+            (![0,2,6].includes(int(a.building_type))||typeof a.small_building==='boolean'&&typeof b.small_building==='boolean')&&
+            String(a.leitstelle_building_id??'')===String(b.leitstelle_building_id??'');
+    }
+    function singleExtensionQuote(raw,meta,name,doc,origin){
+        if(!samePurchaseStation(raw,raw)||!doc||!meta)return null;
+        const stock=extensionStock(raw),cat=category(raw),defs=meta[cat]?.extensions;
+        if(!stock||!Array.isArray(defs))return null;
+        const slots=defs.filter(d=>d&&norm(d.caption)===name);
+        const count=[...stock.values()].filter(x=>x===name).length;
+        const small=[18,19,20].includes(cat),cell=cat===19&&name==='Zelle';
+        const limit=small?Math.min(slots.length,cell?2:1):slots.length;
+        if(count>=limit)return null;
+        if(small&&!cell&&[...stock.values()].some(x=>cat!==19||x!=='Zelle'))return null;
+        const prices=slots.map(d=>int(d.credits));
+        if(!prices.length||prices.some(n=>n===null||n<=0))return null;
+        const found=buyOffers.inspectExtensionOffers(doc.querySelector?.('#ausbauten')??doc,raw.id,name,origin);
+        const ready=raw.extensions.filter(e=>norm(e.caption)===name&&e.available).length;
+        if(found.offers.some(o=>o.counter&&(o.counter.built!==count&&o.counter.built!==ready||o.counter.limit<=count)))return null;
+        let offers=found.offers.filter(o=>!stock.has(o.typeId));
+        if(!offers.length&&limit>1&&found.offers.length===1){
+            const o=found.offers[0];
+            if(stock.get(o.typeId)===name&&o.counter?.built===count&&count<o.counter.limit)
+                offers=[{...o,reusedGroupRoute:true}];
+        }
+        if(!offers.length||limit===1&&offers.length!==1)return null;
+        const offer=[...offers].sort((a,b)=>Number(a.typeId)-Number(b.typeId))[0];
+        if(offer.cost>Math.max(...prices))return null;
+        return {buildingId:String(raw.id),name,category:cat,count,offer};
+    }
+    function sameSingleOffer(a,b){
+        return !!a&&!!b&&a.buildingId===b.buildingId&&a.category===b.category&&a.name===b.name&&a.count===b.count&&
+            a.offer.path===b.offer.path&&a.offer.typeId===b.offer.typeId&&a.offer.cost===b.offer.cost&&
+            a.offer.method==='POST'&&b.offer.method==='POST'&&
+            !!a.offer.reusedGroupRoute===!!b.offer.reusedGroupRoute;
+    }
+    function confirmedPurchase(before,after,quote){
+        const x=extensionStock(before),y=extensionStock(after),o=quote.offer;
+        if(!samePurchaseStation(before,after)||!x||!y||y.size!==x.size+1||[...x].some(([k,v])=>y.get(k)!==v))return false;
+        const added=[...y].filter(([k])=>!x.has(k));
+        if(added.length!==1||added[0][1]!==quote.name)return false;
+        if(o.reusedGroupRoute===true)return x.get(o.typeId)===quote.name&&o.counter?.built===quote.count&&quote.count<o.counter.limit;
+        return added[0][0]===o.typeId;
+    }
+    async function executeSingleExtension(quote,initial,io){
+        if(!quote||quote.buildingId!==String(initial?.id)||quote.offer.method!=='POST'||
+            buyOffers.extensionOfferId(quote.offer.path,quote.buildingId)!==quote.offer.typeId||
+            int(quote.offer.cost)===null||quote.offer.cost<=0)throw Error('Ungültiges Credit-Kaufangebot');
+        const before=await io.readBuilding();
+        if(!samePurchaseStation(initial,before)||!sameStock(initial,before))throw Error('Wache oder Erweiterungsbestand geändert – bitte Seite aktualisieren');
+        const doc=await io.readPage(),live=io.quote(before,doc);
+        if(!sameSingleOffer(quote,live))throw Error('Kaufangebot oder Preis geändert – bitte Seite aktualisieren');
+        const token=doc.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
+        if(!token)throw Error('CSRF-Token fehlt – kein Kauf');
+        const credits=int(await io.readCredits());
+        if(credits===null||credits<live.offer.cost)throw Error('Nicht genügend Credits oder Creditbestand unklar');
+        await io.post(live.offer,token);
+        for(let attempt=0;attempt<3;attempt++){
+            if(attempt)await io.wait();
+            const after=await io.readBuilding();
+            if(confirmedPurchase(before,after,live))return after;
+            if(!samePurchaseStation(before,after)||!sameStock(before,after))break;
+        }
+        throw Error('Kauf nicht eindeutig bestätigt – kein erneuter Kaufversuch');
     }
     function demand(vehicles,meta) {
         const needs=new Map();let unknown=0;
@@ -996,7 +1190,7 @@ return { planActionCount, executable, sameApprovedPlan, directBuildingTargets, a
         return {compact,rows:selected,skipped:rows.length-selected.length};
     }
     if(typeof module==='object'&&module.exports){
-        module.exports={int,group,category,phase,countdown,timestamp,extState,levelCosts,capacity,demand,summarizePeople,readSchools,findPanelMount,crewTextNode,relevantSchoolTypes,schoolSelection,assignmentInputs,clockDisplay,staffingRequirement,extensionToggleSpec,inspectToggleState,executeExtensionToggle,applyConfirmedExtension};return;
+        module.exports={int,group,category,phase,countdown,timestamp,extState,levelCosts,capacity,demand,summarizePeople,readSchools,findPanelMount,crewTextNode,relevantSchoolTypes,schoolSelection,assignmentInputs,clockDisplay,staffingRequirement,extensionToggleSpec,inspectToggleState,executeExtensionToggle,applyConfirmedExtension,singleExtensionQuote,sameSingleOffer,confirmedPurchase,executeSingleExtension};return;
     }
     const match=location.pathname.match(/^\/buildings\/([1-9]\d*)(\/personals)?\/?$/);
     if(!match||document.getElementById('lss-wa-panel'))return;
@@ -1050,6 +1244,7 @@ return { planActionCount, executable, sameApprovedPlan, directBuildingTargets, a
         '.lss-wa-extension-item .lss-wa-toggle:hover:not(:disabled),.lss-wa-extension-item .lss-wa-toggle:focus-visible{filter:brightness(1.13);outline:1px solid currentColor;outline-offset:1px}'+
         '.lss-wa-extension-item .lss-wa-toggle:disabled{opacity:.65;cursor:wait}'+
         '.lss-wa-extension-item .lss-wa-toggle[aria-busy="true"]{min-width:34px}'+
+        '.lss-wa-extension-item .lss-wa-buy{font-size:12px;padding:2px 7px;line-height:1.4;white-space:nowrap}'+
         '.lss-wa-extension-refresh{margin-top:5px;font-size:12px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}'+
         '.lss-wa-extension-refresh[hidden]{display:none!important}'+
         '.lss-wa-staffing{font-weight:600;font-variant-numeric:tabular-nums}'+
@@ -1085,7 +1280,7 @@ return { planActionCount, executable, sameApprovedPlan, directBuildingTargets, a
     const education=detail('Ausbildungen & Ausbildungsbedarf'),schools=detail('Schulen / Lehrgänge'),assigner=detail('Personalzuweiser / Einstellungen');
     const debug=new URLSearchParams(location.search).get('lss-wa-debug')==='1';
     const diag=debug?detail('Diagnose'):null;
-    if(diag)diag.s.title='Version 1.1.0 · Ladezeiten';
+    if(diag)diag.s.title='Version 1.2.0 · Ladezeiten';
     const extensionBox=el('div','lss-wa-extensions'),ext={body:el('div','lss-wa-extension-grid')};
     const extensionRefresh=el('div','lss-wa-extension-refresh');
     extensionRefresh.hidden=true;
@@ -1250,6 +1445,40 @@ return { planActionCount, executable, sameApprovedPlan, directBuildingTargets, a
             if(badge.isConnected){badge.textContent=previousText;badge.removeAttribute('aria-busy');}
         }
     }
+    async function buyExtension(quote,control){
+        if(busy||blocked||!ownedHint||quote.buildingId!==id)return;
+        const old=control.textContent;control.textContent='Kauf wird geprüft …';control.setAttribute('aria-busy','true');
+        const t=performance.now();let postStarted=false,success=false;
+        lock(true);report(quote.name+' · Kauf wird geprüft …');
+        try{
+            const after=await executeSingleExtension(quote,b,{
+                readBuilding,
+                readPage:async()=>{
+                    const response=await fetch('/buildings/'+id,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(30000),headers:{Accept:'text/html'}});
+                    const u=new URL(response.url,origin);
+                    if(!response.ok||u.origin!==origin||u.pathname!=='/buildings/'+id)throw Error('Gebäudeseite nicht eindeutig erreichbar');
+                    return new DOMParser().parseFromString(await response.text(),'text/html');
+                },
+                quote:(raw,doc)=>singleExtensionQuote(raw,bm,quote.name,doc,origin),
+                readCredits:async()=>{const data=await request('/api/userinfo');return data.credits_user_current;},
+                post:async(offer,token)=>{
+                    postStarted=true;
+                    await request(offer.path,{method:'POST',headers:{'X-CSRF-Token':token,'X-Requested-With':'XMLHttpRequest'},
+                        body:new URLSearchParams({_method:'post',authenticity_token:token})},'none');
+                },
+                wait:()=>new Promise(resolve=>setTimeout(resolve,500))
+            });
+            b=after;success=true;control.textContent='Kauf bestätigt';
+            timed('Erweiterung kaufen gesamt',performance.now()-t);
+            report(quote.name+' gekauft · '+fmt(quote.offer.cost)+' Credits.');
+            location.reload();
+        }catch(e){
+            blocked=postStarted;
+            report(e.message+(postStarted?' – keine Wiederholung; Seite neu laden und Zustand prüfen.':''),true);
+        }finally{
+            if(!success){control.textContent=old;control.removeAttribute('aria-busy');lock(false);}
+        }
+    }
     function renderExtensions(){
         if(isPersonnel)return;
         const raw=Array.isArray(b?.extensions)?b.extensions:null,native=nativeExtRows();
@@ -1290,6 +1519,18 @@ return { planActionCount, executable, sameApprovedPlan, directBuildingTargets, a
                 if(st.state.includes('Bau')||st.state==='Warteschlange')badge.classList.add('lss-wa-build-state');
                 item.append(badge);
                 for(const timer of st.timers??[]){const c=el('span','lss-wa-clock');item.append(c);bindClock(c,timer.source,timer.end);}
+            }
+            // A malformed native offer must never prevent the rest of the station UI.
+            let quote=null;
+            if(ownedHint&&bm){
+                try{quote=singleExtensionQuote(b,bm,name,document,origin);}
+                catch(e){timed('Kaufangebot konnte nicht gelesen werden',0);console.warn('[LSS Wachenansicht] Kaufangebot',name,e);}
+            }
+            if(quote){
+                const buy=actionButton('Kaufen · '+fmt(quote.offer.cost)+' Credits',()=>buyExtension(quote,buy),'btn-default');
+                buy.classList.add('lss-wa-buy');
+                buy.title=name+' einmal für '+fmt(quote.offer.cost)+' Credits kaufen – ein Klick startet den Kauf nach Live-Prüfung';
+                buy.setAttribute('aria-label',buy.title);item.append(buy);
             }
             ext.body.append(item);
         }

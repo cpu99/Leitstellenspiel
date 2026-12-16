@@ -1,5 +1,32 @@
 # LSS Erweiterte Wachenansicht
 
+## 1.2.0 – 16.12.2026
+
+- Direktkauf verfügbarer Erweiterungen aus der Wachenübersicht mit angezeigtem Stückpreis in Credits.
+- Ein bewusster Klick je Kauf, ohne weiteren Bestätigungsdialog; keine Coins.
+- Live-Prüfung von Wachenkategorie, Erweiterungsbestand, Kaufangebot, Preis und Creditbestand; genau ein Schreibzugriff und anschließende Bestandsverifikation. Keine automatische Wiederholung unklarer Käufe.
+- Einmalige Seitenaktualisierung nach bestätigtem Kauf; Aktivieren und Deaktivieren weiterhin ohne automatischen Reload.
+- Fehlerhafte Kaufangebote beeinträchtigen nicht die übrige Wachenansicht. Keine zusätzlichen API-Abfragen beim normalen Seitenstart.
+- Automatisierte Kauf- und Browser-Starttests, stabile Update-/Download-URLs auf main. Keine funktionalen Änderungen gegenüber der im Spiel freigegebenen dev.3.
+
+## 1.2.0-dev.3
+
+- Regressionstest für Erweiterungsumschaltung auf die Umschaltfunktion beschränkt (der separate Kauf darf neu laden).
+- Fehler bei der Ermittlung einzelner Kaufangebote isoliert; übrige Wachenansicht bleibt nutzbar.
+- Browser-Starttest ohne CommonJS-Abkürzung mit simulierten DOM- und API-Daten einschließlich Preisbutton. Keine zusätzlichen Kaufanfragen beim Start.
+
+## 1.2.0-dev.2
+
+- Korrektur des generierten Bundles: Kaufpreis-Regulärausdrücke werden unverändert übernommen. Keine funktionalen Änderungen.
+
+## 1.2.0-dev.1
+
+- Direktkauf tatsächlich verfügbarer Credit-Ausbauangebote über separaten Kaufbutton mit Stückpreis; ein Klick, kein weiterer Bestätigungsdialog, keine Coins und keine automatischen Mehrfachkäufe.
+- Native Angebotsprüfung nach Dashboard-Vorbild. Vor dem Kauf Prüfung von Live-Bestand, Wachenkategorie, Angebot, exakt angezeigtem Preis und persönlichen Credits. Ein POST, anschließend Verifikation genau eines neu hinzugekommenen Ausbaus. Kein erneuter Kaufversuch bei unklarem Resultat.
+- Nach bestätigtem Kauf einmaliger Seitenreload für native Bauzeiten und aktualisierte Angebote. Aktivierung/Deaktivierung bleibt ohne Reload. Keine zusätzlichen API-Anfragen beim normalen Öffnen der Wache.
+- Tests für Preisänderung, Credits, Bestandsprüfung, Kaufangebot und einmaligen Kauf. Live-Spieltest ausstehend.
+
+
 ## 1.1.0 – 15.12.2026
 
 - Personalbedarf direkt unter der Personalzeile: Summe der maximalen Besatzungen aller vorhandenen Fahrzeuge einschließlich Status 6 und individueller Fahrzeugmaxima. Anhänger und Abrollbehälter ohne eigene Besatzung zählen nicht; keine zusätzlichen API-Abfragen.

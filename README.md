@@ -71,6 +71,7 @@ Eigenständiges Userscript mit eigener Versionsnummer. Die vorhandene Wachenansi
 - Gruppierte Erweiterungsübersicht mit Bauzustand und lokaler Restzeitanzeige, sofern eindeutige Zeitinformationen verfügbar sind.
 - Personalbedarf als Summe der maximalen Besatzungen vorhandener Fahrzeuge, einschließlich Status 6 und individueller Fahrzeugmaxima, ohne zusätzliche Personalreserve.
 - Fertiggestellte, eindeutig zuordenbare Erweiterungen direkt über ihren Status aktivieren oder deaktivieren. Die Anzeige wird nach Serverbestätigung ohne automatisches Neuladen aktualisiert; die native Spielansicht kann bis zur manuellen Aktualisierung veraltet sein.
+- Verfügbare Erweiterungen direkt in der Übersicht mit angezeigtem Creditpreis kaufen: ein Klick pro Ausbau, ohne zusätzlichen Bestätigungsdialog. Live-Prüfung von Angebot, Preis, Bestand und Credits vor dem Kauf; keine Coins oder automatischen Wiederholungskäufe. Nach bestätigtem Kauf wird die Wachenseite einmal aktualisiert.
 - Aktuelle und maximale Fahrzeugbesatzung, Schnellzugriff auf die Personalzuweisung und Wechsel zwischen FMS 2 und 6.
 - Ausbildungsübersicht mit Einzelqualifikationen, laufenden Lehrgängen und rechnerischem Ausbildungsbedarf.
 - Schnellzugriff auf eigene Schulen passend zur Organisation der Wache.
