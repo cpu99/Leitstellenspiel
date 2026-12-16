@@ -1,5 +1,13 @@
 # LSS Erweiterte Wachenansicht
 
+## 1.2.0-dev.1
+
+- Direktkauf tatsächlich verfügbarer Credit-Ausbauangebote über separaten Kaufbutton mit Stückpreis; ein Klick, kein weiterer Bestätigungsdialog, keine Coins und keine automatischen Mehrfachkäufe.
+- Native Angebotsprüfung nach Dashboard-Vorbild. Vor dem Kauf Prüfung von Live-Bestand, Wachenkategorie, Angebot, exakt angezeigtem Preis und persönlichen Credits. Ein POST, anschließend Verifikation genau eines neu hinzugekommenen Ausbaus. Kein erneuter Kaufversuch bei unklarem Resultat.
+- Nach bestätigtem Kauf einmaliger Seitenreload für native Bauzeiten und aktualisierte Angebote. Aktivierung/Deaktivierung bleibt ohne Reload. Keine zusätzlichen API-Anfragen beim normalen Öffnen der Wache.
+- Tests für Preisänderung, Credits, Bestandsprüfung, Kaufangebot und einmaligen Kauf. Live-Spieltest ausstehend.
+
+
 ## 1.1.0 – 15.12.2026
 
 - Personalbedarf direkt unter der Personalzeile: Summe der maximalen Besatzungen aller vorhandenen Fahrzeuge einschließlich Status 6 und individueller Fahrzeugmaxima. Anhänger und Abrollbehälter ohne eigene Besatzung zählen nicht; keine zusätzlichen API-Abfragen.
