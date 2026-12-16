@@ -1,5 +1,9 @@
 # LSS Erweiterte Wachenansicht
 
+## 1.2.0-dev.2
+
+- Korrektur des generierten Bundles: Kaufpreis-Regulärausdrücke werden unverändert übernommen. Keine funktionalen Änderungen.
+
 ## 1.2.0-dev.1
 
 - Direktkauf tatsächlich verfügbarer Credit-Ausbauangebote über separaten Kaufbutton mit Stückpreis; ein Klick, kein weiterer Bestätigungsdialog, keine Coins und keine automatischen Mehrfachkäufe.
