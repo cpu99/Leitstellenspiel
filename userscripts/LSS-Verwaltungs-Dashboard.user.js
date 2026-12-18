@@ -1,11 +1,11 @@
 // ==UserScript==
-// @name         LSS Verwaltungs-Dashboard
+// @name         LSS Verwaltungs-Dashboard (Entwicklung)
 // @license      MIT
-// @version      3.4.2
+// @version      3.5.0-dev.1
 // @author       cpu99 x ChatGPT
 // @icon         https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/assets/branding/cpu99_icon_64.png
 // @description  Statistik-Dashboard und Fahrzeug- & Gebäudemanager mit Statusverwaltung und Personalverwalter, Anhängerzuweisung, Filtern und Diagrammen
-// @namespace    local.lss.statistics
+// @namespace    local.lss.dashboard.dev
 // @match        https://www.leitstellenspiel.de/
 // @match        https://leitstellenspiel.de/
 // @grant        GM_xmlhttpRequest
@@ -13,8 +13,6 @@
 // @grant        GM_setValue
 // @connect      api.lss-manager.de
 // @run-at       document-idle
-// @updateURL    https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Verwaltungs-Dashboard.user.js
-// @downloadURL  https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Verwaltungs-Dashboard.user.js
 // ==/UserScript==
 
 /*
@@ -4352,6 +4350,138 @@
     return { status: "confirmed", remaining: budget.remaining };
   }
 
+  // src/modules/extension-build.js
+  var isSmall = (id) => ["18", "19", "20"].includes(id);
+  var isCell = (name2) => name2 === "Zelle";
+  var keyFor = (id, name2) => JSON.stringify([String(id), name2]);
+  var validId3 = (id) => /^[1-9]\d*$/.test(String(id));
+  function extensionCatalog(meta, category) {
+    const definitions = meta?.[category]?.extensions;
+    if (!Array.isArray(definitions)) return [];
+    const groups = /* @__PURE__ */ new Map();
+    definitions.forEach((definition, index) => {
+      if (!definition || typeof definition.caption !== "string" || !definition.caption.trim()) return;
+      const name2 = definition.caption.trim();
+      if (!groups.has(name2)) groups.set(name2, []);
+      groups.get(name2).push({ index, definition });
+    });
+    return [...groups].map(([name2, slots]) => {
+      const cells = String(category) === "19" && isCell(name2);
+      const limit = isSmall(String(category)) ? Math.min(slots.length, cells ? 2 : 1) : slots.length;
+      const prices = slots.map((s) => s.definition.credits);
+      const priceKnown = prices.every((p) => validAmount(p) && p > 0);
+      return {
+        name: name2,
+        category: String(category),
+        limit,
+        costMin: priceKnown ? Math.min(...prices) : null,
+        costMax: priceKnown ? Math.max(...prices) : null,
+        requiresLiveCheck: slots.some((s) => s.definition.requiredExtensions != null && (!Array.isArray(s.definition.requiredExtensions) || s.definition.requiredExtensions.length > 0)),
+        catalogIndices: slots.map((s) => s.index)
+      };
+    }).sort((a, b) => a.name.localeCompare(b.name, "de"));
+  }
+  function extensionInventory(extensions) {
+    if (!Array.isArray(extensions)) return null;
+    const groups = /* @__PURE__ */ new Map(), ids = /* @__PURE__ */ new Set();
+    for (const e of extensions) {
+      const id = String(e?.type_id ?? e?.typeKey ?? "");
+      const name2 = typeof e?.caption === "string" ? e.caption.trim() : "";
+      if (!/^\d+$/.test(id) || ids.has(id) || !name2 || typeof e.available !== "boolean") return null;
+      ids.add(id);
+      const group = groups.get(name2) ?? { built: 0, pending: 0 };
+      if (e.available) group.built++;
+      else group.pending++;
+      groups.set(name2, group);
+    }
+    return groups;
+  }
+  function extensionStatus(entry, inventory) {
+    if (!inventory) return null;
+    const { built, pending } = inventory.get(entry.name) ?? { built: 0, pending: 0 };
+    return { built, pending, missing: Math.max(0, entry.limit - built - pending) };
+  }
+  function matchesExtensionStatus(entry, inventory, status) {
+    if (status === "all") return true;
+    const s = extensionStatus(entry, inventory);
+    if (!s) return false;
+    return status === "missing" ? s.missing > 0 : status === "pending" ? s.pending > 0 : status === "built" ? s.built > 0 : false;
+  }
+  function mergeExtensionCart(cart, stations, selections, meta, extensionsByBuilding) {
+    const result = new Map(cart.map((x) => [keyFor(x.buildingId, x.name), x]));
+    const rejected = [], cartByBuilding = /* @__PURE__ */ new Map(), catalogs = /* @__PURE__ */ new Map();
+    for (const line of result.values()) {
+      if (!cartByBuilding.has(line.buildingId)) cartByBuilding.set(line.buildingId, []);
+      cartByBuilding.get(line.buildingId).push(line);
+    }
+    for (const station of stations) {
+      const buildingId = String(station.id), category = effectiveBuildingType(station);
+      const inventory = extensionInventory(extensionsByBuilding.get(buildingId));
+      if (!catalogs.has(category)) catalogs.set(category, new Map(extensionCatalog(meta, category).map((e) => [e.name, e])));
+      const catalog = catalogs.get(category);
+      const current = cartByBuilding.get(buildingId) ?? [];
+      const proposed = new Map(current.map((x) => [x.name, x]));
+      const reject = (reason) => rejected.push({ buildingId, reason });
+      if (!validId3(buildingId) || !inventory || station.small && !isSmall(category)) {
+        reject("Wachenbestand nicht eindeutig");
+        continue;
+      }
+      let invalid = false;
+      for (const selection of selections) {
+        const entry = catalog.get(selection.name);
+        if (!entry || !validAmount(selection.target) || selection.target < 1 || selection.target > entry.limit || entry.costMax === null) {
+          reject("Ungültiges Erweiterungsziel: " + selection.name);
+          invalid = true;
+          break;
+        }
+        const target = Math.max(proposed.get(entry.name)?.target ?? 0, selection.target);
+        const { built, pending } = extensionStatus(entry, inventory);
+        const missing2 = Math.max(0, target - built - pending);
+        if (missing2 === 0) continue;
+        const cost = missing2 * entry.costMax;
+        if (!validAmount(cost)) {
+          reject("Kosten unklar");
+          invalid = true;
+          break;
+        }
+        proposed.set(entry.name, {
+          buildingId,
+          category,
+          center: String(station.center),
+          buildingName: station.name,
+          name: entry.name,
+          target,
+          missing: missing2,
+          cost,
+          requiresLiveCheck: entry.requiresLiveCheck || entry.costMin !== entry.costMax
+        });
+      }
+      if (invalid) continue;
+      if (isSmall(category)) {
+        let normal = 0, cells = 0;
+        const add = (name2, n) => {
+          if (category === "19" && isCell(name2)) cells += n;
+          else normal += n;
+        };
+        for (const [name2, n] of inventory) add(name2, n.built + n.pending);
+        for (const line of proposed.values()) {
+          const n = inventory.get(line.name) ?? { built: 0, pending: 0 };
+          add(line.name, Math.max(0, line.target - n.built - n.pending));
+        }
+        if (normal > 1 || cells > (category === "19" ? 2 : 0)) {
+          reject("Kleinwachenlimit erreicht oder widersprüchliche Auswahl");
+          continue;
+        }
+      }
+      for (const line of proposed.values()) result.set(keyFor(line.buildingId, line.name), line);
+      cartByBuilding.set(buildingId, [...proposed.values()]);
+    }
+    const items = [...result.values()];
+    const total = items.reduce((sum, line) => sum + line.cost, 0);
+    if (!validAmount(total)) throw Error("Ungültiges Gesamtbudget");
+    return { items, rejected, total, count: items.reduce((sum, line) => sum + line.missing, 0) };
+  }
+
   // src/modules/purchase.js
   var vehicleAllowed = (meta, type2, category) => Array.isArray(meta?.[type2]?.possibleBuildings) && meta[type2].possibleBuildings.some((id) => String(id) === String(category)) && validAmount(meta[type2].credits) && meta[type2].credits > 0;
   function vehicleCatalog(meta, category) {
@@ -4611,7 +4741,8 @@
     let carts = Array.isArray(saved.carts) ? saved.carts.filter((c) => c && typeof c.id === "string" && typeof c.name === "string" && typeof c.category === "string" && c.items && typeof c.items === "object") : [];
     let active = Object.assign(/* @__PURE__ */ Object.create(null), saved.active || {});
     let mode = "buy", center = "all", type2 = "all", status = "all", editCategory = "", editId = "", draft = {}, name2 = "", reserve = 0, balance = null, expand = false, busy = false, message = "", snapshot = null;
-    let purchaseSummary = "", categorySnapshot = null, categoryCache = [];
+    let purchaseSummary = "", categorySnapshot = null, categoryCache = [], extensionKind = "all", extensionStatus2 = "all";
+    const extensionCatalogCache = /* @__PURE__ */ new Map();
     const selected = /* @__PURE__ */ new Set();
     const disabled = () => busy || actionManager.isBlocked();
     const filterLocked = () => filterInteractionLocked(state, actionManager, busy);
@@ -4629,6 +4760,8 @@
         balance = null;
         center = "all";
         type2 = "all";
+        extensionKind = "all";
+        extensionStatus2 = "all";
       }
       return snapshot;
     }
@@ -4636,8 +4769,24 @@
       if (categorySnapshot === d) return categoryCache;
       const ids = [...new Set(d.stations.map(effectiveBuildingType))];
       categoryCache = ids.filter((id) => vehicleCatalog(d.vehicleMeta, id).length).map((id) => [id, d.buildingMeta?.[id]?.caption ?? "Gebäudetyp " + id]).sort((a, b) => a[1].localeCompare(b[1], "de"));
+      extensionCatalogCache.clear();
+      for (const [id] of categoryCache) extensionCatalogCache.set(id, extensionCatalog(d.buildingMeta, id));
       categorySnapshot = d;
       return categoryCache;
+    }
+    function extensionOptions(d) {
+      categories(d);
+      const entries = type2 === "all" ? [...extensionCatalogCache.values()].flat() : extensionCatalogCache.get(type2) ?? [];
+      return [...new Set(entries.map((e) => e.name))].sort((a, b) => a.localeCompare(b, "de")).map((name3) => [name3, name3]);
+    }
+    function matchesExtension(s, d) {
+      if (extensionKind === "all" && extensionStatus2 === "all") return true;
+      const catalog = extensionCatalogCache.get(effectiveBuildingType(s)) ?? [];
+      const entries = extensionKind === "all" ? catalog : catalog.filter((e) => e.name === extensionKind);
+      if (!entries.length) return false;
+      if (extensionStatus2 === "all") return true;
+      const inventory = extensionInventory(d.rawExtensionsByBuilding?.get(s.id));
+      return entries.some((e) => matchesExtensionStatus(e, inventory, extensionStatus2));
     }
     function cartFor(id, d) {
       return carts.find((c) => c.id === active[id] && c.category === id && validateCart(c, d.vehicleMeta)) ?? null;
@@ -4649,7 +4798,7 @@
         return cartCache.get(id);
       };
       const query = low(state.search);
-      return d.stations.filter((s) => cat.has(effectiveBuildingType(s)) && (center === "all" || s.center === center) && (type2 === "all" || effectiveBuildingType(s) === type2) && (!query || low(s.name).includes(query))).map((s) => purchaseRow(s, lookup(effectiveBuildingType(s)), d, expand)).filter((r) => status === "all" || (status === "ignored" ? r.status === "Ignoriert" : status === "fulfilled" ? r.status === "Soll erfüllt" : status === "missing" ? r.missingCount > 0 : false));
+      return d.stations.filter((s) => cat.has(effectiveBuildingType(s)) && (center === "all" || s.center === center) && (type2 === "all" || effectiveBuildingType(s) === type2) && (!query || low(s.name).includes(query)) && matchesExtension(s, d)).map((s) => purchaseRow(s, lookup(effectiveBuildingType(s)), d, expand)).filter((r) => status === "all" || (status === "ignored" ? r.status === "Ignoriert" : status === "fulfilled" ? r.status === "Soll erfüllt" : status === "missing" ? r.missingCount > 0 : false));
     }
     function select(id, label, value, options) {
       return filterSelect(id, label, value, options, disabled());
@@ -4668,7 +4817,7 @@
       if (mode === "assign") return nav + notice + "<p>Maximal ein aktiver Warenkorb je Gebäudetyp. Ohne Zuordnung wird nichts gekauft.</p>" + table([["Gebäudetyp"], ["Warenkorb"]], cats.map(([id, label]) => "<tr><td>" + esc(label) + "</td><td>" + select("cart-assign-" + id, "Warenkorb", cartFor(id, d)?.id ?? "", [["", "Kein Warenkorb"], ...carts.filter((c) => c.category === id && validateCart(c, d.vehicleMeta)).map((c) => [c.id, c.name])]) + "</td></tr>").join(""));
       const sorting = tableSorting(state, "purchase"), all = sorting.rows(rows(d)), chosen2 = all.filter((r) => selected.has(r.id) && purchaseReady(r)), total = chosen2.reduce((n, r) => n + r.total, 0);
       const { items, pageCtl } = pageRows(all);
-      return nav + notice + '<div class="toolbar">' + centerFilter("cart-center", center, d.centers, filterLocked()) + filterSelect("cart-type", BUILDING_TYPE_FILTER_LABEL, type2, [["all", "Alle Gebäudetypen"], ...cats], filterLocked()) + filterSelect("cart-status", STATUS_FILTER_LABEL, status, [["all", "Alle anzeigen"], ["fulfilled", "Soll erfüllt"], ["missing", "Soll abweichend"], ["ignored", "Ignorieren"]], filterLocked()) + '<label class="lssstat-inline-check" for="cart-expand"><input id="cart-expand" type="checkbox" ' + (expand ? "checked" : "") + " " + lock() + '> Fehlende reguläre Ausbaustufen nachkaufen</label></div><div class="toolbar">' + button("cart-balance", "Creditbestand abrufen") + " Credits: <b>" + esc(balance === null ? "Unbekannt" : fmt(balance)) + '</b> <label>Creditreserve: <input id="cart-reserve" type="number" min="0" step="1" value="' + reserve + '" ' + lock() + "></label>" + button("cart-buy", "Kaufplan bestätigen", !chosen2.length || !Number.isSafeInteger(total)) + (purchaseSummary ? '<span class="lssstat-purchase-summary" role="status">' + esc(purchaseSummary) + "</span>" : "") + '</div><div class="toolbar">' + button("cart-all", "Alle gefilterten bearbeitbaren Wachen auswählen") + button("cart-none", "Auswahl aufheben") + '<span class="lssstat-plan-summary">' + fmt(chosen2.length) + " Wachen · " + fmt(chosen2.reduce((n, r) => n + r.missingCount, 0)) + " fehlende Fahrzeuge · bis zu " + fmt(total) + " Credits (davon " + fmt(chosen2.reduce((n, r) => n + (r.extra || 0), 0)) + " Ausbau)</span></div>" + table([[""], ["Wache"], ["Leitstellenbereich"], ["Gebäudetyp"], ["Warenkorb"], ["Fehlend", true], ["Freie Plätze", true], ["Credits", true], ["Status"]], items.map((r) => '<tr><td><input data-cart-select="' + esc(r.id) + '" type="checkbox" ' + (selected.has(r.id) && purchaseReady(r) ? "checked" : "") + " " + (disabled() || !purchaseReady(r) ? "disabled" : "") + "></td><td>" + hrefB(r) + "</td><td>" + esc(r.centerName) + "</td><td>" + esc(r.categoryName) + "</td><td>" + esc(r.cart?.name ?? "—") + '</td><td class="num">' + r.missingCount + (r.items.length ? "<details><summary>Details</summary>" + r.items.map((x) => "<div>" + esc(x.name) + ": " + x.have + " / " + x.target + "</div>").join("") + "</details>" : "") + '</td><td class="num">' + esc(r.free ?? "Live-Prüfung") + '</td><td class="num">' + (r.total === null ? "—" : fmt(r.total)) + "</td><td>" + esc(r.status) + "</td></tr>").join(""), [], "", sorting) + pageCtl;
+      return nav + notice + '<div class="toolbar">' + centerFilter("cart-center", center, d.centers, filterLocked()) + filterSelect("cart-type", BUILDING_TYPE_FILTER_LABEL, type2, [["all", "Alle Gebäudetypen"], ...cats], filterLocked()) + filterSelect("cart-extension", "Erweiterungstyp", extensionKind, [["all", "Alle"], ...extensionOptions(d)], filterLocked()) + filterSelect("cart-extension-status", "Erweiterungsstatus", extensionStatus2, [["all", "Alle"], ["missing", "Nicht gebaut"], ["pending", "Im Bau"], ["built", "Fertiggestellt"]], filterLocked()) + filterSelect("cart-status", STATUS_FILTER_LABEL, status, [["all", "Alle anzeigen"], ["fulfilled", "Soll erfüllt"], ["missing", "Soll abweichend"], ["ignored", "Ignorieren"]], filterLocked()) + '<label class="lssstat-inline-check" for="cart-expand"><input id="cart-expand" type="checkbox" ' + (expand ? "checked" : "") + " " + lock() + '> Fehlende reguläre Ausbaustufen nachkaufen</label></div><div class="toolbar">' + button("cart-balance", "Creditbestand abrufen") + " Credits: <b>" + esc(balance === null ? "Unbekannt" : fmt(balance)) + '</b> <label>Creditreserve: <input id="cart-reserve" type="number" min="0" step="1" value="' + reserve + '" ' + lock() + "></label>" + button("cart-buy", "Kaufplan bestätigen", !chosen2.length || !Number.isSafeInteger(total)) + (purchaseSummary ? '<span class="lssstat-purchase-summary" role="status">' + esc(purchaseSummary) + "</span>" : "") + '</div><div class="toolbar">' + button("cart-all", "Alle gefilterten bearbeitbaren Wachen auswählen") + button("cart-none", "Auswahl aufheben") + '<span class="lssstat-plan-summary">' + fmt(chosen2.length) + " Wachen · " + fmt(chosen2.reduce((n, r) => n + r.missingCount, 0)) + " fehlende Fahrzeuge · bis zu " + fmt(total) + " Credits (davon " + fmt(chosen2.reduce((n, r) => n + (r.extra || 0), 0)) + " Ausbau)</span></div>" + table([[""], ["Wache"], ["Leitstellenbereich"], ["Gebäudetyp"], ["Warenkorb"], ["Fehlend", true], ["Freie Plätze", true], ["Credits", true], ["Status"]], items.map((r) => '<tr><td><input data-cart-select="' + esc(r.id) + '" type="checkbox" ' + (selected.has(r.id) && purchaseReady(r) ? "checked" : "") + " " + (disabled() || !purchaseReady(r) ? "disabled" : "") + "></td><td>" + hrefB(r) + "</td><td>" + esc(r.centerName) + "</td><td>" + esc(r.categoryName) + "</td><td>" + esc(r.cart?.name ?? "—") + '</td><td class="num">' + r.missingCount + (r.items.length ? "<details><summary>Details</summary>" + r.items.map((x) => "<div>" + esc(x.name) + ": " + x.have + " / " + x.target + "</div>").join("") + "</details>" : "") + '</td><td class="num">' + esc(r.free ?? "Live-Prüfung") + '</td><td class="num">' + (r.total === null ? "—" : fmt(r.total)) + "</td><td>" + esc(r.status) + "</td></tr>").join(""), [], "", sorting) + pageCtl;
     }
     function chosen() {
       return tableSorting(state, "purchase").rows(rows(data())).filter((r) => selected.has(r.id) && purchaseReady(r));
@@ -4884,6 +5033,19 @@
       });
       onFilter("cart-type", (el) => {
         type2 = el.value;
+        extensionKind = "all";
+        extensionStatus2 = "all";
+        clear();
+        render();
+      });
+      onFilter("cart-extension", (el) => {
+        extensionKind = el.value;
+        extensionStatus2 = extensionKind === "all" ? "all" : "built";
+        clear();
+        render();
+      });
+      onFilter("cart-extension-status", (el) => {
+        extensionStatus2 = el.value;
         clear();
         render();
       });
@@ -5307,138 +5469,6 @@
       click("exp-execute", execute);
     }
     return { expansionView, bindExpansion };
-  }
-
-  // src/modules/extension-build.js
-  var isSmall = (id) => ["18", "19", "20"].includes(id);
-  var isCell = (name2) => name2 === "Zelle";
-  var keyFor = (id, name2) => JSON.stringify([String(id), name2]);
-  var validId3 = (id) => /^[1-9]\d*$/.test(String(id));
-  function extensionCatalog(meta, category) {
-    const definitions = meta?.[category]?.extensions;
-    if (!Array.isArray(definitions)) return [];
-    const groups = /* @__PURE__ */ new Map();
-    definitions.forEach((definition, index) => {
-      if (!definition || typeof definition.caption !== "string" || !definition.caption.trim()) return;
-      const name2 = definition.caption.trim();
-      if (!groups.has(name2)) groups.set(name2, []);
-      groups.get(name2).push({ index, definition });
-    });
-    return [...groups].map(([name2, slots]) => {
-      const cells = String(category) === "19" && isCell(name2);
-      const limit = isSmall(String(category)) ? Math.min(slots.length, cells ? 2 : 1) : slots.length;
-      const prices = slots.map((s) => s.definition.credits);
-      const priceKnown = prices.every((p) => validAmount(p) && p > 0);
-      return {
-        name: name2,
-        category: String(category),
-        limit,
-        costMin: priceKnown ? Math.min(...prices) : null,
-        costMax: priceKnown ? Math.max(...prices) : null,
-        requiresLiveCheck: slots.some((s) => s.definition.requiredExtensions != null && (!Array.isArray(s.definition.requiredExtensions) || s.definition.requiredExtensions.length > 0)),
-        catalogIndices: slots.map((s) => s.index)
-      };
-    }).sort((a, b) => a.name.localeCompare(b.name, "de"));
-  }
-  function extensionInventory(extensions) {
-    if (!Array.isArray(extensions)) return null;
-    const groups = /* @__PURE__ */ new Map(), ids = /* @__PURE__ */ new Set();
-    for (const e of extensions) {
-      const id = String(e?.type_id ?? e?.typeKey ?? "");
-      const name2 = typeof e?.caption === "string" ? e.caption.trim() : "";
-      if (!/^\d+$/.test(id) || ids.has(id) || !name2 || typeof e.available !== "boolean") return null;
-      ids.add(id);
-      const group = groups.get(name2) ?? { built: 0, pending: 0 };
-      if (e.available) group.built++;
-      else group.pending++;
-      groups.set(name2, group);
-    }
-    return groups;
-  }
-  function extensionStatus(entry, inventory) {
-    if (!inventory) return null;
-    const { built, pending } = inventory.get(entry.name) ?? { built: 0, pending: 0 };
-    return { built, pending, missing: Math.max(0, entry.limit - built - pending) };
-  }
-  function matchesExtensionStatus(entry, inventory, status) {
-    if (status === "all") return true;
-    const s = extensionStatus(entry, inventory);
-    if (!s) return false;
-    return status === "missing" ? s.missing > 0 : status === "pending" ? s.pending > 0 : status === "built" ? s.built > 0 : false;
-  }
-  function mergeExtensionCart(cart, stations, selections, meta, extensionsByBuilding) {
-    const result = new Map(cart.map((x) => [keyFor(x.buildingId, x.name), x]));
-    const rejected = [], cartByBuilding = /* @__PURE__ */ new Map(), catalogs = /* @__PURE__ */ new Map();
-    for (const line of result.values()) {
-      if (!cartByBuilding.has(line.buildingId)) cartByBuilding.set(line.buildingId, []);
-      cartByBuilding.get(line.buildingId).push(line);
-    }
-    for (const station of stations) {
-      const buildingId = String(station.id), category = effectiveBuildingType(station);
-      const inventory = extensionInventory(extensionsByBuilding.get(buildingId));
-      if (!catalogs.has(category)) catalogs.set(category, new Map(extensionCatalog(meta, category).map((e) => [e.name, e])));
-      const catalog = catalogs.get(category);
-      const current = cartByBuilding.get(buildingId) ?? [];
-      const proposed = new Map(current.map((x) => [x.name, x]));
-      const reject = (reason) => rejected.push({ buildingId, reason });
-      if (!validId3(buildingId) || !inventory || station.small && !isSmall(category)) {
-        reject("Wachenbestand nicht eindeutig");
-        continue;
-      }
-      let invalid = false;
-      for (const selection of selections) {
-        const entry = catalog.get(selection.name);
-        if (!entry || !validAmount(selection.target) || selection.target < 1 || selection.target > entry.limit || entry.costMax === null) {
-          reject("Ungültiges Erweiterungsziel: " + selection.name);
-          invalid = true;
-          break;
-        }
-        const target = Math.max(proposed.get(entry.name)?.target ?? 0, selection.target);
-        const { built, pending } = extensionStatus(entry, inventory);
-        const missing2 = Math.max(0, target - built - pending);
-        if (missing2 === 0) continue;
-        const cost = missing2 * entry.costMax;
-        if (!validAmount(cost)) {
-          reject("Kosten unklar");
-          invalid = true;
-          break;
-        }
-        proposed.set(entry.name, {
-          buildingId,
-          category,
-          center: String(station.center),
-          buildingName: station.name,
-          name: entry.name,
-          target,
-          missing: missing2,
-          cost,
-          requiresLiveCheck: entry.requiresLiveCheck || entry.costMin !== entry.costMax
-        });
-      }
-      if (invalid) continue;
-      if (isSmall(category)) {
-        let normal = 0, cells = 0;
-        const add = (name2, n) => {
-          if (category === "19" && isCell(name2)) cells += n;
-          else normal += n;
-        };
-        for (const [name2, n] of inventory) add(name2, n.built + n.pending);
-        for (const line of proposed.values()) {
-          const n = inventory.get(line.name) ?? { built: 0, pending: 0 };
-          add(line.name, Math.max(0, line.target - n.built - n.pending));
-        }
-        if (normal > 1 || cells > (category === "19" ? 2 : 0)) {
-          reject("Kleinwachenlimit erreicht oder widersprüchliche Auswahl");
-          continue;
-        }
-      }
-      for (const line of proposed.values()) result.set(keyFor(line.buildingId, line.name), line);
-      cartByBuilding.set(buildingId, [...proposed.values()]);
-    }
-    const items = [...result.values()];
-    const total = items.reduce((sum, line) => sum + line.cost, 0);
-    if (!validAmount(total)) throw Error("Ungültiges Gesamtbudget");
-    return { items, rejected, total, count: items.reduce((sum, line) => sum + line.missing, 0) };
   }
 
   // src/core/extension-build-api.js

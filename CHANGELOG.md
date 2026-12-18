@@ -1,3 +1,9 @@
+## [3.5.0-dev.1] – 2026-12-18
+
+### Neu (Verwaltungs-Dashboard)
+- Fahrzeugkauf: Wachen nach Erweiterungstyp und Erweiterungsstatus filtern, kombiniert mit den bestehenden Filtern. Bei Auswahl eines Erweiterungstyps wird zunächst nach fertiggestellten Erweiterungen gefiltert, unabhängig vom Aktivierungsstatus.
+- Filterwechsel setzt die Wachenauswahl zurück; Warenkorbzuweisung und Live-Kaufprüfungen bleiben unverändert.
+
 ## [3.4.2] – 2026-12-16
 
 ### Behoben (Verwaltungs-Dashboard)
