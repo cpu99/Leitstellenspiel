@@ -206,6 +206,23 @@
    border-bottom:1px solid var(--line)!important;
  }
 
+ /* Geschlossene Filterbreite folgt dem ausgewählten Eintrag, nicht dem längsten Menüpunkt. */
+ #lssstat-root .toolbar label {
+   min-width:0!important;
+   max-width:100%!important;
+ }
+ #lssstat-root .toolbar select:not([multiple]) {
+   field-sizing:content!important;
+   width:auto!important;
+   min-width:4.5rem!important;
+   max-width:min(100%,30rem)!important;
+   text-overflow:ellipsis!important;
+ }
+ #lssstat-root .toolbar select:disabled {
+   opacity:.55!important;
+   cursor:default!important;
+ }
+
  /* Zentraler Fortschritt für bestätigte Massenaktionen */
  #lssstat-root #lssstat-batch-progress {
    flex:1 1 270px;

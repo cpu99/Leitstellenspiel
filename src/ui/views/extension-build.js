@@ -1,6 +1,6 @@
 import { effectiveBuildingType } from '../../core/building-data.js';
 import { fmt, esc } from '../../core/utils.js';
-import { centerFilter, filterSelect, createSearchFilter, BUILDING_TYPE_FILTER_LABEL, filterInteractionLocked } from '../filters.js';
+import { centerFilter, filterSelect, extensionKindFilter, createSearchFilter, BUILDING_TYPE_FILTER_LABEL, filterInteractionLocked } from '../filters.js';
 import { hrefB, table } from '../tables.js';
 import { extensionCatalog, extensionInventory, extensionStatus, matchesExtensionStatus, mergeExtensionCart } from '../../modules/extension-build.js';
 import { readPurchaseCredits } from '../../core/purchase-api.js';
@@ -66,7 +66,7 @@ export function createExtensionBuildViews({state,dataStore,actionManager,pageRow
         const opts=category?c.map(e=>[e.name,e.name]):[];
         return '<div class="toolbar">'+centerFilter('extbuild-center',center,d.centers,filterLocked())+
             filterSelect('extbuild-category',BUILDING_TYPE_FILTER_LABEL,category,[['','Bitte auswählen'],...categories],filterLocked())+
-            filterSelect('extbuild-kind','Erweiterungstyp',kind,[['all','Alle'],...opts],filterLocked())+
+            extensionKindFilter('extbuild-kind',kind,opts,Boolean(category),filterLocked())+
             filterSelect('extbuild-status','Erweiterungsstatus',status,[['all','Alle'],['missing','Nicht gebaut'],['pending','Im Bau'],['built','Fertiggestellt']],filterLocked())+'</div>'+
             (message?'<div class="notice">'+esc(message)+'</div>':'')+
             '<div class="toolbar lssstat-extension-purchase-bar">'+button('extbuild-balance','Creditbestand abrufen')+' Credits: <b>'+esc(balance===null?'Unbekannt':fmt(balance))+'</b> <label>Creditreserve: <input id="extbuild-reserve" type="number" min="0" step="1" value="'+reserve+'" '+disabled()+'></label>'+button('extbuild-buy','Bauaufträge starten',!cart.length)+(purchaseSummary?' <span class="lssstat-purchase-summary" role="status">'+esc(purchaseSummary)+'</span>':'')+'</div>'+
@@ -173,7 +173,7 @@ export function createExtensionBuildViews({state,dataStore,actionManager,pageRow
         const reset=()=>{selected.clear();state.page=0;render();};
         onFilter('extbuild-center',el=>{center=el.value;reset();});
         onFilter('extbuild-category',el=>{category=el.value;kind='all';targets.clear();reset();});
-        onFilter('extbuild-kind',el=>{kind=el.value;reset();});
+        onFilter('extbuild-kind',el=>{if(!category||(el.value!=='all'&&!catalog().some(e=>e.name===el.value)))return;kind=el.value;reset();});
         onFilter('extbuild-status',el=>{status=el.value;reset();});
         on('extbuild-all',()=>{selected=new Set(filtered().filter(r=>r.inventory!==null).map(r=>r.s.id));render();});
         on('extbuild-none',()=>{selected.clear();render();});

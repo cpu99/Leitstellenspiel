@@ -1,3 +1,15 @@
+## [3.5.0] – 2026-12-18
+
+### Neu (Verwaltungs-Dashboard)
+- Fahrzeugkauf: Wachen nach fertiggestellten Erweiterungen filtern, unabhängig davon, ob diese aktiviert oder deaktiviert sind. Im Bau befindliche und noch nicht gebaute Erweiterungen werden bei konkreter Erweiterungsauswahl nicht berücksichtigt.
+- Der Erweiterungstyp ist erst nach Wahl eines konkreten Gebäudetyps auswählbar. Bei einem Wechsel des Gebäudetyps wird die Erweiterungsauswahl zurückgesetzt. Ohne Erweiterungsauswahl bleibt der normale Fahrzeugkauf möglich.
+- Der Filter ist mit den bestehenden Filtern kombinierbar; Filterwechsel setzen die Wachenauswahl zurück. Warenkorbzuweisung und Live-Kaufprüfungen bleiben unverändert.
+
+### Verbessert (beide Dashboard-Editionen)
+- Dropdowns in den Filterleisten passen ihre Breite an die derzeit gewählte Beschriftung an. Lange Auswahltexte sind weiterhin per Tooltip lesbar, native Auswahlmenüs bleiben erhalten.
+- Gemeinsame Filterkomponente für die Auswahl von Erweiterungstypen im Fahrzeug- und Erweiterungskauf.
+- Regressionstests für die Auswahl fertiggestellter Erweiterungen, abhängige Filter und die dynamische Dropdown-Breite ergänzt.
+
 ## [3.4.2] – 2026-12-16
 
 ### Behoben (Verwaltungs-Dashboard)

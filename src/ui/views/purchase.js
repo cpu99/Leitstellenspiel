@@ -2,10 +2,11 @@ import {effectiveBuildingType} from '../../core/building-data.js';
 import {esc,fmt,low,sleep} from '../../core/utils.js';
 import {ACTION_DELAY_MS} from '../../core/config.js';
 import {trailerLiveStation} from '../../core/api.js';
-import {centerFilter,filterSelect,BUILDING_TYPE_FILTER_LABEL,STATUS_FILTER_LABEL,filterInteractionLocked} from '../filters.js';
+import {centerFilter,filterSelect,extensionKindFilter,BUILDING_TYPE_FILTER_LABEL,STATUS_FILTER_LABEL,filterInteractionLocked} from '../filters.js';
 import {table,hrefB} from '../tables.js';
 import {tableSorting} from '../sort-definitions.js';
 import {creditAmount,canAfford,executeCreditPurchase,categoryOf,expansionCost} from '../../modules/expansion.js';
+import {extensionCatalog,extensionInventory,matchesExtensionStatus} from '../../modules/extension-build.js';
 import {vehicleCatalog,validateCart,purchaseRow,purchaseReady,missingVehicles,assertPurchaseStation,confirmedVehicle,regularCapacity} from '../../modules/purchase.js';
 import {readPurchaseCredits,readPurchaseBuilding,readVehicleMarket,parseVehicleQuote,vehicleOfferDiagnostic,requestVehiclePurchase,readLevelQuote,requestLevelPurchase} from '../../core/purchase-api.js';
 
@@ -15,7 +16,8 @@ export function createPurchaseViews({state,dataStore,actionManager,pageRows,rend
     let carts=Array.isArray(saved.carts)?saved.carts.filter(c=>c&&typeof c.id==='string'&&typeof c.name==='string'&&typeof c.category==='string'&&c.items&&typeof c.items==='object'):[];
     let active=Object.assign(Object.create(null),saved.active||{});
     let mode='buy',center='all',type='all',status='all',editCategory='',editId='',draft={},name='',reserve=0,balance=null,expand=false,busy=false,message='',snapshot=null;
-    let purchaseSummary='', categorySnapshot=null, categoryCache=[];
+    let purchaseSummary='', categorySnapshot=null, categoryCache=[], extensionKind='all';
+    const extensionCatalogCache=new Map();
     const selected=new Set();
     const disabled=()=>busy||actionManager.isBlocked();
     const filterLocked=()=>filterInteractionLocked(state,actionManager,busy);
@@ -23,14 +25,36 @@ export function createPurchaseViews({state,dataStore,actionManager,pageRows,rend
     const save=()=>GM_setValue(KEY,{carts,active:{...active}});
     const clear=()=>{selected.clear();state.page=0;message='';};
     function data(){
-        if(snapshot!==state.data){snapshot=state.data;clear();balance=null;center='all';type='all';}
+        if(snapshot!==state.data){snapshot=state.data;clear();balance=null;center='all';type='all';extensionKind='all';}
         return snapshot;
     }
     function categories(d){
         if(categorySnapshot===d)return categoryCache;
         const ids=[...new Set(d.stations.map(effectiveBuildingType))];
         categoryCache=ids.filter(id=>vehicleCatalog(d.vehicleMeta,id).length).map(id=>[id,d.buildingMeta?.[id]?.caption??'Gebäudetyp '+id]).sort((a,b)=>a[1].localeCompare(b[1],'de'));
+        extensionCatalogCache.clear();
+        for(const [id] of categoryCache)extensionCatalogCache.set(id,new Map(extensionCatalog(d.buildingMeta,id).map(e=>[e.name,e])));
         categorySnapshot=d;return categoryCache;
+    }
+    function extensionOptions(d){
+        if(type==='all')return [];
+        categories(d);
+        const catalog=extensionCatalogCache.get(type);
+        if(!catalog?.size)return [];
+        const names=new Set();
+        for(const s of d.stations){
+            if(effectiveBuildingType(s)!==type)continue;
+            const inventory=extensionInventory(d.rawExtensionsByBuilding?.get(s.id));
+            if(!inventory)continue;
+            for(const [name,stock] of inventory)if(stock.built>0&&catalog.has(name))names.add(name);
+        }
+        return [...names].sort((a,b)=>a.localeCompare(b,'de')).map(name=>[name,name]);
+    }
+    function matchesExtension(s,d){
+        if(type==='all'||extensionKind==='all')return true;
+        const entry=extensionCatalogCache.get(effectiveBuildingType(s))?.get(extensionKind);
+        if(!entry)return false;
+        return matchesExtensionStatus(entry,extensionInventory(d.rawExtensionsByBuilding?.get(s.id)),'built');
     }
     function cartFor(id,d){
         return carts.find(c=>c.id===active[id]&&c.category===id&&validateCart(c,d.vehicleMeta))??null;
@@ -39,7 +63,7 @@ export function createPurchaseViews({state,dataStore,actionManager,pageRows,rend
         const cat=new Set(categories(d).map(x=>x[0])), cartCache=new Map();
         const lookup=id=>{if(!cartCache.has(id))cartCache.set(id,cartFor(id,d));return cartCache.get(id);};
         const query=low(state.search);
-        return d.stations.filter(s=>cat.has(effectiveBuildingType(s))&&(center==='all'||s.center===center)&&(type==='all'||effectiveBuildingType(s)===type)&&(!query||low(s.name).includes(query)))
+        return d.stations.filter(s=>cat.has(effectiveBuildingType(s))&&(center==='all'||s.center===center)&&(type==='all'||effectiveBuildingType(s)===type)&&(!query||low(s.name).includes(query))&&matchesExtension(s,d))
             .map(s=>purchaseRow(s,lookup(effectiveBuildingType(s)),d,expand))
             .filter(r=>status==='all'||(status==='ignored'?r.status==='Ignoriert':status==='fulfilled'?r.status==='Soll erfüllt':status==='missing'?r.missingCount>0:false));
     }
@@ -59,7 +83,7 @@ export function createPurchaseViews({state,dataStore,actionManager,pageRows,rend
         if(mode==='assign')return nav+notice+'<p>Maximal ein aktiver Warenkorb je Gebäudetyp. Ohne Zuordnung wird nichts gekauft.</p>'+table([['Gebäudetyp'],['Warenkorb']],cats.map(([id,label])=>'<tr><td>'+esc(label)+'</td><td>'+select('cart-assign-'+id,'Warenkorb',cartFor(id,d)?.id??'',[['','Kein Warenkorb'],...carts.filter(c=>c.category===id&&validateCart(c,d.vehicleMeta)).map(c=>[c.id,c.name])])+'</td></tr>').join(''));
         const sorting=tableSorting(state,'purchase'),all=sorting.rows(rows(d)),chosen=all.filter(r=>selected.has(r.id)&&purchaseReady(r)),total=chosen.reduce((n,r)=>n+r.total,0);
         const {items,pageCtl}=pageRows(all);
-        return nav+notice+'<div class="toolbar">'+centerFilter('cart-center',center,d.centers,filterLocked())+filterSelect('cart-type',BUILDING_TYPE_FILTER_LABEL,type,[['all','Alle Gebäudetypen'],...cats],filterLocked())+filterSelect('cart-status',STATUS_FILTER_LABEL,status,[['all','Alle anzeigen'],['fulfilled','Soll erfüllt'],['missing','Soll abweichend'],['ignored','Ignorieren']],filterLocked())+'<label class="lssstat-inline-check" for="cart-expand"><input id="cart-expand" type="checkbox" '+(expand?'checked':'')+' '+lock()+'> Fehlende reguläre Ausbaustufen nachkaufen</label></div>'+
+        return nav+notice+'<div class="toolbar">'+centerFilter('cart-center',center,d.centers,filterLocked())+filterSelect('cart-type',BUILDING_TYPE_FILTER_LABEL,type,[['all','Alle Gebäudetypen'],...cats],filterLocked())+extensionKindFilter('cart-extension',extensionKind,extensionOptions(d),type!=='all',filterLocked())+filterSelect('cart-status',STATUS_FILTER_LABEL,status,[['all','Alle anzeigen'],['fulfilled','Soll erfüllt'],['missing','Soll abweichend'],['ignored','Ignorieren']],filterLocked())+'<label class="lssstat-inline-check" for="cart-expand"><input id="cart-expand" type="checkbox" '+(expand?'checked':'')+' '+lock()+'> Fehlende reguläre Ausbaustufen nachkaufen</label></div>'+
             '<div class="toolbar">'+button('cart-balance','Creditbestand abrufen')+' Credits: <b>'+esc(balance===null?'Unbekannt':fmt(balance))+'</b> <label>Creditreserve: <input id="cart-reserve" type="number" min="0" step="1" value="'+reserve+'" '+lock()+'></label>'+button('cart-buy','Kaufplan bestätigen',!chosen.length||!Number.isSafeInteger(total))+(purchaseSummary?'<span class="lssstat-purchase-summary" role="status">'+esc(purchaseSummary)+'</span>':'')+'</div>'+
             '<div class="toolbar">'+button('cart-all','Alle gefilterten bearbeitbaren Wachen auswählen')+button('cart-none','Auswahl aufheben')+'<span class="lssstat-plan-summary">'+fmt(chosen.length)+' Wachen · '+fmt(chosen.reduce((n,r)=>n+r.missingCount,0))+' fehlende Fahrzeuge · bis zu '+fmt(total)+' Credits (davon '+fmt(chosen.reduce((n,r)=>n+(r.extra||0),0))+' Ausbau)</span></div>'+
             table([[''],['Wache'],['Leitstellenbereich'],['Gebäudetyp'],['Warenkorb'],['Fehlend',true],['Freie Plätze',true],['Credits',true],['Status']],items.map(r=>'<tr><td><input data-cart-select="'+esc(r.id)+'" type="checkbox" '+(selected.has(r.id)&&purchaseReady(r)?'checked':'')+' '+(disabled()||!purchaseReady(r)?'disabled':'')+'></td><td>'+hrefB(r)+'</td><td>'+esc(r.centerName)+'</td><td>'+esc(r.categoryName)+'</td><td>'+esc(r.cart?.name??'—')+'</td><td class="num">'+r.missingCount+(r.items.length?'<details><summary>Details</summary>'+r.items.map(x=>'<div>'+esc(x.name)+': '+x.have+' / '+x.target+'</div>').join('')+'</details>':'')+'</td><td class="num">'+esc(r.free??'Live-Prüfung')+'</td><td class="num">'+(r.total===null?'—':fmt(r.total))+'</td><td>'+esc(r.status)+'</td></tr>').join(''),[],'',sorting)+pageCtl;
@@ -145,7 +169,8 @@ export function createPurchaseViews({state,dataStore,actionManager,pageRows,rend
         click('cart-delete',()=>{if(!window.confirm('Warenkorb löschen?'))return;carts=carts.filter(c=>c.id!==editId);for(const id of Object.keys(active))if(active[id]===editId)delete active[id];editId='';draft={};name='';save();render();});
         for(const [id] of categories(data()))on('cart-assign-'+id,el=>{if(el.value&&carts.some(c=>c.id===el.value&&c.category===id))active[id]=el.value;else delete active[id];save();clear();render();});
         onFilter('cart-center',el=>{center=el.value;clear();render();});
-        onFilter('cart-type',el=>{type=el.value;clear();render();});
+        onFilter('cart-type',el=>{type=el.value;extensionKind='all';clear();render();});
+        onFilter('cart-extension',el=>{if(type==='all'||(el.value!=='all'&&!extensionOptions(data()).some(([id])=>id===el.value)))return;extensionKind=el.value;clear();render();});
         onFilter('cart-status',el=>{status=el.value;clear();render();});
         on('cart-expand',el=>{expand=el.checked;clear();render();});
         on('cart-reserve',el=>{try{reserve=creditAmount(el.value);}catch{message='Ungültige Creditreserve.';}render();});

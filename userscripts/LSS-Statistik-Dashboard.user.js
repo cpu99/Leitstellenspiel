@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Statistik-Dashboard
 // @license      MIT
-// @version      3.4.2
+// @version      3.5.0
 // @author       cpu99 x ChatGPT
 // @icon         https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/assets/branding/cpu99_icon_64.png
 // @description  Nur lesende Gebäude- und Fahrzeugstatistiken, Erweiterungsübersicht, Filter, Diagramme und CSV-Export
@@ -626,6 +626,39 @@
   }
   function centerFilter(id, value, centers, disabled = false) {
     return filterSelect(id, CENTER_FILTER_LABEL, value, centerFilterOptions(centers), disabled);
+  }
+  function fitToolbarSelects(root) {
+    const nativeSizing = globalThis.CSS?.supports?.("field-sizing", "content");
+    for (const select of root.querySelectorAll(".toolbar select:not([multiple])")) {
+      if (!select.options || select.size > 1) continue;
+      const fit = () => {
+        const option = select.options[select.selectedIndex];
+        if (!option) return;
+        const label = option.label;
+        select.title = label;
+        if (nativeSizing) return;
+        const probe = select.cloneNode(false);
+        probe.removeAttribute("id");
+        probe.removeAttribute("name");
+        probe.removeAttribute("style");
+        const only = option.cloneNode(true);
+        only.disabled = false;
+        only.selected = true;
+        probe.append(only);
+        probe.style.setProperty("position", "absolute", "important");
+        probe.style.setProperty("visibility", "hidden", "important");
+        probe.style.setProperty("pointer-events", "none", "important");
+        probe.style.setProperty("width", "auto", "important");
+        probe.style.setProperty("max-width", "none", "important");
+        probe.style.setProperty("min-width", "0", "important");
+        select.parentElement.append(probe);
+        const width = probe.getBoundingClientRect().width;
+        probe.remove();
+        if (width > 0) select.style.setProperty("width", Math.ceil(width) + "px", "important");
+      };
+      fit();
+      select.addEventListener("change", fit);
+    }
   }
 
   // src/ui/tables.js
@@ -3624,6 +3657,7 @@ ${p.ready.length ? "" : "disabled"}
         });
       }
       content.innerHTML = html;
+      fitToolbarSelects(content);
       actionLogs.restore(content);
       bind();
       decorateStatusViews();
@@ -3970,6 +4004,23 @@ ${p.ready.length ? "" : "disabled"}
    padding:10px 17px!important;
    background:var(--panel)!important;
    border-bottom:1px solid var(--line)!important;
+ }
+
+ /* Geschlossene Filterbreite folgt dem ausgewählten Eintrag, nicht dem längsten Menüpunkt. */
+ #lssstat-root .toolbar label {
+   min-width:0!important;
+   max-width:100%!important;
+ }
+ #lssstat-root .toolbar select:not([multiple]) {
+   field-sizing:content!important;
+   width:auto!important;
+   min-width:4.5rem!important;
+   max-width:min(100%,30rem)!important;
+   text-overflow:ellipsis!important;
+ }
+ #lssstat-root .toolbar select:disabled {
+   opacity:.55!important;
+   cursor:default!important;
  }
 
  /* Zentraler Fortschritt für bestätigte Massenaktionen */
