@@ -111,7 +111,7 @@ Funktionsinspiration: Personalhelfer (DrTraxx) und Erweiterte Wachenansicht (All
 
 ### Statistik und Auswertung
 
-Die Gebäudeübersicht gliedert den Bestand nach Organisationen und Typen und weist Kleinwachen gesondert aus. In der Fahrzeugübersicht lassen sich Typen, FMS-Status und zugehörige Wachen untersuchen. Die Erweiterungsübersicht unterscheidet aktive, deaktivierte und im Bau befindliche Erweiterungen. Hinzu kommen Filter nach Leitstellen, Detailtabellen, Direktlinks zu Spielobjekten sowie CSV-Exporte. Das Design passt sich dem Hell- oder Dunkelmodus des Spiels an.
+Die Gebäudeübersicht gliedert den Bestand nach Organisationen und Typen und weist Kleinwachen gesondert aus. In der Fahrzeugübersicht lassen sich Typen, FMS-Status und zugehörige Wachen untersuchen. Die Erweiterungsübersicht unterscheidet aktive, deaktivierte und im Bau befindliche Erweiterungen. Hinzu kommen Filter nach Leitstellen, Detailtabellen, Direktlinks zu Spielobjekten sowie CSV-Exporte. Das Design passt sich dem Hell- oder Dunkelmodus des Spiels an. Dropdowns in den Filterleisten passen ihre Breite an die aktuelle Auswahl an.
 
 <details>
 <summary>Einblicke in das Dashboard (Beispielbilder einer früheren Version)</summary>
@@ -138,7 +138,7 @@ Das Verwaltungs-Dashboard ermöglicht Einzel- und unterstützte Massenaktionen. 
 - Fahrzeugpersonal anhand individuell konfigurierter Soll-Besatzungen und Ausbildungsanforderungen zuweisen; Vorschau und Direktmodus stehen zur Verfügung.
 - Reguläre Wachenausbaustufen anhand gespeicherter Mindestwerte oder individueller Ziele mit Credits kaufen.
 - Kleinwachen einzeln mit Live-Preisprüfung zur Normalwache umbauen; Status und Restzeit prüfen. Nach abgeschlossenem Umbau Daten aktualisieren.
-- Warenkörbe pro Wachenkategorie speichern und zuweisen, fehlende Fahrzeuge kaufen und bei eindeutig unterstützten Stellplatzsystemen optional reguläre Ausbaustufen nachkaufen.
+- Warenkörbe pro Wachenkategorie speichern und zuweisen, fehlende Fahrzeuge kaufen und bei eindeutig unterstützten Stellplatzsystemen optional reguläre Ausbaustufen nachkaufen. Im Fahrzeugkauf kann nach Wahl eines Gebäudetyps zusätzlich nach fertiggestellten Erweiterungen gefiltert werden (aktiviert oder deaktiviert).
 - Massenaktionen anhand der globalen Fortschrittsanzeige mit geschätzter Restzeit verfolgen; Das gemeinsame Ereignisprotokoll zeigt zehn Einträge gleichzeitig und bleibt scrollbar.
 
 Käufe verwenden ausschließlich Credits und berücksichtigen eine optionale Creditreserve. Funktionale Erweiterungen werden nur nach ausdrücklicher Bestätigung des Erweiterungswarenkorbs gekauft; gesperrte oder nicht eindeutig zuordenbare Angebote werden übersprungen. Einzelupgrades erfordern eine Bestätigung des aktuellen Preises.

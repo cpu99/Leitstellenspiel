@@ -1,11 +1,11 @@
 // ==UserScript==
-// @name         LSS Verwaltungs-Dashboard (Entwicklung)
+// @name         LSS Verwaltungs-Dashboard
 // @license      MIT
-// @version      3.5.0-dev.3
+// @version      3.5.0
 // @author       cpu99 x ChatGPT
 // @icon         https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/assets/branding/cpu99_icon_64.png
 // @description  Statistik-Dashboard und Fahrzeug- & Gebäudemanager mit Statusverwaltung und Personalverwalter, Anhängerzuweisung, Filtern und Diagrammen
-// @namespace    local.lss.dashboard.dev
+// @namespace    local.lss.statistics
 // @match        https://www.leitstellenspiel.de/
 // @match        https://leitstellenspiel.de/
 // @grant        GM_xmlhttpRequest
@@ -13,6 +13,8 @@
 // @grant        GM_setValue
 // @connect      api.lss-manager.de
 // @run-at       document-idle
+// @updateURL    https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Verwaltungs-Dashboard.user.js
+// @downloadURL  https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Verwaltungs-Dashboard.user.js
 // ==/UserScript==
 
 /*

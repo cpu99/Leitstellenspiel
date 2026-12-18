@@ -1,19 +1,14 @@
-## [3.5.0-dev.3] – 2026-12-18
-
-### Verbessert
-- Fahrzeugkauf: Erweiterungstyp erst nach Auswahl eines konkreten Gebäudetyps auswählbar; gemeinsame Filterkomponente mit dem Erweiterungsbau. Nur fertiggestellte Erweiterungen der gewählten Kategorie werden angeboten.
-- Dropdowns in den Filterleisten beider Dashboard-Editionen passen sich der aktuell gewählten Beschriftung an, nicht dem längsten verfügbaren Eintrag. Native Auswahlmenüs bleiben erhalten.
-
-## [3.5.0-dev.2] – 2026-12-18
-
-### Verbessert (Verwaltungs-Dashboard)
-- Fahrzeugkauf: Erweiterungstypfilter zeigt ausschließlich fertiggestellte Erweiterungen, unabhängig von deren Aktivierungsstatus. Der separate Erweiterungsstatusfilter entfällt. Ohne Erweiterungsauswahl bleiben alle Wachen sichtbar.
-
-## [3.5.0-dev.1] – 2026-12-18
+## [3.5.0] – 2026-12-18
 
 ### Neu (Verwaltungs-Dashboard)
-- Fahrzeugkauf: Wachen nach Erweiterungstyp und Erweiterungsstatus filtern, kombiniert mit den bestehenden Filtern. Bei Auswahl eines Erweiterungstyps wird zunächst nach fertiggestellten Erweiterungen gefiltert, unabhängig vom Aktivierungsstatus.
-- Filterwechsel setzt die Wachenauswahl zurück; Warenkorbzuweisung und Live-Kaufprüfungen bleiben unverändert.
+- Fahrzeugkauf: Wachen nach fertiggestellten Erweiterungen filtern, unabhängig davon, ob diese aktiviert oder deaktiviert sind. Im Bau befindliche und noch nicht gebaute Erweiterungen werden bei konkreter Erweiterungsauswahl nicht berücksichtigt.
+- Der Erweiterungstyp ist erst nach Wahl eines konkreten Gebäudetyps auswählbar. Bei einem Wechsel des Gebäudetyps wird die Erweiterungsauswahl zurückgesetzt. Ohne Erweiterungsauswahl bleibt der normale Fahrzeugkauf möglich.
+- Der Filter ist mit den bestehenden Filtern kombinierbar; Filterwechsel setzen die Wachenauswahl zurück. Warenkorbzuweisung und Live-Kaufprüfungen bleiben unverändert.
+
+### Verbessert (beide Dashboard-Editionen)
+- Dropdowns in den Filterleisten passen ihre Breite an die derzeit gewählte Beschriftung an. Lange Auswahltexte sind weiterhin per Tooltip lesbar, native Auswahlmenüs bleiben erhalten.
+- Gemeinsame Filterkomponente für die Auswahl von Erweiterungstypen im Fahrzeug- und Erweiterungskauf.
+- Regressionstests für die Auswahl fertiggestellter Erweiterungen, abhängige Filter und die dynamische Dropdown-Breite ergänzt.
 
 ## [3.4.2] – 2026-12-16
 
