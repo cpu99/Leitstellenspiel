@@ -1,3 +1,8 @@
+## [3.5.0-dev.2] – 2026-12-18
+
+### Verbessert (Verwaltungs-Dashboard)
+- Fahrzeugkauf: Erweiterungstypfilter zeigt ausschließlich fertiggestellte Erweiterungen, unabhängig von deren Aktivierungsstatus. Der separate Erweiterungsstatusfilter entfällt. Ohne Erweiterungsauswahl bleiben alle Wachen sichtbar.
+
 ## [3.5.0-dev.1] – 2026-12-18
 
 ### Neu (Verwaltungs-Dashboard)

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Verwaltungs-Dashboard (Entwicklung)
 // @license      MIT
-// @version      3.5.0-dev.1
+// @version      3.5.0-dev.2
 // @author       cpu99 x ChatGPT
 // @icon         https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/assets/branding/cpu99_icon_64.png
 // @description  Statistik-Dashboard und Fahrzeug- & Gebäudemanager mit Statusverwaltung und Personalverwalter, Anhängerzuweisung, Filtern und Diagrammen
@@ -4741,7 +4741,7 @@
     let carts = Array.isArray(saved.carts) ? saved.carts.filter((c) => c && typeof c.id === "string" && typeof c.name === "string" && typeof c.category === "string" && c.items && typeof c.items === "object") : [];
     let active = Object.assign(/* @__PURE__ */ Object.create(null), saved.active || {});
     let mode = "buy", center = "all", type2 = "all", status = "all", editCategory = "", editId = "", draft = {}, name2 = "", reserve = 0, balance = null, expand = false, busy = false, message = "", snapshot = null;
-    let purchaseSummary = "", categorySnapshot = null, categoryCache = [], extensionKind = "all", extensionStatus2 = "all";
+    let purchaseSummary = "", categorySnapshot = null, categoryCache = [], extensionKind = "all";
     const extensionCatalogCache = /* @__PURE__ */ new Map();
     const selected = /* @__PURE__ */ new Set();
     const disabled = () => busy || actionManager.isBlocked();
@@ -4761,7 +4761,6 @@
         center = "all";
         type2 = "all";
         extensionKind = "all";
-        extensionStatus2 = "all";
       }
       return snapshot;
     }
@@ -4770,23 +4769,27 @@
       const ids = [...new Set(d.stations.map(effectiveBuildingType))];
       categoryCache = ids.filter((id) => vehicleCatalog(d.vehicleMeta, id).length).map((id) => [id, d.buildingMeta?.[id]?.caption ?? "Gebäudetyp " + id]).sort((a, b) => a[1].localeCompare(b[1], "de"));
       extensionCatalogCache.clear();
-      for (const [id] of categoryCache) extensionCatalogCache.set(id, extensionCatalog(d.buildingMeta, id));
+      for (const [id] of categoryCache) extensionCatalogCache.set(id, new Map(extensionCatalog(d.buildingMeta, id).map((e) => [e.name, e])));
       categorySnapshot = d;
       return categoryCache;
     }
     function extensionOptions(d) {
       categories(d);
-      const entries = type2 === "all" ? [...extensionCatalogCache.values()].flat() : extensionCatalogCache.get(type2) ?? [];
-      return [...new Set(entries.map((e) => e.name))].sort((a, b) => a.localeCompare(b, "de")).map((name3) => [name3, name3]);
+      const names = /* @__PURE__ */ new Set();
+      for (const s of d.stations) {
+        const id = effectiveBuildingType(s), catalog = extensionCatalogCache.get(id);
+        if (!catalog?.size || type2 !== "all" && type2 !== id) continue;
+        const inventory = extensionInventory(d.rawExtensionsByBuilding?.get(s.id));
+        if (!inventory) continue;
+        for (const [name3, stock] of inventory) if (stock.built > 0 && catalog.has(name3)) names.add(name3);
+      }
+      return [...names].sort((a, b) => a.localeCompare(b, "de")).map((name3) => [name3, name3]);
     }
     function matchesExtension(s, d) {
-      if (extensionKind === "all" && extensionStatus2 === "all") return true;
-      const catalog = extensionCatalogCache.get(effectiveBuildingType(s)) ?? [];
-      const entries = extensionKind === "all" ? catalog : catalog.filter((e) => e.name === extensionKind);
-      if (!entries.length) return false;
-      if (extensionStatus2 === "all") return true;
-      const inventory = extensionInventory(d.rawExtensionsByBuilding?.get(s.id));
-      return entries.some((e) => matchesExtensionStatus(e, inventory, extensionStatus2));
+      if (extensionKind === "all") return true;
+      const entry = extensionCatalogCache.get(effectiveBuildingType(s))?.get(extensionKind);
+      if (!entry) return false;
+      return matchesExtensionStatus(entry, extensionInventory(d.rawExtensionsByBuilding?.get(s.id)), "built");
     }
     function cartFor(id, d) {
       return carts.find((c) => c.id === active[id] && c.category === id && validateCart(c, d.vehicleMeta)) ?? null;
@@ -4817,7 +4820,7 @@
       if (mode === "assign") return nav + notice + "<p>Maximal ein aktiver Warenkorb je Gebäudetyp. Ohne Zuordnung wird nichts gekauft.</p>" + table([["Gebäudetyp"], ["Warenkorb"]], cats.map(([id, label]) => "<tr><td>" + esc(label) + "</td><td>" + select("cart-assign-" + id, "Warenkorb", cartFor(id, d)?.id ?? "", [["", "Kein Warenkorb"], ...carts.filter((c) => c.category === id && validateCart(c, d.vehicleMeta)).map((c) => [c.id, c.name])]) + "</td></tr>").join(""));
       const sorting = tableSorting(state, "purchase"), all = sorting.rows(rows(d)), chosen2 = all.filter((r) => selected.has(r.id) && purchaseReady(r)), total = chosen2.reduce((n, r) => n + r.total, 0);
       const { items, pageCtl } = pageRows(all);
-      return nav + notice + '<div class="toolbar">' + centerFilter("cart-center", center, d.centers, filterLocked()) + filterSelect("cart-type", BUILDING_TYPE_FILTER_LABEL, type2, [["all", "Alle Gebäudetypen"], ...cats], filterLocked()) + filterSelect("cart-extension", "Erweiterungstyp", extensionKind, [["all", "Alle"], ...extensionOptions(d)], filterLocked()) + filterSelect("cart-extension-status", "Erweiterungsstatus", extensionStatus2, [["all", "Alle"], ["missing", "Nicht gebaut"], ["pending", "Im Bau"], ["built", "Fertiggestellt"]], filterLocked()) + filterSelect("cart-status", STATUS_FILTER_LABEL, status, [["all", "Alle anzeigen"], ["fulfilled", "Soll erfüllt"], ["missing", "Soll abweichend"], ["ignored", "Ignorieren"]], filterLocked()) + '<label class="lssstat-inline-check" for="cart-expand"><input id="cart-expand" type="checkbox" ' + (expand ? "checked" : "") + " " + lock() + '> Fehlende reguläre Ausbaustufen nachkaufen</label></div><div class="toolbar">' + button("cart-balance", "Creditbestand abrufen") + " Credits: <b>" + esc(balance === null ? "Unbekannt" : fmt(balance)) + '</b> <label>Creditreserve: <input id="cart-reserve" type="number" min="0" step="1" value="' + reserve + '" ' + lock() + "></label>" + button("cart-buy", "Kaufplan bestätigen", !chosen2.length || !Number.isSafeInteger(total)) + (purchaseSummary ? '<span class="lssstat-purchase-summary" role="status">' + esc(purchaseSummary) + "</span>" : "") + '</div><div class="toolbar">' + button("cart-all", "Alle gefilterten bearbeitbaren Wachen auswählen") + button("cart-none", "Auswahl aufheben") + '<span class="lssstat-plan-summary">' + fmt(chosen2.length) + " Wachen · " + fmt(chosen2.reduce((n, r) => n + r.missingCount, 0)) + " fehlende Fahrzeuge · bis zu " + fmt(total) + " Credits (davon " + fmt(chosen2.reduce((n, r) => n + (r.extra || 0), 0)) + " Ausbau)</span></div>" + table([[""], ["Wache"], ["Leitstellenbereich"], ["Gebäudetyp"], ["Warenkorb"], ["Fehlend", true], ["Freie Plätze", true], ["Credits", true], ["Status"]], items.map((r) => '<tr><td><input data-cart-select="' + esc(r.id) + '" type="checkbox" ' + (selected.has(r.id) && purchaseReady(r) ? "checked" : "") + " " + (disabled() || !purchaseReady(r) ? "disabled" : "") + "></td><td>" + hrefB(r) + "</td><td>" + esc(r.centerName) + "</td><td>" + esc(r.categoryName) + "</td><td>" + esc(r.cart?.name ?? "—") + '</td><td class="num">' + r.missingCount + (r.items.length ? "<details><summary>Details</summary>" + r.items.map((x) => "<div>" + esc(x.name) + ": " + x.have + " / " + x.target + "</div>").join("") + "</details>" : "") + '</td><td class="num">' + esc(r.free ?? "Live-Prüfung") + '</td><td class="num">' + (r.total === null ? "—" : fmt(r.total)) + "</td><td>" + esc(r.status) + "</td></tr>").join(""), [], "", sorting) + pageCtl;
+      return nav + notice + '<div class="toolbar">' + centerFilter("cart-center", center, d.centers, filterLocked()) + filterSelect("cart-type", BUILDING_TYPE_FILTER_LABEL, type2, [["all", "Alle Gebäudetypen"], ...cats], filterLocked()) + filterSelect("cart-extension", "Erweiterungstyp", extensionKind, [["all", "Alle"], ...extensionOptions(d)], filterLocked()) + filterSelect("cart-status", STATUS_FILTER_LABEL, status, [["all", "Alle anzeigen"], ["fulfilled", "Soll erfüllt"], ["missing", "Soll abweichend"], ["ignored", "Ignorieren"]], filterLocked()) + '<label class="lssstat-inline-check" for="cart-expand"><input id="cart-expand" type="checkbox" ' + (expand ? "checked" : "") + " " + lock() + '> Fehlende reguläre Ausbaustufen nachkaufen</label></div><div class="toolbar">' + button("cart-balance", "Creditbestand abrufen") + " Credits: <b>" + esc(balance === null ? "Unbekannt" : fmt(balance)) + '</b> <label>Creditreserve: <input id="cart-reserve" type="number" min="0" step="1" value="' + reserve + '" ' + lock() + "></label>" + button("cart-buy", "Kaufplan bestätigen", !chosen2.length || !Number.isSafeInteger(total)) + (purchaseSummary ? '<span class="lssstat-purchase-summary" role="status">' + esc(purchaseSummary) + "</span>" : "") + '</div><div class="toolbar">' + button("cart-all", "Alle gefilterten bearbeitbaren Wachen auswählen") + button("cart-none", "Auswahl aufheben") + '<span class="lssstat-plan-summary">' + fmt(chosen2.length) + " Wachen · " + fmt(chosen2.reduce((n, r) => n + r.missingCount, 0)) + " fehlende Fahrzeuge · bis zu " + fmt(total) + " Credits (davon " + fmt(chosen2.reduce((n, r) => n + (r.extra || 0), 0)) + " Ausbau)</span></div>" + table([[""], ["Wache"], ["Leitstellenbereich"], ["Gebäudetyp"], ["Warenkorb"], ["Fehlend", true], ["Freie Plätze", true], ["Credits", true], ["Status"]], items.map((r) => '<tr><td><input data-cart-select="' + esc(r.id) + '" type="checkbox" ' + (selected.has(r.id) && purchaseReady(r) ? "checked" : "") + " " + (disabled() || !purchaseReady(r) ? "disabled" : "") + "></td><td>" + hrefB(r) + "</td><td>" + esc(r.centerName) + "</td><td>" + esc(r.categoryName) + "</td><td>" + esc(r.cart?.name ?? "—") + '</td><td class="num">' + r.missingCount + (r.items.length ? "<details><summary>Details</summary>" + r.items.map((x) => "<div>" + esc(x.name) + ": " + x.have + " / " + x.target + "</div>").join("") + "</details>" : "") + '</td><td class="num">' + esc(r.free ?? "Live-Prüfung") + '</td><td class="num">' + (r.total === null ? "—" : fmt(r.total)) + "</td><td>" + esc(r.status) + "</td></tr>").join(""), [], "", sorting) + pageCtl;
     }
     function chosen() {
       return tableSorting(state, "purchase").rows(rows(data())).filter((r) => selected.has(r.id) && purchaseReady(r));
@@ -5034,18 +5037,11 @@
       onFilter("cart-type", (el) => {
         type2 = el.value;
         extensionKind = "all";
-        extensionStatus2 = "all";
         clear();
         render();
       });
       onFilter("cart-extension", (el) => {
         extensionKind = el.value;
-        extensionStatus2 = extensionKind === "all" ? "all" : "built";
-        clear();
-        render();
-      });
-      onFilter("cart-extension-status", (el) => {
-        extensionStatus2 = el.value;
         clear();
         render();
       });
