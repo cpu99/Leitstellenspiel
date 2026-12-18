@@ -40,6 +40,45 @@ export function centerFilter(id, value, centers, disabled=false) {
     return filterSelect(id,CENTER_FILTER_LABEL,value,centerFilterOptions(centers),disabled);
 }
 
+// Beide Erweiterungskäufe wählen zunächst einen konkreten Gebäudetyp.
+export function extensionKindFilter(id, value, options, categorySelected, disabled=false) {
+    const label=categorySelected?(options.length?'Alle':'Keine Erweiterungen'):'Gebäudetyp wählen';
+    return filterSelect(id,'Erweiterungstyp',value,[['all',label],...(categorySelected?options:[])],
+        disabled||!categorySelected||!options.length);
+}
+
+// Native Dropdowns bleiben erhalten. Moderne Browser passen die Breite über
+// field-sizing an; ältere Browser erhalten die gemessene Breite einer Einzelauswahl.
+export function fitToolbarSelects(root) {
+    const nativeSizing=globalThis.CSS?.supports?.('field-sizing','content');
+    for(const select of root.querySelectorAll('.toolbar select:not([multiple])')) {
+        if(!select.options||select.size>1)continue;
+        const fit=()=>{
+            const option=select.options[select.selectedIndex];
+            if(!option)return;
+            const label=option.label;
+            select.title=label;
+            if(nativeSizing)return;
+            // Maß für denselben nativen Select, mit derselben Schrift, Padding und Pfeil.
+            const probe=select.cloneNode(false);
+            probe.removeAttribute('id');probe.removeAttribute('name');probe.removeAttribute('style');
+            const only=option.cloneNode(true);only.disabled=false;only.selected=true;probe.append(only);
+            probe.style.setProperty('position','absolute','important');
+            probe.style.setProperty('visibility','hidden','important');
+            probe.style.setProperty('pointer-events','none','important');
+            probe.style.setProperty('width','auto','important');
+            probe.style.setProperty('max-width','none','important');
+            probe.style.setProperty('min-width','0','important');
+            select.parentElement.append(probe);
+            const width=probe.getBoundingClientRect().width;
+            probe.remove();
+            if(width>0)select.style.setProperty('width',Math.ceil(width)+'px','important');
+        };
+        fit();
+        select.addEventListener('change',fit);
+    }
+}
+
 // Read-only filter changes do not require a freshly verified server state.
 // Keep selections frozen during active requests, writes or pending confirmations.
 export function filterInteractionLocked(state, actionManager, localBusy=false) {

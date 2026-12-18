@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Verwaltungs-Dashboard (Entwicklung)
 // @license      MIT
-// @version      3.5.0-dev.2
+// @version      3.5.0-dev.3
 // @author       cpu99 x ChatGPT
 // @icon         https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/assets/branding/cpu99_icon_64.png
 // @description  Statistik-Dashboard und Fahrzeug- & Gebäudemanager mit Statusverwaltung und Personalverwalter, Anhängerzuweisung, Filtern und Diagrammen
@@ -1110,6 +1110,49 @@
   }
   function centerFilter(id, value, centers, disabled = false) {
     return filterSelect(id, CENTER_FILTER_LABEL, value, centerFilterOptions(centers), disabled);
+  }
+  function extensionKindFilter(id, value, options, categorySelected, disabled = false) {
+    const label = categorySelected ? options.length ? "Alle" : "Keine Erweiterungen" : "Gebäudetyp wählen";
+    return filterSelect(
+      id,
+      "Erweiterungstyp",
+      value,
+      [["all", label], ...categorySelected ? options : []],
+      disabled || !categorySelected || !options.length
+    );
+  }
+  function fitToolbarSelects(root) {
+    const nativeSizing = globalThis.CSS?.supports?.("field-sizing", "content");
+    for (const select of root.querySelectorAll(".toolbar select:not([multiple])")) {
+      if (!select.options || select.size > 1) continue;
+      const fit = () => {
+        const option = select.options[select.selectedIndex];
+        if (!option) return;
+        const label = option.label;
+        select.title = label;
+        if (nativeSizing) return;
+        const probe = select.cloneNode(false);
+        probe.removeAttribute("id");
+        probe.removeAttribute("name");
+        probe.removeAttribute("style");
+        const only = option.cloneNode(true);
+        only.disabled = false;
+        only.selected = true;
+        probe.append(only);
+        probe.style.setProperty("position", "absolute", "important");
+        probe.style.setProperty("visibility", "hidden", "important");
+        probe.style.setProperty("pointer-events", "none", "important");
+        probe.style.setProperty("width", "auto", "important");
+        probe.style.setProperty("max-width", "none", "important");
+        probe.style.setProperty("min-width", "0", "important");
+        select.parentElement.append(probe);
+        const width = probe.getBoundingClientRect().width;
+        probe.remove();
+        if (width > 0) select.style.setProperty("width", Math.ceil(width) + "px", "important");
+      };
+      fit();
+      select.addEventListener("change", fit);
+    }
   }
   function filterInteractionLocked(state, actionManager, localBusy = false) {
     return Boolean(localBusy || state.loading || state.writing || actionManager?.singleBusy || state.pending || state.buildingBulkPending || state.personnelPending);
@@ -4774,11 +4817,13 @@
       return categoryCache;
     }
     function extensionOptions(d) {
+      if (type2 === "all") return [];
       categories(d);
+      const catalog = extensionCatalogCache.get(type2);
+      if (!catalog?.size) return [];
       const names = /* @__PURE__ */ new Set();
       for (const s of d.stations) {
-        const id = effectiveBuildingType(s), catalog = extensionCatalogCache.get(id);
-        if (!catalog?.size || type2 !== "all" && type2 !== id) continue;
+        if (effectiveBuildingType(s) !== type2) continue;
         const inventory = extensionInventory(d.rawExtensionsByBuilding?.get(s.id));
         if (!inventory) continue;
         for (const [name3, stock] of inventory) if (stock.built > 0 && catalog.has(name3)) names.add(name3);
@@ -4786,7 +4831,7 @@
       return [...names].sort((a, b) => a.localeCompare(b, "de")).map((name3) => [name3, name3]);
     }
     function matchesExtension(s, d) {
-      if (extensionKind === "all") return true;
+      if (type2 === "all" || extensionKind === "all") return true;
       const entry = extensionCatalogCache.get(effectiveBuildingType(s))?.get(extensionKind);
       if (!entry) return false;
       return matchesExtensionStatus(entry, extensionInventory(d.rawExtensionsByBuilding?.get(s.id)), "built");
@@ -4820,7 +4865,7 @@
       if (mode === "assign") return nav + notice + "<p>Maximal ein aktiver Warenkorb je Gebäudetyp. Ohne Zuordnung wird nichts gekauft.</p>" + table([["Gebäudetyp"], ["Warenkorb"]], cats.map(([id, label]) => "<tr><td>" + esc(label) + "</td><td>" + select("cart-assign-" + id, "Warenkorb", cartFor(id, d)?.id ?? "", [["", "Kein Warenkorb"], ...carts.filter((c) => c.category === id && validateCart(c, d.vehicleMeta)).map((c) => [c.id, c.name])]) + "</td></tr>").join(""));
       const sorting = tableSorting(state, "purchase"), all = sorting.rows(rows(d)), chosen2 = all.filter((r) => selected.has(r.id) && purchaseReady(r)), total = chosen2.reduce((n, r) => n + r.total, 0);
       const { items, pageCtl } = pageRows(all);
-      return nav + notice + '<div class="toolbar">' + centerFilter("cart-center", center, d.centers, filterLocked()) + filterSelect("cart-type", BUILDING_TYPE_FILTER_LABEL, type2, [["all", "Alle Gebäudetypen"], ...cats], filterLocked()) + filterSelect("cart-extension", "Erweiterungstyp", extensionKind, [["all", "Alle"], ...extensionOptions(d)], filterLocked()) + filterSelect("cart-status", STATUS_FILTER_LABEL, status, [["all", "Alle anzeigen"], ["fulfilled", "Soll erfüllt"], ["missing", "Soll abweichend"], ["ignored", "Ignorieren"]], filterLocked()) + '<label class="lssstat-inline-check" for="cart-expand"><input id="cart-expand" type="checkbox" ' + (expand ? "checked" : "") + " " + lock() + '> Fehlende reguläre Ausbaustufen nachkaufen</label></div><div class="toolbar">' + button("cart-balance", "Creditbestand abrufen") + " Credits: <b>" + esc(balance === null ? "Unbekannt" : fmt(balance)) + '</b> <label>Creditreserve: <input id="cart-reserve" type="number" min="0" step="1" value="' + reserve + '" ' + lock() + "></label>" + button("cart-buy", "Kaufplan bestätigen", !chosen2.length || !Number.isSafeInteger(total)) + (purchaseSummary ? '<span class="lssstat-purchase-summary" role="status">' + esc(purchaseSummary) + "</span>" : "") + '</div><div class="toolbar">' + button("cart-all", "Alle gefilterten bearbeitbaren Wachen auswählen") + button("cart-none", "Auswahl aufheben") + '<span class="lssstat-plan-summary">' + fmt(chosen2.length) + " Wachen · " + fmt(chosen2.reduce((n, r) => n + r.missingCount, 0)) + " fehlende Fahrzeuge · bis zu " + fmt(total) + " Credits (davon " + fmt(chosen2.reduce((n, r) => n + (r.extra || 0), 0)) + " Ausbau)</span></div>" + table([[""], ["Wache"], ["Leitstellenbereich"], ["Gebäudetyp"], ["Warenkorb"], ["Fehlend", true], ["Freie Plätze", true], ["Credits", true], ["Status"]], items.map((r) => '<tr><td><input data-cart-select="' + esc(r.id) + '" type="checkbox" ' + (selected.has(r.id) && purchaseReady(r) ? "checked" : "") + " " + (disabled() || !purchaseReady(r) ? "disabled" : "") + "></td><td>" + hrefB(r) + "</td><td>" + esc(r.centerName) + "</td><td>" + esc(r.categoryName) + "</td><td>" + esc(r.cart?.name ?? "—") + '</td><td class="num">' + r.missingCount + (r.items.length ? "<details><summary>Details</summary>" + r.items.map((x) => "<div>" + esc(x.name) + ": " + x.have + " / " + x.target + "</div>").join("") + "</details>" : "") + '</td><td class="num">' + esc(r.free ?? "Live-Prüfung") + '</td><td class="num">' + (r.total === null ? "—" : fmt(r.total)) + "</td><td>" + esc(r.status) + "</td></tr>").join(""), [], "", sorting) + pageCtl;
+      return nav + notice + '<div class="toolbar">' + centerFilter("cart-center", center, d.centers, filterLocked()) + filterSelect("cart-type", BUILDING_TYPE_FILTER_LABEL, type2, [["all", "Alle Gebäudetypen"], ...cats], filterLocked()) + extensionKindFilter("cart-extension", extensionKind, extensionOptions(d), type2 !== "all", filterLocked()) + filterSelect("cart-status", STATUS_FILTER_LABEL, status, [["all", "Alle anzeigen"], ["fulfilled", "Soll erfüllt"], ["missing", "Soll abweichend"], ["ignored", "Ignorieren"]], filterLocked()) + '<label class="lssstat-inline-check" for="cart-expand"><input id="cart-expand" type="checkbox" ' + (expand ? "checked" : "") + " " + lock() + '> Fehlende reguläre Ausbaustufen nachkaufen</label></div><div class="toolbar">' + button("cart-balance", "Creditbestand abrufen") + " Credits: <b>" + esc(balance === null ? "Unbekannt" : fmt(balance)) + '</b> <label>Creditreserve: <input id="cart-reserve" type="number" min="0" step="1" value="' + reserve + '" ' + lock() + "></label>" + button("cart-buy", "Kaufplan bestätigen", !chosen2.length || !Number.isSafeInteger(total)) + (purchaseSummary ? '<span class="lssstat-purchase-summary" role="status">' + esc(purchaseSummary) + "</span>" : "") + '</div><div class="toolbar">' + button("cart-all", "Alle gefilterten bearbeitbaren Wachen auswählen") + button("cart-none", "Auswahl aufheben") + '<span class="lssstat-plan-summary">' + fmt(chosen2.length) + " Wachen · " + fmt(chosen2.reduce((n, r) => n + r.missingCount, 0)) + " fehlende Fahrzeuge · bis zu " + fmt(total) + " Credits (davon " + fmt(chosen2.reduce((n, r) => n + (r.extra || 0), 0)) + " Ausbau)</span></div>" + table([[""], ["Wache"], ["Leitstellenbereich"], ["Gebäudetyp"], ["Warenkorb"], ["Fehlend", true], ["Freie Plätze", true], ["Credits", true], ["Status"]], items.map((r) => '<tr><td><input data-cart-select="' + esc(r.id) + '" type="checkbox" ' + (selected.has(r.id) && purchaseReady(r) ? "checked" : "") + " " + (disabled() || !purchaseReady(r) ? "disabled" : "") + "></td><td>" + hrefB(r) + "</td><td>" + esc(r.centerName) + "</td><td>" + esc(r.categoryName) + "</td><td>" + esc(r.cart?.name ?? "—") + '</td><td class="num">' + r.missingCount + (r.items.length ? "<details><summary>Details</summary>" + r.items.map((x) => "<div>" + esc(x.name) + ": " + x.have + " / " + x.target + "</div>").join("") + "</details>" : "") + '</td><td class="num">' + esc(r.free ?? "Live-Prüfung") + '</td><td class="num">' + (r.total === null ? "—" : fmt(r.total)) + "</td><td>" + esc(r.status) + "</td></tr>").join(""), [], "", sorting) + pageCtl;
     }
     function chosen() {
       return tableSorting(state, "purchase").rows(rows(data())).filter((r) => selected.has(r.id) && purchaseReady(r));
@@ -5041,6 +5086,7 @@
         render();
       });
       onFilter("cart-extension", (el) => {
+        if (type2 === "all" || el.value !== "all" && !extensionOptions(data()).some(([id]) => id === el.value)) return;
         extensionKind = el.value;
         clear();
         render();
@@ -5818,7 +5864,7 @@
       const pages = Math.max(1, Math.ceil(cart.length / 100));
       cartPage = Math.max(0, Math.min(cartPage, pages - 1));
       const opts = category ? c.map((e) => [e.name, e.name]) : [];
-      return '<div class="toolbar">' + centerFilter("extbuild-center", center, d.centers, filterLocked()) + filterSelect("extbuild-category", BUILDING_TYPE_FILTER_LABEL, category, [["", "Bitte auswählen"], ...categories], filterLocked()) + filterSelect("extbuild-kind", "Erweiterungstyp", kind, [["all", "Alle"], ...opts], filterLocked()) + filterSelect("extbuild-status", "Erweiterungsstatus", status, [["all", "Alle"], ["missing", "Nicht gebaut"], ["pending", "Im Bau"], ["built", "Fertiggestellt"]], filterLocked()) + "</div>" + (message ? '<div class="notice">' + esc(message) + "</div>" : "") + '<div class="toolbar lssstat-extension-purchase-bar">' + button("extbuild-balance", "Creditbestand abrufen") + " Credits: <b>" + esc(balance === null ? "Unbekannt" : fmt(balance)) + '</b> <label>Creditreserve: <input id="extbuild-reserve" type="number" min="0" step="1" value="' + reserve + '" ' + disabled() + "></label>" + button("extbuild-buy", "Bauaufträge starten", !cart.length) + (purchaseSummary ? ' <span class="lssstat-purchase-summary" role="status">' + esc(purchaseSummary) + "</span>" : "") + "</div>" + (balance !== null ? '<div class="notice">' + (canAfford(balance, total, reserve) ? "Creditbestand reicht für den geschätzten Warenkorb." : "Nicht genügend Credits einschließlich Reserve.") + "</div>" : "") + section("cart", "Warenkorb (" + fmt(count) + " Bauaufträge)") + '<div class="toolbar">' + button("extbuild-clear", "Warenkorb leeren", !cart.length) + "</div>" + table([["Gebäudetyp"], ["Erweiterung"], ["Wachen", true], ["Aufträge", true], ["Bis zu Credits", true], ["Aktion"]], groups.map((g) => "<tr><td>" + esc(d.buildingMeta[g.category]?.caption ?? g.category) + "</td><td>" + esc(g.name) + '</td><td class="num">' + fmt(g.stations) + '</td><td class="num">' + fmt(g.count) + '</td><td class="num">' + fmt(g.cost) + '</td><td><button data-extbuild-remove-group="' + esc(g.key) + '" ' + disabled() + ">Entfernen</button></td></tr>").join("")) + (cart.length ? "<details><summary>Einzelaufträge (" + fmt(cart.length) + ")</summary>" + table([["Wache"], ["Erweiterung"], ["Soll", true], ["Fehlend", true], ["Aktion"]], cart.slice(cartPage * 100, (cartPage + 1) * 100).map((x, i) => "<tr><td>" + hrefB({ id: x.buildingId, name: x.buildingName }) + "</td><td>" + esc(x.name) + '</td><td class="num">' + fmt(x.target) + '</td><td class="num">' + fmt(x.missing) + '</td><td><button data-extbuild-remove="' + (cartPage * 100 + i) + '" ' + disabled() + ">Entfernen</button></td></tr>").join("")) + '<div class="toolbar">' + button("extbuild-prev", "Zurück", cartPage === 0) + " Seite " + (cartPage + 1) + " / " + pages + " " + button("extbuild-next", "Weiter", cartPage + 1 >= pages) + "</div></details>" : "") + '<div class="notice">Geschätzte Gesamtkosten: <b>bis zu ' + fmt(total) + " Credits</b></div></details>" + section("extensions", "Erweiterungen auswählen") + (!category ? "<p>Bitte zuerst einen Gebäudetyp auswählen.</p>" : table([["Erweiterung"], ["Credits je Auftrag", true], ["Zielbestand"]], c.map((e) => {
+      return '<div class="toolbar">' + centerFilter("extbuild-center", center, d.centers, filterLocked()) + filterSelect("extbuild-category", BUILDING_TYPE_FILTER_LABEL, category, [["", "Bitte auswählen"], ...categories], filterLocked()) + extensionKindFilter("extbuild-kind", kind, opts, Boolean(category), filterLocked()) + filterSelect("extbuild-status", "Erweiterungsstatus", status, [["all", "Alle"], ["missing", "Nicht gebaut"], ["pending", "Im Bau"], ["built", "Fertiggestellt"]], filterLocked()) + "</div>" + (message ? '<div class="notice">' + esc(message) + "</div>" : "") + '<div class="toolbar lssstat-extension-purchase-bar">' + button("extbuild-balance", "Creditbestand abrufen") + " Credits: <b>" + esc(balance === null ? "Unbekannt" : fmt(balance)) + '</b> <label>Creditreserve: <input id="extbuild-reserve" type="number" min="0" step="1" value="' + reserve + '" ' + disabled() + "></label>" + button("extbuild-buy", "Bauaufträge starten", !cart.length) + (purchaseSummary ? ' <span class="lssstat-purchase-summary" role="status">' + esc(purchaseSummary) + "</span>" : "") + "</div>" + (balance !== null ? '<div class="notice">' + (canAfford(balance, total, reserve) ? "Creditbestand reicht für den geschätzten Warenkorb." : "Nicht genügend Credits einschließlich Reserve.") + "</div>" : "") + section("cart", "Warenkorb (" + fmt(count) + " Bauaufträge)") + '<div class="toolbar">' + button("extbuild-clear", "Warenkorb leeren", !cart.length) + "</div>" + table([["Gebäudetyp"], ["Erweiterung"], ["Wachen", true], ["Aufträge", true], ["Bis zu Credits", true], ["Aktion"]], groups.map((g) => "<tr><td>" + esc(d.buildingMeta[g.category]?.caption ?? g.category) + "</td><td>" + esc(g.name) + '</td><td class="num">' + fmt(g.stations) + '</td><td class="num">' + fmt(g.count) + '</td><td class="num">' + fmt(g.cost) + '</td><td><button data-extbuild-remove-group="' + esc(g.key) + '" ' + disabled() + ">Entfernen</button></td></tr>").join("")) + (cart.length ? "<details><summary>Einzelaufträge (" + fmt(cart.length) + ")</summary>" + table([["Wache"], ["Erweiterung"], ["Soll", true], ["Fehlend", true], ["Aktion"]], cart.slice(cartPage * 100, (cartPage + 1) * 100).map((x, i) => "<tr><td>" + hrefB({ id: x.buildingId, name: x.buildingName }) + "</td><td>" + esc(x.name) + '</td><td class="num">' + fmt(x.target) + '</td><td class="num">' + fmt(x.missing) + '</td><td><button data-extbuild-remove="' + (cartPage * 100 + i) + '" ' + disabled() + ">Entfernen</button></td></tr>").join("")) + '<div class="toolbar">' + button("extbuild-prev", "Zurück", cartPage === 0) + " Seite " + (cartPage + 1) + " / " + pages + " " + button("extbuild-next", "Weiter", cartPage + 1 >= pages) + "</div></details>" : "") + '<div class="notice">Geschätzte Gesamtkosten: <b>bis zu ' + fmt(total) + " Credits</b></div></details>" + section("extensions", "Erweiterungen auswählen") + (!category ? "<p>Bitte zuerst einen Gebäudetyp auswählen.</p>" : table([["Erweiterung"], ["Credits je Auftrag", true], ["Zielbestand"]], c.map((e) => {
         const price = e.costMax === null ? "Unbekannt" : e.costMin === e.costMax ? fmt(e.costMax) : fmt(e.costMin) + " – " + fmt(e.costMax);
         const value = targets.get(e.name) ?? 0, off = locked() || e.costMax === null ? "disabled" : "";
         const control = e.limit === 1 ? '<input data-extbuild-target="' + esc(e.name) + '" type="checkbox" ' + (value ? "checked " : "") + off + ">" : '<select data-extbuild-target="' + esc(e.name) + '" ' + off + ">" + Array.from({ length: e.limit + 1 }, (_, i) => '<option value="' + i + '" ' + (i === value ? "selected" : "") + ">" + i + "</option>").join("") + "</select>";
@@ -5956,6 +6002,7 @@
         reset();
       });
       onFilter("extbuild-kind", (el) => {
+        if (!category || el.value !== "all" && !catalog().some((e) => e.name === el.value)) return;
         kind = el.value;
         reset();
       });
@@ -8766,6 +8813,7 @@ ${p.ready.length ? "" : "disabled"}
         });
       }
       content.innerHTML = html;
+      fitToolbarSelects(content);
       actionLogs.restore(content);
       bind();
       decorateStatusViews();
@@ -9112,6 +9160,23 @@ ${p.ready.length ? "" : "disabled"}
    padding:10px 17px!important;
    background:var(--panel)!important;
    border-bottom:1px solid var(--line)!important;
+ }
+
+ /* Geschlossene Filterbreite folgt dem ausgewählten Eintrag, nicht dem längsten Menüpunkt. */
+ #lssstat-root .toolbar label {
+   min-width:0!important;
+   max-width:100%!important;
+ }
+ #lssstat-root .toolbar select:not([multiple]) {
+   field-sizing:content!important;
+   width:auto!important;
+   min-width:4.5rem!important;
+   max-width:min(100%,30rem)!important;
+   text-overflow:ellipsis!important;
+ }
+ #lssstat-root .toolbar select:disabled {
+   opacity:.55!important;
+   cursor:default!important;
  }
 
  /* Zentraler Fortschritt für bestätigte Massenaktionen */

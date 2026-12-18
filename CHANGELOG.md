@@ -1,3 +1,9 @@
+## [3.5.0-dev.3] – 2026-12-18
+
+### Verbessert
+- Fahrzeugkauf: Erweiterungstyp erst nach Auswahl eines konkreten Gebäudetyps auswählbar; gemeinsame Filterkomponente mit dem Erweiterungsbau. Nur fertiggestellte Erweiterungen der gewählten Kategorie werden angeboten.
+- Dropdowns in den Filterleisten beider Dashboard-Editionen passen sich der aktuell gewählten Beschriftung an, nicht dem längsten verfügbaren Eintrag. Native Auswahlmenüs bleiben erhalten.
+
 ## [3.5.0-dev.2] – 2026-12-18
 
 ### Verbessert (Verwaltungs-Dashboard)

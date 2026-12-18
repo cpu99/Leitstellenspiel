@@ -37,25 +37,39 @@ test('Fahrzeugkauf filtert Wachen nach fertiggestellten Erweiterungen und besteh
     function checked(){return [...html.matchAll(/data-cart-select="(\d+)" type="checkbox" checked/g)].map(m=>m[1]).sort();}
     html=view.purchaseView();view.bindPurchase(root);
     assert.deepEqual(visible,['1','2','3','4','5','6','7','8']);
-    // Same extension appears in two categories and multiple catalog slots, one option only.
-    assert.equal((html.match(/<option value="Werkfeuerwehr"/g)||[]).length,1);
-    assert.match(html,/<option value="Zelle"/);
-    assert.doesNotMatch(html,/<option value="(?:Wasserrettung|Flughafen)"/);
-    assert.doesNotMatch(html,/cart-extension-status/);
+    // Alle Gebäudetypen bleibt für ungefilterte Käufe möglich; Erweiterungen erst nach Typwahl.
+    assert.match(html,/<select id="cart-extension" disabled>/);
+    assert.match(html,/Gebäudetyp wählen/);
+    assert.doesNotMatch(html,/<option value="(?:Werkfeuerwehr|Zelle)"/);
     click('cart-all');assert.equal(checked().length,8);
     state.page=3;change('cart-extension','Werkfeuerwehr');
-    assert.equal(state.page,0);assert.deepEqual(visible,['1','2','7','8']);assert.deepEqual(checked(),[]);
-    click('cart-all');assert.deepEqual(checked(),['1','2','7','8']);
-    change('cart-center','100');assert.deepEqual(visible,['1','2','8']);assert.deepEqual(checked(),[]);
-    // One finished slot suffices, even if additional slots are possible.
+    assert.equal(state.page,3);assert.equal(checked().length,8); // auch manipuliertes Change-Event wird ignoriert
+    change('cart-type','0');
+    assert.equal(state.page,0);assert.deepEqual(visible,['1','2','3','4','5','7']);assert.deepEqual(checked(),[]);
+    assert.doesNotMatch(html,/<select id="cart-extension" disabled>/);
+    // Doppelte Katalogeinträge bleiben eine Option; nur gebaute Erweiterungen dieser Kategorie.
+    assert.equal((html.match(/<option value="Werkfeuerwehr"/g)||[]).length,1);
+    assert.doesNotMatch(html,/<option value="(?:Zelle|Wasserrettung|Flughafen)"/);
+    assert.doesNotMatch(html,/cart-extension-status/);
+    click('cart-all');assert.equal(checked().length,6);
+    state.page=3;change('cart-extension','Werkfeuerwehr');
+    assert.equal(state.page,0);assert.deepEqual(visible,['1','2','7']);assert.deepEqual(checked(),[]);
+    click('cart-all');assert.deepEqual(checked(),['1','2','7']);
+    change('cart-center','100');assert.deepEqual(visible,['1','2']);assert.deepEqual(checked(),[]);
+    // Ein fertiggestellter Slot genügt; inaktive Erweiterungen zählen ebenfalls.
     state.search='Feuer B';html=view.purchaseView();assert.deepEqual(visible,['2']);
-    state.search='';change('cart-extension','all');assert.deepEqual(visible,['1','2','3','4','5','6','8']);
-    change('cart-extension','Werkfeuerwehr');assert.deepEqual(visible,['1','2','8']);
+    state.search='';change('cart-extension','all');assert.deepEqual(visible,['1','2','3','4','5']);
+    change('cart-extension','Werkfeuerwehr');assert.deepEqual(visible,['1','2']);
+    change('cart-type','18');assert.deepEqual(visible,['8']);
+    assert.match(html,/<option value="Werkfeuerwehr" /);
+    assert.match(html,/<option value="all" selected>Alle<\/option>/);
     change('cart-type','6');assert.deepEqual(visible,['6']);
     assert.doesNotMatch(html,/<option value="Werkfeuerwehr"/);assert.match(html,/<option value="Zelle"/);
     change('cart-extension','Zelle');assert.deepEqual(visible,['6']);
     change('cart-status','fulfilled');assert.deepEqual(visible,[]);
     change('cart-status','all');assert.deepEqual(visible,['6']);
+    change('cart-type','all');assert.deepEqual(visible,['1','2','3','4','5','6','8']);
+    assert.match(html,/<select id="cart-extension" disabled>/);
     // Refresh clears potentially stale extension selections.
     state.data=compile(buildings,[],bm,vm);html=view.purchaseView();assert.deepEqual(visible,['1','2','3','4','5','6','7','8']);
 });

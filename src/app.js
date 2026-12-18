@@ -7,7 +7,7 @@ import { renderOverview, renderStatisticsList } from './ui/views/statistics.js';
 import { createShell } from './ui/shell.js';
 import { createLogState, renderActionLog } from './ui/action-log.js';
 import { createPagination } from './ui/tables.js';
-import { createSearchFilter } from './ui/filters.js';
+import { createSearchFilter, fitToolbarSelects } from './ui/filters.js';
 import { createCharts } from './ui/charts.js';
 
 import { fmt, esc } from './core/utils.js';
@@ -383,6 +383,7 @@ export function startApp(options) {
         }
 
         content.innerHTML = html;
+        fitToolbarSelects(content);
         actionLogs.restore(content);
         bind();
         decorateStatusViews();

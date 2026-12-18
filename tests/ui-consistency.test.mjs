@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { BUILDING_TYPE_FILTER_LABEL, STATUS_FILTER_LABEL, filterSelect, filterInteractionLocked } from '../src/ui/filters.js';
+import { BUILDING_TYPE_FILTER_LABEL, STATUS_FILTER_LABEL, filterSelect, extensionKindFilter, fitToolbarSelects, filterInteractionLocked } from '../src/ui/filters.js';
 import { sortingDefinition } from '../src/ui/sort-definitions.js';
 import { createExtensionBuildViews } from '../src/ui/views/extension-build.js';
 import { createPersonnelViews } from '../src/ui/views/personnel.js';
@@ -58,7 +58,7 @@ test('UI: reine Filter bleiben bei notwendigem Datenreload bedienbar, nicht wäh
     }
     assert.equal(filterInteractionLocked({},manager,true),true);
     assert.equal(filterInteractionLocked({},{singleBusy:true}),true);
-    for(const [file,markers] of [['expansion',['exp-center','exp-type','exp-status']],['purchase',['cart-center','cart-type','cart-status']],['extension-build',['extbuild-center','extbuild-category','extbuild-kind','extbuild-status']]]){
+    for(const [file,markers] of [['expansion',['exp-center','exp-type','exp-status']],['purchase',['cart-center','cart-type','cart-extension','cart-status']],['extension-build',['extbuild-center','extbuild-category','extbuild-kind','extbuild-status']]]){
         const s=source('ui/views/'+file+'.js');
         for(const id of markers){
             const markup=s.split('\n').find(l=>l.includes("'"+id+"'")&&l.includes('filterLocked()')&&!l.includes('on('));
@@ -139,4 +139,42 @@ test('UI: gemeinsame Werbeauswahl mit Premiumstandard, manueller Alternative und
         f.button.onclick();
         assert.deepEqual(f.calls[1],{action:'phase',ids:['1'],phase:1});
     }
+});
+
+
+test('UI: gemeinsamer Erweiterungsfilter setzt konkrete Kategorie und verfügbare Optionen voraus',()=>{
+    const opts=[['Zelle','Zelle']];
+    const locked=extensionKindFilter('extension','all',opts,false);
+    assert.match(locked,/<select id="extension" disabled>/);
+    assert.match(locked,/Gebäudetyp wählen/);
+    assert.doesNotMatch(locked,/Zelle/);
+    assert.match(extensionKindFilter('extension','all',[],true),/<select id="extension" disabled>/);
+    assert.match(extensionKindFilter('extension','all',[],true),/Keine Erweiterungen/);
+    const ready=extensionKindFilter('extension','Zelle',opts,true);
+    assert.doesNotMatch(ready,/disabled/);
+    assert.match(ready,/<option value="Zelle" selected>/);
+    assert.match(extensionKindFilter('extension','all',opts,true,true),/disabled/);
+    for(const file of ['purchase','extension-build'])assert.match(source('ui/views/'+file+'.js'),/extensionKindFilter\(/);
+});
+
+test('UI: Filterbreite folgt Auswahl in nativen und älteren Browsern',t=>{
+    const previous=globalThis.CSS;
+    t.after(()=>{if(previous===undefined)delete globalThis.CSS;else globalThis.CSS=previous;});
+    for(const modern of [true,false]){
+        globalThis.CSS={supports:(property,value)=>property==='field-sizing'&&value==='content'&&modern};
+        const widths=[],measured=[],listeners={},probes=[];
+        const options=['Alle','Eine sehr lange Erweiterung'].map(label=>({label,cloneNode:()=>({label})}));
+        const select={options,selectedIndex:0,size:0,style:{setProperty:(name,value)=>{if(name==='width')widths.push(value);}},
+            addEventListener:(name,fn)=>listeners[name]=fn,parentElement:{append:probe=>probes.push(probe)},
+            cloneNode:()=>({style:{setProperty:()=>{}},removeAttribute:()=>{},append(option){this.only=option;},
+                getBoundingClientRect(){measured.push(this.only.label);return {width:this.only.label.length*8+32};},remove(){probes.pop();}})};
+        const root={querySelectorAll:selector=>{assert.equal(selector,'.toolbar select:not([multiple])');return [select];}};
+        fitToolbarSelects(root);
+        assert.equal(select.title,'Alle');
+        select.selectedIndex=1;listeners.change();assert.equal(select.title,'Eine sehr lange Erweiterung');
+        assert.deepEqual(widths,modern?[]:['64px',String(options[1].label.length*8+32)+'px']);
+        assert.deepEqual(measured,modern?[]:options.map(o=>o.label));assert.equal(probes.length,0);
+    }
+    assert.match(source('ui/styles.css'),/\.toolbar select:not\(\[multiple\]\)\s*\{[^}]*field-sizing:content[^}]*max-width:min\(100%,30rem\)/s);
+    assert.match(source('app.js'),/content\.innerHTML = html;\s*fitToolbarSelects\(content\);/);
 });
