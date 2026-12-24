@@ -1,4 +1,5 @@
 // Rein lesender Soll-Ist-Vergleich. Keine Netzwerk- oder Schreibzugriffe.
+import { additionalTrainings, hasAdditionalTrainings } from './personnel-custom.js';
 import { verificationEntry } from './personnel-verification.js';
 const integer = value => Number.isSafeInteger(value) && value >= 0;
 
@@ -87,8 +88,10 @@ export function assignmentRow(v, station, meta, pref = {}) {
     if (reasons.length) return { ...row, target: missingCount && reasons.length === 1 ? (override === null ? desired : Math.min(desired, override)) : null, reason: reasons.join(' · ') };
     // Der individuelle Override ist eine Kapazitätsgrenze; eigene Sollwerte gelten je Typ.
     const target = override === null ? desired : Math.min(desired, override);
+    try { additionalTrainings(pref.additionalTrainings,target); }
+    catch(e) { return {...row,target,reason:e.message}; }
     return { ...row, target, status: v.assignedPersonnel < target ? 'under' :
-        v.assignedPersonnel > target ? 'over' : 'equal' };
+        v.assignedPersonnel > target ? 'over' : hasAdditionalTrainings(pref) ? 'qualification' : 'equal' };
 }
 
 // Filter enthält auch vorhandene Fahrzeuge mit unklaren Metadaten.
@@ -115,7 +118,7 @@ export function assignmentRows(data, prefs, { center = 'all', type = 'all', sear
             String(x ?? '').toLocaleLowerCase('de').includes(q))) continue;
         const verified = verificationEntry(v, station, verificationCache, now);
         const effective = verified ? {...v, assignedPersonnel: verified.count} : v;
-        let row = assignmentRow(effective, station, data.vehicleMeta[v.typeId], skippable(v) ? {...prefs[v.typeId], ignored:true} : prefs[v.typeId]);
+        let row = assignmentRow(effective, station, data.vehicleMeta[v.typeId], skippable(v) && !hasAdditionalTrainings(prefs[v.typeId]) ? {...prefs[v.typeId], ignored:true} : prefs[v.typeId]);
         if (row) {
             row = {...row, apiCount: v.assignedPersonnel, verified};
             if (verified?.warning && row.status !== 'ignored') row.reason = verified.warning;
@@ -132,5 +135,5 @@ export function verificationCandidate(row, {force=false, planning=false}={}) {
     if (row.status==='ignored' || !row.station) return false;
     if (force) return true;
     if (!planning) return row.verified?.source!=='vehicle' || row.verified?.ambiguous===true;
-    return ['under','over','unknown'].includes(row.status);
+    return ['under','over','unknown','qualification'].includes(row.status);
 }

@@ -1,18 +1,16 @@
 // ==UserScript==
-// @name         LSS Statistik-Dashboard
+// @name         LSS Statistik-Dashboard (Entwicklung, nur lesend)
 // @license      MIT
-// @version      3.5.0
+// @version      3.6.0-dev.1
 // @author       cpu99 x ChatGPT
 // @icon         https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/assets/branding/cpu99_icon_64.png
 // @description  Nur lesende Gebäude- und Fahrzeugstatistiken, Erweiterungsübersicht, Filter, Diagramme und CSV-Export
-// @namespace    local.lss.statistics.readonly
+// @namespace    local.lss.dashboard.statistics.dev
 // @match        https://www.leitstellenspiel.de/
 // @match        https://leitstellenspiel.de/
 // @grant        GM_xmlhttpRequest
 // @connect      api.lss-manager.de
 // @run-at       document-idle
-// @updateURL    https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Statistik-Dashboard.user.js
-// @downloadURL  https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Statistik-Dashboard.user.js
 // ==/UserScript==
 
 /*
@@ -560,7 +558,8 @@
             under: "Unter Soll",
             over: "Über Soll",
             ignored: "Ignoriert",
-            unknown: "Daten unklar"
+            unknown: "Daten unklar",
+            qualification: "Ausbildung prüfen"
           })[r.status]
         }, "Wache", "asc", (r) => [r.v.name, r.v.id]);
       case "trailers":
@@ -4603,6 +4602,26 @@ ${p.ready.length ? "" : "disabled"}
 #lssstat-root .lssstat-inline-check input[type="checkbox"] { padding:0 !important; flex:none; }
 #lssstat-root .lssstat-plan-summary { margin-left:auto; font-weight:600; overflow-wrap:anywhere; min-width:0; }
 #lssstat-root .lssstat-purchase-summary { min-width:0; overflow-wrap:anywhere; }
+
+/* Eigene Ausbildungsquoten: kompakte Zusammenfassung, nur ein offener Editor. */
+#lssstat-root #lssstat-assignment-settings .personnel-defaults-table { max-width: 1180px !important; }
+#lssstat-root #lssstat-assignment-settings .assignment-training-summary,
+#lssstat-root #lssstat-assignment-settings .assignment-training-editor { white-space: normal !important; }
+#lssstat-root #lssstat-assignment-settings .assignment-training-line {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    align-items: center !important;
+    gap: 5px !important;
+    margin: 4px 0 !important;
+}
+#lssstat-root #lssstat-assignment-settings .assignment-training-line input[type=number] {
+    width: 68px !important;
+}
+#lssstat-root #lssstat-assignment-settings .assignment-training-line select {
+    max-width: 100% !important;
+    min-width: 0 !important;
+    width: 100% !important;
+}
 `;
 
   // src/entries/statistics.js

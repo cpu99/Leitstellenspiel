@@ -1,3 +1,12 @@
+## [3.6.0-dev.1] – 2026-12-24
+
+### Neu (Verwaltungs-Dashboard, Entwicklung)
+- Personalzuweisung: eigene Ausbildungs-Mindestquoten je Fahrzeugtyp, auch für Fahrzeuge ohne offizielle Ausbildungsanforderungen. Mehrere Ausbildungen mit individueller Anzahl können dauerhaft gespeichert werden.
+- Eigene Quoten sind vom globalen Überspringen ungeschulter Fahrzeugtypen und vom Schnellmodus für voll besetzte Fahrzeuge ausgenommen. Explizit ignorierte Fahrzeugtypen bleiben ignoriert.
+- Offizielle Ausbildungsanforderungen einschließlich gekoppelter Anhänger bleiben verbindlich. Gleiche Ausbildung: höhere Mindestquote; verschiedene Mindestquoten werden getrennt besetzt. Offizielle Pflichtplätze werden vor zusätzlichen Quoten berücksichtigt.
+- Besatzungsgrenzen und individuelle Fahrzeugkapazitäten werden geprüft. Unpassende bestehende Vollbesatzung wird gemeldet; keine automatische Umbesetzung. Der optionale Abbau von Überbesetzung schützt auch eigene Quoten.
+- Auswahl anhand technischer Schlüssel aus dem Metadatenkatalog; Anzeigenamen werden nur bei eindeutiger Zuordnung übernommen. Regressionstests für Planung, Einstellungsspeicherung und Bedienung ergänzt.
+
 ## [3.5.0] – 2026-12-18
 
 ### Neu (Verwaltungs-Dashboard)

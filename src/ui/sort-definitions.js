@@ -54,7 +54,7 @@ export function sortingDefinition(id, data) {
             'Fahrzeug': r => r.v.name, 'Fahrzeugtyp': r => r.v.type, 'Wache': r => r.station?.name,
             'Ist': r => r.v.assignedPersonnel, 'Soll': r => r.target,
             'Status': r => ({equal:'Soll-Anzahl erfüllt',under:'Unter Soll',over:'Über Soll',
-                ignored:'Ignoriert',unknown:'Daten unklar'})[r.status]
+                ignored:'Ignoriert',unknown:'Daten unklar',qualification:'Ausbildung prüfen'})[r.status]
         }, 'Wache', 'asc', r => [r.v.name, r.v.id]);
         case 'trailers': return named({ 'Anhänger': r => r.v.name, 'Wache': r => r.station?.name,
             'Ist-Zuweisung': r => r.v.assignment.random === null ? null : r.v.assignment.random ? 'Zufällig' :

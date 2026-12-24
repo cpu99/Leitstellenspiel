@@ -1,6 +1,6 @@
 // Deterministic standalone build: share the existing dashboard modules, no runtime dependency.
 import { readFile,writeFile } from 'node:fs/promises';
-const names=['verification','assignment','planning','execution'];
+const names=['verification','custom','assignment','planning','execution'];
 const template=await readFile('src/wachenansicht/main.user.js','utf8');
 const parts=[];
 for(const name of names){
