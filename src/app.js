@@ -108,7 +108,7 @@ export function startApp(options) {
     const scrollToTop = () => { $('#lssstat-content').scrollTop = 0; };
     const personnelManager = management?.createPersonnelManager({ state, dataStore, actionManager, render, progress, scrollToTop });
     const { personnelView, bindPersonnel } = management?.createPersonnelViews({ state, actionManager, personnelManager, pageRows, render }) ?? {};
-    const { personnelAssignmentView, bindPersonnelAssignment } = management?.createPersonnelAssignmentViews({ state, pageRows, render }) ?? {};
+    const { personnelAssignmentView, bindPersonnelAssignment } = management?.createPersonnelAssignmentViews({ state, pageRows, render, dataRevision:()=>dataStore.revision }) ?? {};
     const { purchaseView, bindPurchase } = management?.createPurchaseViews?.({ state, dataStore, actionManager, pageRows, render }) ?? {};
     const { expansionView, bindExpansion } = management?.createExpansionViews?.({ state, dataStore, actionManager, pageRows, render }) ?? {};
     const { extensionBuildView, bindExtensionBuild } = management?.createExtensionBuildViews?.({ state, dataStore, actionManager, pageRows, render }) ?? {};

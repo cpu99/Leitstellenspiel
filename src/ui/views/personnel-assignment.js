@@ -2,61 +2,190 @@ import { centerFilter } from '../filters.js';
 import { tableSorting } from '../sort-definitions.js';
 import { fmt, esc } from '../../core/utils.js';
 import { table, hrefB, personnelSelect } from '../tables.js';
-import { assignmentTypes, assignmentFilterTypes, assignmentRows, assignmentTarget, verificationCandidate } from '../../modules/personnel-assignment.js';
-import { loadVerificationCache, saveVerificationCache, verificationSignature, verificationPause, verifyBuilding, cacheBuildingBindings } from '../../modules/personnel-verification.js';
+import { assignmentTypes, assignmentFilterTypes, assignmentRows, assignmentTarget, verificationCandidate, localTrainingSkips } from '../../modules/personnel-assignment.js';
+import { VERIFICATION_TTL, loadVerificationCache, saveVerificationCache, verificationSignature, verificationPause, verifyBuilding, cacheBuildingBindings } from '../../modules/personnel-verification.js';
+import { additionalTrainings, hasAdditionalTrainings, trainingOptionsForType, trainingLabel, customTrainingError } from '../../modules/personnel-custom.js';
+import { createSchoolingLoader } from '../../modules/personnel-schooling-api.js';
 import { planBuilding } from '../../modules/personnel-planning.js';
 import { executable, sameApprovedPlan, vehicleExecutionIO, executeVehiclePlan, executionFailureScope, directBuildingTargets, planActionCount } from '../../modules/personnel-execution.js';
 import { loadAssignmentPreferences, saveAssignmentPreferences } from '../../core/storage.js';
 
 const labels = { equal: 'Soll-Anzahl erfüllt', under: 'Unter Soll', over: 'Über Soll',
-    ignored: 'Ignoriert', unknown: 'Daten unklar' };
+    ignored: 'Ignoriert', unknown: 'Daten unklar', qualification: 'Ausbildung prüfen' };
 const policies = [['strict','Nur Personal ohne Ausbildung'], ['prefer','Ohne Ausbildung bevorzugen'], ['any','Beliebiges Personal']];
 
-export function createPersonnelAssignmentViews({ state, pageRows, render }) {
+export function createPersonnelAssignmentViews({ state, pageRows, render, dataRevision=()=>0, fetchSchoolings }) {
     let saved = loadAssignmentPreferences();
     let draft = structuredClone(saved);
-    let cache = loadVerificationCache(), checking = false, cancelCheck = false;
+    let cache = loadVerificationCache(), cacheVersion=0, checking = false, cancelCheck = false;
     let checkMessage = '';
     let preview = null, previewPage = 0, advancedOpen = false;
     const canExecute = r => executable(r, saved.allowPartial);
     const skipBlocked = () => saved.skipBlocked !== false;
     let executing = false, activeVehicle = '', executionMessage = '', executionProgress = null;
-    let settingsOpen = false, center = 'all', type = 'all', status = 'needs', message = '';
+    let settingsOpen = false, editingTraining = null, center = 'all', type = 'all', status = 'needs', message = '';
     const busy = () => state.loading || state.writing;
     const readPref = id => draft.types[id] ?? {};
     const display = n => n == null ? '—' : fmt(n);
     const update = (id, patch) => { draft.types[id] = { ...readPref(id), ...patch }; };
-    function settings(types) {
+    const schoolingLoader=createSchoolingLoader({fetchSchoolings});
+    let catalog=null, catalogStatus='idle', catalogPromise=null, catalogMessage='', activeRoot=null;
+    let inventory=null;
+    function indexes() {
+        const d=state.data, revision=dataRevision();
+        if(!inventory||inventory.data!==d||inventory.revision!==revision||inventory.size!==d.compactVehicles.length)
+            inventory={data:d,revision,size:d.compactVehicles.length,options:new Map(),catalog:null};
+        return inventory;
+    }
+    function trainingSkips() {
+        const index=indexes();
+        return index.skippable??=localTrainingSkips(index.data);
+    }
+    function settingTypes() {
+        const index=indexes();
+        if(!index.types){
+            index.types=assignmentTypes(index.data,trainingSkips());
+            index.typeById=new Map(index.types.map(t=>[String(t.id),t]));
+        }
+        return index.types;
+    }
+    function filterTypesForInventory() {
+        const index=indexes();
+        return index.filters??=assignmentFilterTypes(index.data);
+    }
+    function typeOptions(id) {
+        if(!catalog)return null;
+        const index=indexes();
+        if(index.catalog!==catalog){index.catalog=catalog;index.options.clear();}
+        id=String(id);
+        if(!index.options.has(id))index.options.set(id,trainingOptionsForType(index.data,id,catalog));
+        return index.options.get(id);
+    }
+    function scopedRows() {
+        return assignmentRows(state.data,saved.types,{center,type,search:state.search,verificationCache:cache,
+            skipUntrained:saved.skipUntrained,trainingSkips:saved.skipUntrained?trainingSkips():null});
+    }
+    // Nur Anzeige zwischenspeichern, nie den ausführbaren Plan. Invalidierung
+    // bei Bestandsrevision, Sollwerten, Filtern, verifizierter Änderung und TTL.
+    let displayed=null;
+    function displaySnapshot() {
+        const index=indexes(), now=Date.now();
+        const scope=JSON.stringify([center,type,state.search]);
+        if(displayed&&displayed.index===index&&displayed.saved===saved&&displayed.scope===scope&&
+            displayed.cacheVersion===cacheVersion&&now>=displayed.at&&now<displayed.expires)return displayed;
+        const rows=scopedRows();
+        const counts=Object.fromEntries(Object.keys(labels).map(k=>[k,0]));
+        const diagnostics=new Map();
+        let checked=0,differences=0,expires=Infinity;
+        for(const r of rows){
+            counts[r.status]++;
+            if(r.verified){
+                expires=Math.min(expires,r.verified.at+VERIFICATION_TTL);
+                if(r.status!=='ignored'&&!r.verified.ambiguous){checked++;if(r.apiCount!==r.verified.count)differences++;}
+            }
+            if(r.status==='unknown'){
+                const key=`${r.v.type} (Typ ${r.v.typeId}): ${r.reason}`;
+                diagnostics.set(key,(diagnostics.get(key)??0)+1);
+            }
+        }
+        displayed={index,saved,scope,cacheVersion,at:now,expires,rows,counts,checked,differences,
+            diagnosticRows:[...diagnostics].sort((a,b)=>b[1]-a[1]),sortKey:null,sorted:null};
+        return displayed;
+    }
+    function requiredCatalog() {
+        return Object.values(saved.types).some(p=>!p.ignored&&hasAdditionalTrainings(p));
+    }
+    function ensureCatalog(retry=false) {
+        if(catalogPromise)return catalogPromise;
+        if(catalogStatus==='ready'&&schoolingLoader.isCurrent())return Promise.resolve(catalog);
+        if(catalogStatus==='error'&&!retry)return Promise.resolve(null);
+        catalogStatus='loading';catalog=null;
+        catalogPromise=schoolingLoader.load().then(value=>{
+            catalog=value;catalogStatus='ready';catalogMessage='';return value;
+        }).catch(e=>{
+            catalog=null;catalogStatus='error';catalogMessage=e.message;return null;
+        }).finally(()=>{
+            catalogPromise=null;
+            // Die neue Liste betrifft ausschließlich die Einstellungen.
+            if(settingsOpen)refreshSettings();
+        });
+        return catalogPromise;
+    }
+    const planOptions=d=>({validateAdditionalTraining:(r,extra)=>customTrainingError(r.station,d.buildingMeta,catalog,extra)});
+    function trainingEditor(t,p) {
+        const open = editingTraining === String(t.id);
+        const rules = Array.isArray(p.additionalTrainings) ? p.additionalTrainings : [];
+        const malformed = hasAdditionalTrainings(p) && (!Array.isArray(p.additionalTrainings) ||
+            rules.some(r=>!r || typeof r.key!=='string'));
+        const options=(open||rules.length)?typeOptions(t.id):null;
+        const byKey=new Map((options??[]).map(x=>[x.key,x]));
+        const labelFor = key => byKey.get(key)?.label??trainingLabel(catalog,key)??(catalog?'Unbekannter Lehrgang ('+key+')':'Gespeicherte Ausbildung');
+        const unavailable = key => catalogStatus==='ready' && !byKey.has(key);
+        const disabled = busy() || p.ignored;
+        const summary = malformed?'Ungültige Vorgaben':rules.length?rules.map(r=>`${esc(r.min)}× ${esc(labelFor(r.key))}${unavailable(r.key)?' (nicht verfügbar)':''}`).join(', '):'Keine';
+        if (!open) return `<div class="assignment-training-summary">${summary} <button type="button" data-assignment-training-edit="${esc(t.id)}" ${disabled?'disabled':''}>${rules.length?'Bearbeiten':'+ Ausbildung'}</button></div>`;
+        const chosen=new Set(rules.map(r=>r?.key));
+        const available = (options??[]).filter(x=>!chosen.has(x.key));
+        const disabledAttr = disabled?'disabled':'';
+        const placeholder = catalogStatus==='loading'?'Lehrgänge werden geladen …':catalogStatus!=='ready'?'Lehrgangskatalog nicht verfügbar':options===null?'Schulzuordnung unklar':!available.length?'Keine weiteren passenden Lehrgänge':'Ausbildung hinzufügen …';
+        return `<div class="assignment-training-editor">
+            ${malformed?`<div class="muted">Ungültige Vorgaben. <button type="button" data-assignment-training-reset="${esc(t.id)}" ${disabledAttr}>Zurücksetzen</button></div>`:rules.map((r,i)=>`<div class="assignment-training-line">
+                <label title="${esc(r.key)}">${esc(labelFor(r.key))}${unavailable(r.key)?' (nicht verfügbar)':''}</label>
+                <input type="number" min="1" max="${t.max}" step="1" aria-label="Mindestanzahl ${esc(labelFor(r.key))}" value="${esc(r.min??'')}" data-assignment-training-count="${esc(t.id)}" data-index="${i}" ${disabledAttr}>
+                <button type="button" data-assignment-training-remove="${esc(t.id)}" data-index="${i}" aria-label="${esc(labelFor(r.key))} entfernen" ${disabledAttr}>×</button></div>`).join('')}
+            <div class="assignment-training-line"><select data-assignment-training-add="${esc(t.id)}" aria-label="Zusätzliche Ausbildung für ${esc(t.name)}" ${disabled||malformed||!available.length?'disabled':''}><option value="">${esc(placeholder)}</option>
+                ${available.map(x=>`<option value="${esc(x.key)}">${esc(x.display)}</option>`).join('')}</select>
+                <button type="button" data-assignment-training-edit="${esc(t.id)}">Fertig</button></div>
+        </div>`;
+    }
+    function settingsRow(t) {
+        const p=readPref(t.id);
+        const global=draft.skipUntrained&&t.globalSkip&&!hasAdditionalTrainings(p);
+        return `<td>${esc(t.name)}${global?'<div class="muted">Global ignoriert</div>':''}</td><td><input type="checkbox" role="switch" class="assignment-switch"
+            aria-label="${esc(t.name)} ignorieren" data-assignment-ignore="${esc(t.id)}" ${p.ignored||global?'checked':''} ${busy()||global?'disabled':''}></td>
+            <td class="num">${fmt(t.min)}</td><td class="num">${fmt(t.max)}</td>
+            <td><input type="number" min="${t.min}" max="${t.max}" step="1" placeholder="${t.max}"
+            aria-label="Soll für ${esc(t.name)}" data-assignment-target="${esc(t.id)}" value="${esc(t.min===t.max?t.max:p.target??'')}"
+            ${global||p.ignored||busy()||t.min===t.max?'disabled':''}></td><td>${trainingEditor(t,p)}</td>`;
+    }
+    function settingsContent() {
         const options = [
-            ['skipUntrained','Fahrzeuge ohne Ausbildungsanforderungen überspringen','Eigene Sollwerte bleiben erhalten. Mögliche Ausbildungsanhänger derselben Wache werden berücksichtigt; die tatsächliche Kopplung wird bei der Planung geprüft.'],
-            ['skipFull','Schnellmodus: laut API/Cache volle Fahrzeuge überspringen','Kann falsch als voll gemeldete Fahrzeuge übersehen. Deaktivieren für eine vollständige Einzelprüfung bei Planung und Zuweisung.'],
+            ['skipUntrained','Fahrzeuge ohne Ausbildungsanforderungen überspringen','Eigene Ausbildungsquoten sind ausgenommen. Eigene Sollwerte bleiben erhalten. Mögliche Ausbildungsanhänger derselben Wache werden berücksichtigt; die tatsächliche Kopplung wird bei der Planung geprüft.'],
+            ['skipFull','Schnellmodus: laut API/Cache volle Fahrzeuge überspringen','Fahrzeuge mit eigenen Ausbildungsquoten werden trotzdem geprüft. Kann sonst falsch als voll gemeldete Fahrzeuge übersehen. Deaktivieren für eine vollständige Einzelprüfung bei Planung und Zuweisung.'],
             ['skipBlocked','Bei blockierten Fahrzeugen fortfahren','Lokale Probleme überspringen; bei Server-/Anmeldefehlern wird weiterhin gestoppt.'],
             ['allowPartial','Teilbesetzungen zulassen','Passendes Personal auch bei nicht vollständig erreichbarem Soll ergänzen.'],
             ['removeExcess','Überschüssiges Personal entfernen','Bestehende Bindungen oberhalb des Solls lösen, sofern Ausbildungsquoten erhalten bleiben. Freie Personen beim nächsten Lauf neu einplanen.']
         ];
-        return `<details id="lssstat-assignment-settings" class="personnel-defaults" ${settingsOpen ? 'open' : ''}>
-            <summary>⚙ Einstellungen und Soll-Besatzungen</summary>
-            <div class="personnel-defaults-content">
-            <p class="muted">Leer = API-Maximum. Individuelle Fahrzeuggrenzen werden berücksichtigt.
-            Einstellungen gelten leitstellenübergreifend und ändern keine Personalbindungen.</p>
+        return `<p class="muted">Leer = API-Maximum. Individuelle Fahrzeuggrenzen werden berücksichtigt. Einstellungen gelten leitstellenübergreifend und ändern keine Personalbindungen.</p>
+            <p class="muted">Zusätzliche Ausbildungen sind Mindestquoten je Typ. Nur Lehrgänge, die an allen Wachen mit diesem Fahrzeugtyp verfügbar sind, werden angeboten. Offizielle Pflichtausbildungen gelten weiter; gleiche Ausbildung = höhere Quote, verschiedene Mindestquoten = getrennte Personen. Falsche bestehende Vollbesatzungen werden nicht automatisch umbesetzt.</p>
+            ${catalogStatus==='loading'?'<div class="muted">Lehrgangskatalog wird geladen …</div>':catalogStatus==='error'?`<div class="notice">Lehrgangskatalog nicht verfügbar: ${esc(catalogMessage)} <button type="button" id="lssstat-assignment-schoolings-retry" ${busy()?'disabled':''}>Erneut laden</button></div>`:''}
             <div style="margin:8px 0 16px">${options.map(([key,label,description])=>`<div style="margin:8px 0"><label><input type="checkbox" role="switch" class="assignment-switch" data-assignment-option="${key}" ${draft[key]?'checked':''} ${busy()?'disabled':''}> ${esc(label)}</label><div class="muted">${esc(description)}</div></div>`).join('')}</div>
             <div class="personnel-defaults-table">${table([
-                ['Fahrzeugtyp'], ['Ignorieren'], ['Mind. Besatzung', true], ['Max. Besatzung', true], ['Eigenes Soll']
-            ], types.map(t => {
-                const p = readPref(t.id);
-                const global = draft.skipUntrained && t.globalSkip;
-                return `<tr><td>${esc(t.name)}${global?'<div class="muted">Global ignoriert</div>':''}</td><td><input type="checkbox" role="switch" class="assignment-switch"
-                    aria-label="${esc(t.name)} ignorieren" data-assignment-ignore="${esc(t.id)}" ${p.ignored || global ? 'checked' : ''} ${busy() || global ? 'disabled' : ''}></td>
-                    <td class="num">${fmt(t.min)}</td><td class="num">${fmt(t.max)}</td>
-                    <td><input type="number" min="${t.min}" max="${t.max}" step="1" placeholder="${t.max}"
-                    aria-label="Soll für ${esc(t.name)}" data-assignment-target="${esc(t.id)}" value="${esc(t.min === t.max ? t.max : p.target ?? '')}"
-                    ${global || p.ignored || busy() || t.min === t.max ? 'disabled' : ''}></td></tr>`;
-            }).join(''), ['34%','15%','17%','17%','17%'])}</div>
+                ['Fahrzeugtyp'], ['Ignorieren'], ['Mind. Besatzung', true], ['Max. Besatzung', true], ['Eigenes Soll'], ['Zusätzliche Ausbildung']
+            ], settingTypes().map(t=>`<tr data-assignment-setting-row="${esc(t.id)}">${settingsRow(t)}</tr>`).join(''), ['25%','10%','12%','12%','13%','28%'])}</div>
             <div class="toolbar" style="margin:12px 0"><label>Personal für Fahrzeuge ohne Ausbildungsanforderungen:
                 ${personnelSelect('lssstat-assignment-policy', draft.policy, policies)}</label></div>
-            <div class="personnel-defaults-footer"><button class="primary" id="lssstat-assignment-save" ${busy() ? 'disabled' : ''}>Einstellungen speichern</button>
+            <div class="personnel-defaults-footer"><button class="primary" id="lssstat-assignment-save" ${busy()?'disabled':''}>Einstellungen speichern</button>
             <span class="muted">Dauerhaft in Tampermonkey gespeichert</span></div>
-            </div></details>`;
+            ${message?`<div class="notice">${esc(message)}</div>`:''}`;
+    }
+    function settings() {
+        return `<details id="lssstat-assignment-settings" class="personnel-defaults" ${settingsOpen?'open':''}>
+            <summary>⚙ Einstellungen und Soll-Besatzungen</summary>
+            <div id="lssstat-assignment-settings-body" class="personnel-defaults-content">${settingsOpen?settingsContent():''}</div></details>`;
+    }
+    function refreshSettings() {
+        const body=activeRoot?.querySelector('#lssstat-assignment-settings-body');
+        if(!body||!settingsOpen)return;
+        body.innerHTML=settingsContent();
+        bindSettings(body);
+    }
+    function refreshSettingRow(id) {
+        const t=indexes().typeById?.get(String(id));
+        const row=activeRoot?.querySelector(`[data-assignment-setting-row="${id}"]`);
+        if(!row||!t)return;
+        row.innerHTML=settingsRow(t);
+        bindSettingRows(row);
     }
     function previewView() {
         if (!preview) return '';
@@ -81,35 +210,26 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
                 <td><a href="/vehicles/${encodeURIComponent(r.id)}" target="_blank" rel="noopener">${esc(r.name)}</a></td><td>${esc(r.station??'Unbekannt')}</td>
                 <td class="num">${display(r.current)}</td><td class="num">${display(r.target)}</td><td class="num">${r.removals?.length?'-'+fmt(r.removals.length):'+'+fmt(r.assignments.length)}</td>
                 <td>${esc(({complete:'Vollständig',shortage:'Personalmangel',blocked:'Blockiert',ignored:'Ignoriert'})[r.status])}<div class="muted">${esc(r.reason)}</div>
-                ${planActionCount(r)?`<details><summary>${r.removals?.length?'Zu lösende Bindungen':'Geplantes Personal'} (${planActionCount(r)})</summary>${(r.removals?.length?r.removals:r.assignments).map(p=>`<div>${esc(p.id)}: ${esc(p.trainings.join(', ')||'Ohne Ausbildung')}</div>`).join('')}</details>`:''}</td></tr>`).join('')||'<tr><td colspan="6">Noch keine Ergebnisse.</td></tr>')}
+                ${planActionCount(r)?`<details><summary>${r.removals?.length?'Zu lösende Bindungen':'Geplantes Personal'} (${planActionCount(r)})</summary>${(r.removals?.length?r.removals:r.assignments).map(p=>`<div>${esc(p.id)}: ${esc(p.trainings.map(key=>trainingLabel(catalog,key)??key).join(', ')||'Ohne Ausbildung')}</div>`).join('')}</details>`:''}</td></tr>`).join('')||'<tr><td colspan="6">Noch keine Ergebnisse.</td></tr>')}
             <div class="toolbar"><button class="lssstat-bulk-action" id="lssstat-assignment-execute-plan" ${busy()||preview.running||preview.partial||!executableCount||(!skipBlocked()&&blocked)?'disabled':''}>Plan ausführen (${fmt(executableCount)} Änderungen)</button><span class="muted">${saved.allowPartial?'Teilbesetzungen sind zugelassen.':'Nur vollständig planbare Fahrzeuge.'}</span></div>
             <div class="toolbar"><button id="lssstat-assignment-plan-prev" ${previewPage===0?'disabled':''}>Zurück</button><span>Seite ${previewPage+1} / ${pages}</span><button id="lssstat-assignment-plan-next" ${previewPage+1>=pages?'disabled':''}>Weiter</button></div></div>`;
     }
     function personnelAssignmentView() {
         const d = state.data;
-        const types = assignmentTypes(d);
         if (center !== 'all' && !d.centers.some(c => c.id === center)) center = 'all';
-        const filterTypes = assignmentFilterTypes(d);
+        const filterTypes = filterTypesForInventory();
         if (type !== 'all' && !filterTypes.some(t => t.id === type)) type = 'all';
-        const rows = assignmentRows(d, saved.types, {center, type, search: state.search, verificationCache: cache, skipUntrained:saved.skipUntrained});
-        const counts = Object.fromEntries(Object.keys(labels).map(k => [k,0]));
-        const diagnostics = new Map();
-        const checked = rows.filter(r => r.status !== 'ignored' && r.verified && !r.verified.ambiguous).length;
-        const differences = rows.filter(r => r.status !== 'ignored' && r.verified && !r.verified.ambiguous && r.apiCount !== r.verified.count).length;
-        for (const r of rows) {
-            counts[r.status]++;
-            if (r.status === 'unknown') {
-                const key = `${r.v.type} (Typ ${r.v.typeId}): ${r.reason}`;
-                diagnostics.set(key, (diagnostics.get(key) ?? 0) + 1);
-            }
+        const snapshot=displaySnapshot();
+        const {rows,counts,checked,differences,diagnosticRows}=snapshot;
+        const sorting=tableSorting(state,'personnel-assignment');
+        const sortKey=JSON.stringify([status,sorting.selected]);
+        if(snapshot.sortKey!==sortKey){
+            const visible=r=>status==='all'||(status==='needs'?['under','over','unknown','qualification'].includes(r.status):r.status===status);
+            snapshot.sorted=sorting.rows(rows.filter(visible));snapshot.sortKey=sortKey;
         }
-        const diagnosticRows = [...diagnostics].sort((a,b) => b[1] - a[1]);
-        const visible = r => status === 'all' || (status === 'needs' ? ['under','over','unknown'].includes(r.status) : r.status === status);
-        const shown = rows.filter(visible);
-        const sorting = tableSorting(state, 'personnel-assignment');
-        const { items, pageCtl } = pageRows(sorting.rows(shown));
+        const {items,pageCtl}=pageRows(snapshot.sorted);
         return `<h3>Personalzuweisung</h3><div class="notice">Leitstellenbereich und Fahrzeugtyp auswählen, dann „Personal zuweisen“. Nach Bestätigung prüft und bearbeitet das Dashboard jede Wache direkt. Für eine vollständige Vorschau „Zuweisungsplan erstellen“ wählen.</div>
-            ${settings(types)}${message ? `<div class="notice">${esc(message)}</div>` : ''}
+            ${settings()}
             <div class="toolbar" style="margin:12px 0">${centerFilter('lssstat-assignment-center',center,d.centers)}
             <label>Fahrzeugtyp: ${personnelSelect('lssstat-assignment-type',type,[['all','Alle Fahrzeugtypen'],...filterTypes.map(t=>[t.id,t.name])])}</label>
             <label>Anzeigen: ${personnelSelect('lssstat-assignment-status',status,[['needs','Handlungsbedarf'],['all','Alle Fahrzeuge'],...Object.entries(labels)])}</label></div>
@@ -119,7 +239,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
                 ${checking ? `<button id="lssstat-assignment-verify-stop" ${cancelCheck || state.stopWrite ? 'disabled' : ''}>${cancelCheck || state.stopWrite ? 'Abbruch angefordert' : 'Abbrechen'}</button>` : ''}
             </div>
             ${checking && (cancelCheck || state.stopWrite) ? `<div class="notice" role="status">${executing && activeVehicle ? `Abbruch angefordert – aktuelles Fahrzeug wird noch fertiggestellt: ${esc(activeVehicle)}` : 'Abbruch angefordert – keine weiteren Fahrzeuge werden gestartet.'}</div>` : ''}
-            <div class="muted">Aktionen gelten für Leitstellenbereich, Fahrzeugtyp und Suche, unabhängig von Tabellenstatus und Seite. ${saved.skipFull!==false?'Schnellmodus: laut API/Cache volle Fahrzeuge können übersprungen werden.':'Alle berücksichtigten Fahrzeuge werden einzeln geprüft.'}</div>
+            <div class="muted">Aktionen gelten für Leitstellenbereich, Fahrzeugtyp und Suche, unabhängig von Tabellenstatus und Seite. ${saved.skipFull!==false?'Schnellmodus: laut API/Cache volle Fahrzeuge ohne eigene Ausbildungsquoten können übersprungen werden.':'Alle berücksichtigten Fahrzeuge werden einzeln geprüft.'}</div>
             <details id="lssstat-assignment-advanced" ${advancedOpen?'open':''}><summary>Erweiterte Funktionen <span style="font-size:.9em;font-weight:400;margin-left:10px"><span aria-hidden="true" style="color:#d97706">⚠</span> <strong>Hinweis:</strong> API-bedingt sind fehlerhafte Besetzungsanzeigen möglich. Vor jeder Personalzuweisung werden die Daten automatisch überprüft.</span></summary>
                 <div class="toolbar"><button id="lssstat-assignment-verify" ${busy()?'disabled':''}>Noch nicht einzeln geprüfte Fahrzeuge prüfen</button>
                 <button id="lssstat-assignment-verify-all" ${busy()?'disabled':''}>Alle im Filter einzeln prüfen</button>
@@ -141,7 +261,12 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
     async function runVerification(force, planning = false) {
         if (busy() || checking) return;
         const d = state.data;
-        const candidates = assignmentRows(d, saved.types, {center, type, search: state.search, verificationCache: cache, skipUntrained:saved.skipUntrained})
+        if(planning&&!schoolingLoader.isCurrent()&&requiredCatalog()&&scopedRows().some(r=>r.status!=='ignored'&&hasAdditionalTrainings(saved.types[r.v.typeId]))){
+            const before=[saved,center,type,state.search,state.tab];
+            await ensureCatalog(true);
+            if(busy()||checking||d!==state.data||before.some((v,i)=>v!==[saved,center,type,state.search,state.tab][i]))return;
+        }
+        const candidates = scopedRows()
             .filter(r => verificationCandidate(r,{force,planning}));
         const forceIndividual = !planning || force;
         const groups = new Map();
@@ -167,6 +292,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
             for (const [buildingId, rows] of groups) {
                 if (cancelCheck || state.stopWrite || state.data !== d || (planning && state.search !== selectedSearch)) break;
                 for (const r of rows) delete cache[r.v.id];
+                cacheVersion++;
                 try {
                     const resultData = await verifyBuilding(rows[0].station, d.vehiclesByBuilding.get(buildingId) ?? [], {
                         vehicleIds: rows.map(r => r.v.id), detailed:planning, vehicleMeta:d.vehicleMeta, forceIndividual,
@@ -178,8 +304,9 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
                         cacheBuildingBindings(cache,d.vehiclesByBuilding.get(buildingId)??[],rows[0].station,bindings,rows.map(r=>r.v.id));
                     }
                     if (planning && preview && !cancelCheck && !state.stopWrite && ![...bindings.values()].some(e=>e.stopVerification)) {
-                        preview.rows.push(...planBuilding(rows,resultData,d.vehicleMeta,saved));
+                        preview.rows.push(...planBuilding(rows,resultData,d.vehicleMeta,saved,planOptions(d)));
                     }
+                    cacheVersion++;
                     for (const r of rows) {
                         const original = d.vehicleById.get(r.v.id);
                         const result = bindings.get(r.v.id);
@@ -215,6 +342,11 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
     async function executePreview(direct = false) {
         if (busy() || checking || (!direct && (!preview || preview.running || preview.partial))) return;
         const d = state.data;
+        if(!schoolingLoader.isCurrent()&&requiredCatalog()&&scopedRows().some(r=>r.status!=='ignored'&&hasAdditionalTrainings(saved.types[r.v.typeId]))){
+            const before=[saved,center,type,state.search,state.tab,preview];
+            await ensureCatalog(true);
+            if(busy()||checking||d!==state.data||before.some((v,i)=>v!==[saved,center,type,state.search,state.tab,preview][i]))return;
+        }
         const approved = direct ? null : preview;
         const scope = direct ? {data:d,saved,center,type,search:state.search} : approved;
         const sameScope = () => scope.data===state.data && scope.saved===saved && scope.center===center &&
@@ -230,9 +362,9 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
         if (new Set(people).size!==people.length) { executionMessage='Doppelte Personal-ID im Plan – keine Ausführung.'; render(); return; }
         const csrf=document.querySelector('meta[name="csrf-token"]')?.content;
         if (!csrf) { executionMessage='CSRF-Token fehlt – keine Ausführung.'; render(); return; }
-        const currentRows=new Map(assignmentRows(d,saved.types,{center,type,search:state.search,verificationCache:cache,skipUntrained:saved.skipUntrained}).map(r=>[String(r.v.id),r]));
+        const currentRows=new Map(scopedRows().map(r=>[String(r.v.id),r]));
         const groups=new Map(), eligibleIds=new Set(targets.map(r=>String(r.id)));
-        const candidates=direct ? [...currentRows.values()].filter(r=>r.status!=='ignored' && r.station && (saved.skipFull===false || ['under','over','unknown'].includes(r.status))) : approved.rows.map(p=>currentRows.get(String(p.id)));
+        const candidates=direct ? [...currentRows.values()].filter(r=>r.status!=='ignored' && r.station && (saved.skipFull===false || ['under','over','unknown','qualification'].includes(r.status))) : approved.rows.map(p=>currentRows.get(String(p.id)));
         for (const r of candidates) {
             if (!r?.station || r.status==='ignored') { executionMessage='Plan nicht mehr im aktuellen Filter – neuen Plan erstellen.'; render(); return; }
             const id=r.v.buildingId;
@@ -254,7 +386,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
         executing=true; checking=true; cancelCheck=false; state.writing=true; state.stopWrite=false; state.writeLog=[];
         const batch=state.batchProgress={label:'Personalzuweisung',total:activeGroups.length,changed:0,skipped:0,errors:0,phase:'running',startedAt:Date.now(),unit:'Wachen'};
         let confirmed=0, removed=0, finished=0, partialFinished=0, skipped=0, fatal='', lastRender=0;
-        let processedBuildings=0, currentBuilding='', stage='';
+        let processedBuildings=0, currentBuilding='', stage='', lastCacheSave=Date.now();
         const reservedPeople=new Set();
         const hardStop=()=>!sameScope();
         const stop=()=>cancelCheck||state.stopWrite||hardStop();
@@ -270,7 +402,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
         };
         const cacheCount=(r,count)=>{
             const original=d.vehicleById.get(r.v.id);
-            if (original) cache[r.v.id]={count,source:'vehicle',at:Date.now(),signature:verificationSignature(original,r.station)};
+            if (original) {cacheVersion++;cache[r.v.id]={count,source:'vehicle',at:Date.now(),signature:verificationSignature(original,r.station)};}
         };
         try {
             progress(); render(); lastRender=Date.now();
@@ -284,8 +416,9 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
                     snapshot=await verifyBuilding(rows[0].station,d.vehiclesByBuilding.get(buildingId)??[],{vehicleIds:rows.map(r=>r.v.id),detailed:true,vehicleMeta:d.vehicleMeta,forceIndividual:saved.skipFull===false,shouldStop:stop});
                     if (stop()) break;
                     if ([...snapshot.bindings.values()].some(e=>e.stopVerification)) throw Object.assign(Error('Server hat Prüfung abgebrochen'),{stopVerification:true});
-                    const plans=planBuilding(rows,snapshot,d.vehicleMeta,saved);
+                    const plans=planBuilding(rows,snapshot,d.vehicleMeta,saved,planOptions(d));
                     fresh=new Map(plans.map(p=>[String(p.id),p]));
+                    cacheVersion++;
                     if(direct) cacheBuildingBindings(cache,saved.skipFull===false?rows.map(r=>d.vehicleById.get(r.v.id)).filter(Boolean):d.vehiclesByBuilding.get(buildingId)??[],rows[0].station,snapshot.bindings,rows.map(r=>r.v.id));
                     for (const r of rows) {
                         const b=snapshot.bindings.get(String(r.v.id));
@@ -325,7 +458,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
                                 // Die Übersicht verwendet den verifizierten Cache; die API-Werte bleiben unverändert.
                                 renderProgress();
                             },
-                            onUncertain:()=>{for(const v of d.vehiclesByBuilding.get(buildingId)??[]) delete cache[v.id];}
+                            onUncertain:()=>{cacheVersion++;for(const v of d.vehiclesByBuilding.get(buildingId)??[]) delete cache[v.id];}
                         });
                         if (result.stopped) break;
                         if(p.status==='complete') finished++; else partialFinished++; progress(); renderProgress();
@@ -334,7 +467,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
                         if (Number.isSafeInteger(e.confirmedCount)) cacheCount(r,e.confirmedCount);
                         else {
                             const original=d.vehicleById.get(r.v.id);
-                            if(original) cache[id]={count:null,ambiguous:true,error:e.message,at:Date.now(),signature:verificationSignature(original,r.station)};
+                            if(original){cacheVersion++;cache[id]={count:null,ambiguous:true,error:e.message,at:Date.now(),signature:verificationSignature(original,r.station)};}
                         }
                         const scope=executionFailureScope(e,skipBlocked());
                         const detail=`${r.v.name} #${id}: ${e.message}`;
@@ -344,7 +477,10 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
                         progress(); renderProgress();
                     } finally { activeVehicle=''; }
                 }
-                try {saveVerificationCache(cache);} catch(e){log(`Cache nicht gespeichert: ${e.message}`);}
+                if(Date.now()-lastCacheSave>=5000){
+                    lastCacheSave=Date.now();
+                    try {saveVerificationCache(cache);} catch(e){log(`Cache nicht gespeichert: ${e.message}`);}
+                }
                 if(fatal||stop()) break;
                 processedBuildings++; currentBuilding=''; progress(); renderProgress();
                 await verificationPause();
@@ -361,7 +497,100 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
     async function planAndExecute() {
         await executePreview(true);
     }
+    function bindSettingRows(c) {
+        c.querySelectorAll('[data-assignment-ignore]').forEach(el => el.onchange = () => {
+            if(busy())return;
+            const id=el.dataset.assignmentIgnore;
+            update(id,{ignored:el.checked});refreshSettingRow(id);
+        });
+        c.querySelectorAll('[data-assignment-target]').forEach(el => el.oninput = () => {
+            if(busy())return;
+            update(el.dataset.assignmentTarget,{target:el.validity.badInput?'invalid':el.value});
+        });
+        c.querySelectorAll('[data-assignment-training-edit]').forEach(el => el.onclick = () => {
+            if(busy())return;
+            const id=el.dataset.assignmentTrainingEdit, previous=editingTraining;
+            editingTraining=previous===id?null:id;
+            if(previous&&previous!==id)refreshSettingRow(previous);
+            refreshSettingRow(id);
+        });
+        c.querySelectorAll('[data-assignment-training-add]').forEach(el => el.onchange = () => {
+            const id=el.dataset.assignmentTrainingAdd,key=el.value;
+            const rules=readPref(id).additionalTrainings??[];
+            if(busy()||!key||readPref(id).ignored||!typeOptions(id)?.some(x=>x.key===key)||!Array.isArray(rules)||rules.some(r=>r.key===key))return;
+            update(id,{additionalTrainings:[...rules,{key,min:1}]});refreshSettingRow(id);
+        });
+        c.querySelectorAll('[data-assignment-training-count]').forEach(el => el.oninput = () => {
+            const id=el.dataset.assignmentTrainingCount;
+            if(busy()||readPref(id).ignored)return;
+            const rules=readPref(id).additionalTrainings??[];
+            update(id,{additionalTrainings:rules.map((r,i)=>i===Number(el.dataset.index)?{...r,min:el.validity.badInput?'invalid':el.value}:r)});
+        });
+        c.querySelectorAll('[data-assignment-training-remove]').forEach(el => el.onclick = () => {
+            const id=el.dataset.assignmentTrainingRemove;
+            if(busy()||readPref(id).ignored)return;
+            update(id,{additionalTrainings:(readPref(id).additionalTrainings??[]).filter((_,i)=>i!==Number(el.dataset.index))});refreshSettingRow(id);
+        });
+        c.querySelectorAll('[data-assignment-training-reset]').forEach(el => el.onclick = () => {
+            const id=el.dataset.assignmentTrainingReset;
+            if(busy()||readPref(id).ignored)return;
+            update(id,{additionalTrainings:[]});refreshSettingRow(id);
+        });
+    }
+    function bindSettings(c) {
+        const $=sel=>c.querySelector(sel);
+        bindSettingRows(c);
+        c.querySelectorAll('[data-assignment-option]').forEach(el=>el.onchange=()=>{
+            if(busy())return;
+            draft[el.dataset.assignmentOption]=el.checked;
+            if(el.dataset.assignmentOption==='skipUntrained')refreshSettings();
+        });
+        $('#lssstat-assignment-schoolings-retry')?.addEventListener('click',()=>{
+            if(busy())return;
+            void ensureCatalog(true);refreshSettings();
+        });
+        const policy=$('#lssstat-assignment-policy');
+        if(policy){policy.disabled=busy()||draft.skipUntrained;policy.onchange=()=>{if(!busy())draft.policy=policy.value;};}
+        $('#lssstat-assignment-save')?.addEventListener('click',()=>{
+            if(busy())return;
+            const next=structuredClone(draft);
+            for(const t of settingTypes()){
+                const p=next.types[t.id];
+                if(!p)continue;
+                let target=assignmentTarget(p.target,t);
+                if(target===null&&(p.ignored||(next.skipUntrained&&t.globalSkip&&!hasAdditionalTrainings(p)))){
+                    target=assignmentTarget(saved.types[t.id]?.target,t);p.target=target;
+                }
+                if(target===null){
+                    message=`${t.name}: Soll muss zwischen ${t.min} und ${t.max} liegen.`;refreshSettings();return;
+                }
+                try{
+                    const rules=additionalTrainings(p.additionalTrainings,target);
+                    if(rules.length){
+                        if(!p.ignored){
+                            const options=typeOptions(t.id);
+                            // Unveränderte Altquoten bleiben bei fehlendem Katalog
+                            // gespeichert, werden aber bis zur Prüfung nicht ausgeführt.
+                            const unchanged=JSON.stringify(rules)===JSON.stringify(saved.types[t.id]?.additionalTrainings??[]);
+                            if(!options&&!unchanged)throw Error('Schulzuordnung oder Lehrgangskatalog nicht verfügbar');
+                            if(options){
+                                const invalid=rules.filter(r=>!options.some(x=>x.key===r.key));
+                                if(invalid.length)throw Error('Nicht verfügbare Ausbildung entfernen: '+invalid.map(r=>trainingLabel(catalog,r.key)??r.key).join(', '));
+                            }
+                        }
+                        p.additionalTrainings=rules;
+                    }else delete p.additionalTrainings;
+                }catch(e){message=`${t.name}: ${e.message}.`;refreshSettings();return;}
+                p.target=t.min===t.max||p.target==null||p.target===''?null:target;
+            }
+            try{
+                saveAssignmentPreferences(next);saved=next;draft=structuredClone(next);preview=null;message='Einstellungen gespeichert.';
+            }catch(e){message=`Speichern fehlgeschlagen: ${e.message}`;}
+            state.page=0;render();
+        });
+    }
     function bindPersonnelAssignment(c) {
+        activeRoot=c;
         const $ = sel => c.querySelector(sel);
         $('#lssstat-assignment-execute-plan')?.addEventListener('click',()=>void executePreview());
         $('#lssstat-assignment-direct')?.addEventListener('click',()=>void planAndExecute());
@@ -369,11 +598,8 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
         $('#lssstat-assignment-advanced')?.addEventListener('toggle', e => { if(e.currentTarget.isConnected) advancedOpen=e.currentTarget.open; });
         $('#lssstat-assignment-clear-cache')?.addEventListener('click', () => {
             if(busy()||!window.confirm('Alle gespeicherten Besatzungsprüfungen zurücksetzen? Keine Änderungen im Spiel.')) return;
-            try { saveVerificationCache({}); cache=Object.create(null); preview=null; checkMessage='Verifikationscache zurückgesetzt.'; }
+            try { saveVerificationCache({}); cache=Object.create(null); cacheVersion++; preview=null; checkMessage='Verifikationscache zurückgesetzt.'; }
             catch(e){checkMessage=`Cache nicht zurückgesetzt: ${e.message}`;} render();
-        });
-        c.querySelectorAll('[data-assignment-option]').forEach(el => el.onchange=()=>{
-            draft[el.dataset.assignmentOption]=el.checked; render();
         });
         $('#lssstat-assignment-plan-prev')?.addEventListener('click', () => { previewPage--; render(); });
         $('#lssstat-assignment-plan-next')?.addEventListener('click', () => { previewPage++; render(); });
@@ -381,44 +607,25 @@ export function createPersonnelAssignmentViews({ state, pageRows, render }) {
         $('#lssstat-assignment-verify-all')?.addEventListener('click', () => void runVerification(true));
         $('#lssstat-assignment-verify-stop')?.addEventListener('click', e => { cancelCheck = true; e.currentTarget.disabled = true; render(); });
         if (checking) for (const id of ['center','type','status']) { const el = $('#lssstat-assignment-' + id); if (el) el.disabled = true; }
-        $('#lssstat-assignment-settings')?.addEventListener('toggle', e => {
-            if (e.currentTarget.isConnected) settingsOpen = e.currentTarget.open;
-        });
-        c.querySelectorAll('[data-assignment-ignore]').forEach(el => el.onchange = () => {
-            update(el.dataset.assignmentIgnore, { ignored: el.checked });
-            const target = el.closest('tr').querySelector('[data-assignment-target]');
-            target.disabled = el.checked || busy() || target.min === target.max;
-        });
-        c.querySelectorAll('[data-assignment-target]').forEach(el => el.oninput = () => {
-            update(el.dataset.assignmentTarget, { target: el.validity.badInput ? 'invalid' : el.value });
-        });
-        const policy = $('#lssstat-assignment-policy');
-        if (policy) { policy.disabled = busy() || draft.skipUntrained; policy.onchange = () => { draft.policy = policy.value; }; }
-        $('#lssstat-assignment-save')?.addEventListener('click', () => {
-            if (busy()) return;
-            const types = assignmentTypes(state.data);
-            const next = structuredClone(draft);
-            for (const t of types) {
-                const p = next.types[t.id];
-                if (!p) continue;
-                if (t.min === t.max) { p.target = null; continue; }
-                const target = assignmentTarget(p.target, t);
-                if (target === null && (p.ignored || (next.skipUntrained && t.globalSkip))) {
-                    p.target = assignmentTarget(saved.types[t.id]?.target, t);
-                    continue;
-                }
-                if (target === null) {
-                    message = `${t.name}: Soll muss zwischen ${t.min} und ${t.max} liegen.`;
-                    render(); return;
-                }
-                p.target = p.target == null || p.target === '' ? null : target;
-            }
-            try {
-                saveAssignmentPreferences(next);
-                saved = next; draft = structuredClone(next); message = 'Einstellungen gespeichert.';
-            } catch (e) { message = `Speichern fehlgeschlagen: ${e.message}`; }
-            state.page = 0; render();
-        });
+        const details=$('#lssstat-assignment-settings');
+        const body=$('#lssstat-assignment-settings-body');
+        if(details&&body){
+            details.addEventListener('toggle',()=>{
+                if(!details.isConnected||details.open===settingsOpen)return;
+                settingsOpen=details.open;
+                if(settingsOpen){
+                    if(catalogStatus==='idle'||(catalogStatus==='ready'&&!schoolingLoader.isCurrent()))void ensureCatalog();
+                    refreshSettings();
+                }else{editingTraining=null;body.innerHTML='';}
+            });
+            if(settingsOpen)bindSettings(body);
+        }
+        // Bei vorhandenen eigenen Quoten im Hintergrund vorladen. Kein
+        // Lehrgangsrequest auf Dashboard-Start oder reiner Statistikansicht.
+        if((settingsOpen||requiredCatalog())&&(catalogStatus==='idle'||(catalogStatus==='ready'&&!schoolingLoader.isCurrent()))){
+            void ensureCatalog();
+            if(settingsOpen)refreshSettings();
+        }
         $('#lssstat-assignment-center')?.addEventListener('change', e => { center = e.target.value; state.page = 0; render(); });
         $('#lssstat-assignment-type')?.addEventListener('change', e => { type = e.target.value; state.page = 0; render(); });
         $('#lssstat-assignment-status')?.addEventListener('change', e => { status = e.target.value; state.page = 0; render(); });

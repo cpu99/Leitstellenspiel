@@ -1,3 +1,18 @@
+## [3.6.0] – 2026-12-24
+
+### Neu (Verwaltungs-Dashboard)
+- Personalzuweisung: eigene Ausbildungs-Mindestquoten je Fahrzeugtyp, auch für Fahrzeuge ohne offizielle Ausbildungsanforderungen. Mehrere Ausbildungen mit individueller Anzahl können dauerhaft gespeichert werden.
+- Eigene Quoten sind vom globalen Überspringen ungeschulter Fahrzeugtypen und vom Schnellmodus für voll besetzte Fahrzeuge ausgenommen. Explizit ignorierte Fahrzeugtypen bleiben ignoriert.
+- Offizielle Ausbildungsanforderungen einschließlich gekoppelter Anhänger bleiben verbindlich. Gleiche Ausbildung: höhere Mindestquote; verschiedene Mindestquoten werden getrennt besetzt. Offizielle Pflichtplätze werden vor zusätzlichen Quoten berücksichtigt.
+- Besatzungsgrenzen und individuelle Fahrzeugkapazitäten werden geprüft. Unpassende bestehende Vollbesatzung wird gemeldet; keine automatische Umbesetzung. Der optionale Abbau von Überbesetzung schützt auch eigene Quoten.
+
+### Verbessert (Verwaltungs-Dashboard)
+- Ausbildungsauswahl anhand der Schulzuordnungen der tatsächlichen Fahrzeugwachen. Bei mehreren Wachentypen werden nur gemeinsam verfügbare Lehrgänge angeboten.
+- Einheitliche deutsche Namen direkt aus dem LSS-Manager-Lehrgangskatalog; bedarfsgerecht laden und 24 Stunden zwischenspeichern. Eigene Ausbildungsquoten vor der Planung pro Wache erneut prüfen.
+- Einstellungen erst beim Öffnen aufbauen; Bearbeiten, Hinzufügen und Entfernen von Ausbildungsquoten aktualisieren nur betroffene Zeilen. Bestandsabhängige Indizes, Tabellenzeilen und Zähler wiederverwenden, mit Invalidierung bei Bestandsänderungen, Filtern und neuer Verifikation.
+- Cache-Schreibvorgänge bei großen Verifikationsläufen bündeln; Sicherheitsprüfungen, Anfrageabstände und Abschluss-Speicherung beibehalten.
+- Regressionstests für Lehrgangsfilter, Katalogcache, sichere Quotenplanung, Einstellungsspeicherung und Bedienung ergänzt.
+
 ## [3.5.0] – 2026-12-18
 
 ### Neu (Verwaltungs-Dashboard)

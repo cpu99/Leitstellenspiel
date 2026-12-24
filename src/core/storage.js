@@ -44,7 +44,8 @@ export function loadAssignmentPreferences() {
     for (const [id, pref] of Object.entries(saved.types || {})) {
         if (!/^\d+$/.test(id) || !pref || typeof pref !== 'object') continue;
         types[id] = { ignored: pref.ignored === true,
-            target: Number.isSafeInteger(pref.target) && pref.target >= 0 ? pref.target : null };
+            target: Number.isSafeInteger(pref.target) && pref.target >= 0 ? pref.target : null,
+            ...(Object.hasOwn(pref,'additionalTrainings') ? {additionalTrainings:pref.additionalTrainings} : {}) };
     }
     const policy = ['strict','prefer','any'].includes(saved.policy) ? saved.policy : 'strict';
     return { types, policy, skipUntrained: saved.skipUntrained === true,

@@ -686,8 +686,135 @@ async function verifyBuilding(station, loadedVehicles, {vehicleIds = [], shouldS
 
 return { VERIFICATION_TTL, verificationSignature, verificationEntry, cacheBuildingBindings, loadVerificationCache, saveVerificationCache, resolveBuildingBindings, parsePersonnelTable, parseVehicleAssignments, resolveAmbiguousBindings, verificationPause, assertSameVehicleInventory, verifyBuilding };
 })();
+    const custom = (() => {
+// Eigene Mindestquoten je Fahrzeugtyp, zusätzlich zu den Spielanforderungen.
+const validKey = key => typeof key === 'string' && key.length <= 160 && key.trim() === key &&
+    key.length > 0 && !/[\x00-\x1f\x7f]/.test(key);
+
+function hasAdditionalTrainings(pref) {
+    const value = pref?.additionalTrainings;
+    return value !== undefined && (!Array.isArray(value) || value.length > 0);
+}
+
+function additionalTrainings(value, target = Infinity) {
+    if (value === undefined) return [];
+    if (!Array.isArray(value)) throw Error('Eigene Ausbildungsquoten ungültig');
+    const seen = new Set();
+    const result = value.map(rule => {
+        const min = typeof rule?.min === 'string' && /^\d+$/.test(rule.min) ? Number(rule.min) : rule?.min;
+        if (!validKey(rule?.key) || seen.has(rule.key) || !Number.isSafeInteger(min) || min < 1)
+            throw Error('Eigene Ausbildungsquoten müssen eindeutige Ausbildungen und positive ganze Anzahlen enthalten');
+        seen.add(rule.key);
+        return {key:rule.key,min};
+    });
+    if (result.reduce((sum,r)=>sum+r.min,0)>target) throw Error('Eigene Ausbildungsquoten überschreiten die Soll-Besatzung');
+    return result;
+}
+
+// LSSM /de_DE/schoolings: Schule -> [{key,caption,...}]. Der technische
+// Schlüssel ist bereits die ID im Personalbestand; keine Namensheuristik.
+function trainingCatalog(schoolings) {
+    if (!schoolings || typeof schoolings!=='object' || Array.isArray(schoolings)) throw Error('Lehrgangskatalog ungültig');
+    const schools = new Map();
+    for (const [school, entries] of Object.entries(schoolings)) {
+        if (!school.trim() || !Array.isArray(entries)) throw Error('Lehrgangskatalog ungültig');
+        const lessons = new Map();
+        for (const entry of entries) {
+            if (!validKey(entry?.key) || typeof entry.caption!=='string' || !entry.caption.trim() || lessons.has(entry.key))
+                throw Error('Lehrgangskatalog enthält ungültige oder doppelte Einträge');
+            lessons.set(entry.key,entry.caption.trim());
+        }
+        schools.set(school,lessons);
+    }
+    if (!schools.size) throw Error('Lehrgangskatalog leer');
+    return schools;
+}
+
+const smallType = {'0':'18','2':'20','6':'19'};
+const normalType = {'18':'0','20':'2','19':'6'};
+function stationSchoolTypes(station, buildingMeta) {
+    if (!station || station.typeId==null) return null;
+    const type=String(station.typeId), effective=station.small?smallType[type]??type:type;
+    // Klein- und Normalwache nutzen dieselbe Schule. Nur bei fehlendem
+    // Metadatenfeld aus der bekannten Gegenkategorie übernehmen.
+    const groups=buildingMeta?.[effective]?.schoolingTypes ??
+        buildingMeta?.[normalType[effective]??smallType[effective]]?.schoolingTypes;
+    return Array.isArray(groups)&&groups.every(g=>typeof g==='string'&&g.trim())?[...new Set(groups)]:null;
+}
+
+function stationTrainingOptions(station, buildingMeta, catalog) {
+    const groups=stationSchoolTypes(station,buildingMeta);
+    if (!catalog || !groups || groups.some(g=>!catalog.has(g))) return null;
+    const labels=new Map();
+    for(const group of groups) for(const [key,label] of catalog.get(group)){
+        if(!labels.has(key)) labels.set(key,new Set());
+        labels.get(key).add(label);
+    }
+    return labels;
+}
+
+// Vorgaben gelten je Typ übergreifend. Nur Lehrgänge anbieten, die in ALLEN
+// tatsächlich vertretenen Wachenkategorien des Typs absolviert werden können.
+// Eine unbekannte Wache darf nicht fälschlich das Angebot erweitern.
+function trainingOptionsForType(data, typeId, catalog) {
+    const vehicles=data.vehicleByType?.get(String(typeId))??data.vehicleByType?.get(Number(typeId))??[];
+    const seen=new Set();
+    let common=null;
+    for(const v of vehicles){
+        const station=data.byBuilding.get(v.buildingId);
+        if(!station) return null;
+        const category=String(station.typeId)+':'+Boolean(station.small);
+        if(seen.has(category))continue;
+        seen.add(category);
+        const options=stationTrainingOptions(station,data.buildingMeta,catalog);
+        if(!options)return null;
+        if(common===null) common=options;
+        else for(const [key,labels] of common){
+            if(!options.has(key))common.delete(key);
+            else for(const label of options.get(key))labels.add(label);
+        }
+    }
+    if(common===null)return null;
+    const items=[...common].map(([key,labels])=>({key,label:[...labels].sort((a,b)=>a.localeCompare(b,'de')).join(' / ')}));
+    const duplicates=new Map();
+    for(const x of items)duplicates.set(x.label,(duplicates.get(x.label)??0)+1);
+    // Bei identischem Namen in einer zulässigen Schule (selten) muss eine
+    // sichere Auswahl weiterhin möglich sein. Normalerweise nur deutsche Namen.
+    return items.map(x=>({...x,display:duplicates.get(x.label)>1?`${x.label} (${x.key})`:x.label}))
+        .sort((a,b)=>a.label.localeCompare(b.label,'de')||a.key.localeCompare(b.key,'de'));
+}
+
+function trainingLabel(catalog,key) {
+    const labels=new Set();
+    for(const lessons of catalog?.values()??[])if(lessons.has(key))labels.add(lessons.get(key));
+    return labels.size?[...labels].sort((a,b)=>a.localeCompare(b,'de')).join(' / '):null;
+}
+
+function customTrainingError(station,buildingMeta,catalog,rules) {
+    if(!rules.length)return '';
+    if(!catalog)return 'Lehrgangskatalog nicht geladen – eigene Ausbildungsquote nicht überprüfbar';
+    const options=stationTrainingOptions(station,buildingMeta,catalog);
+    if(!options)return 'Schulzuordnung der Wache unklar – eigene Ausbildungsquote nicht überprüfbar';
+    const invalid=rules.filter(r=>!options.has(r.key));
+    return invalid.length?'Eigene Ausbildung an dieser Wache nicht verfügbar: '+invalid.map(r=>trainingLabel(catalog,r.key)??r.key).join(', '):'';
+}
+
+// Gleiche Ausbildung: höhere Mindestquote, niemals Pflichtquote abschwächen.
+// Verschiedene Mindestquoten verwenden weiterhin getrennte Besatzungsplätze.
+function mergeAdditionalTrainings(official, extra) {
+    const merged = new Map(official.map(r=>[r.key,{...r}]));
+    for (const {key,min} of extra) {
+        const base = merged.get(key)??{key,all:false,min:0};
+        merged.set(key,{...base,min:Math.max(base.min,min)});
+    }
+    return [...merged.values()];
+}
+
+return { hasAdditionalTrainings, additionalTrainings, trainingCatalog, stationTrainingOptions, trainingOptionsForType, trainingLabel, customTrainingError, mergeAdditionalTrainings };
+})();
     const assignment = (() => {
 // Rein lesender Soll-Ist-Vergleich. Keine Netzwerk- oder Schreibzugriffe.
+const { additionalTrainings, hasAdditionalTrainings } = custom;
 const { verificationEntry } = verification;
 const integer = value => Number.isSafeInteger(value) && value >= 0;
 
@@ -723,23 +850,32 @@ function localTrainingSkips(data) {
     const byStation = new Map();
     const fleet = data.compactVehicles;
     if (!Array.isArray(fleet)) return () => false;
-    for (const v of fleet) {
-        const m = data.vehicleMeta[v.typeId];
-        if (m && (!(m.isTrailer || m.isSwapBody || m.isRollOffContainer) || noTraining.has(String(v.typeId)))) continue;
+    const couldMatter = type => {
+        const m=data.vehicleMeta[type];
+        return !m || ((m.isTrailer || m.isSwapBody || m.isRollOffContainer) && !noTraining.has(String(type)));
+    };
+    function inspect(v) {
+        const m=data.vehicleMeta[v.typeId];
+        if(!couldMatter(v.typeId))return;
         let risk = byStation.get(String(v.buildingId));
         if (!risk) { risk={unknown:false,types:new Set()}; byStation.set(String(v.buildingId),risk); }
         if (!m || !Array.isArray(m.tractiveVehicles) || !m.tractiveVehicles.length ||
             m.tractiveVehicles.some(id=>!/^\d+$/.test(String(id)))) risk.unknown=true;
         else for (const id of m.tractiveVehicles) risk.types.add(String(id));
     }
+    // Der vorhandene Fahrzeugtypindex erspart den Durchlauf aller normalen
+    // Fahrzeuge. Bei unvollständigem Index konservativ die gesamte Liste prüfen.
+    const groups=data.vehicleByType instanceof Map?[...data.vehicleByType]:null;
+    if(groups&&groups.every(([,items])=>Array.isArray(items))&&groups.reduce((n,[,items])=>n+items.length,0)===fleet.length){
+        for(const [type,items] of groups)if(couldMatter(type))for(const v of items)inspect(v);
+    }else for(const v of fleet)inspect(v);
     return v => {
         const risk = byStation.get(String(v.buildingId));
         return noTraining.has(String(v.typeId)) && !risk?.unknown && !risk?.types.has(String(v.typeId));
     };
 }
 
-function assignmentTypes(data) {
-    const skippable = localTrainingSkips(data);
+function assignmentTypes(data, skippable = localTrainingSkips(data)) {
     return [...data.vehicleByType].flatMap(([id, vehicles]) => {
         const meta = data.vehicleMeta[id];
         const bounds = personnelBounds(meta);
@@ -776,8 +912,12 @@ function assignmentRow(v, station, meta, pref = {}) {
     if (reasons.length) return { ...row, target: missingCount && reasons.length === 1 ? (override === null ? desired : Math.min(desired, override)) : null, reason: reasons.join(' · ') };
     // Der individuelle Override ist eine Kapazitätsgrenze; eigene Sollwerte gelten je Typ.
     const target = override === null ? desired : Math.min(desired, override);
+    if(hasAdditionalTrainings(pref)) {
+        try { additionalTrainings(pref.additionalTrainings,target); }
+        catch(e) { return {...row,target,reason:e.message}; }
+    }
     return { ...row, target, status: v.assignedPersonnel < target ? 'under' :
-        v.assignedPersonnel > target ? 'over' : 'equal' };
+        v.assignedPersonnel > target ? 'over' : hasAdditionalTrainings(pref) ? 'qualification' : 'equal' };
 }
 
 // Filter enthält auch vorhandene Fahrzeuge mit unklaren Metadaten.
@@ -790,10 +930,10 @@ function assignmentFilterTypes(data) {
     }).sort((a,b) => a.name.localeCompare(b.name, 'de'));
 }
 
-function assignmentRows(data, prefs, { center = 'all', type = 'all', search = '', verificationCache = null, skipUntrained = false } = {}) {
+function assignmentRows(data, prefs, { center = 'all', type = 'all', search = '', verificationCache = null, skipUntrained = false, trainingSkips = null } = {}) {
     const q = search.trim().toLocaleLowerCase('de');
     const rows = [];
-    const skippable = skipUntrained ? localTrainingSkips(data) : () => false;
+    const skippable = skipUntrained ? trainingSkips ?? localTrainingSkips(data) : () => false;
     const indexed = type === 'all' ? null : data.vehicleByType?.get(String(type)) ?? data.vehicleByType?.get(Number(type));
     const now = Date.now();
     for (const v of indexed ?? data.compactVehicles) {
@@ -804,9 +944,10 @@ function assignmentRows(data, prefs, { center = 'all', type = 'all', search = ''
             String(x ?? '').toLocaleLowerCase('de').includes(q))) continue;
         const verified = verificationEntry(v, station, verificationCache, now);
         const effective = verified ? {...v, assignedPersonnel: verified.count} : v;
-        let row = assignmentRow(effective, station, data.vehicleMeta[v.typeId], skippable(v) ? {...prefs[v.typeId], ignored:true} : prefs[v.typeId]);
+        const pref=prefs[v.typeId];
+        const row = assignmentRow(effective, station, data.vehicleMeta[v.typeId], skippable(v) && !hasAdditionalTrainings(pref) ? {ignored:true} : pref);
         if (row) {
-            row = {...row, apiCount: v.assignedPersonnel, verified};
+            row.apiCount=v.assignedPersonnel; row.verified=verified;
             if (verified?.warning && row.status !== 'ignored') row.reason = verified.warning;
             if (verified?.ambiguous && row.status !== 'ignored') row.reason = verified.error ? `Einzelprüfung: ${verified.error}` : 'Mehrere gleichnamige Fahrzeuge mit Personalbindungen – Einzelprüfung nötig';
             rows.push(row);
@@ -821,13 +962,14 @@ function verificationCandidate(row, {force=false, planning=false}={}) {
     if (row.status==='ignored' || !row.station) return false;
     if (force) return true;
     if (!planning) return row.verified?.source!=='vehicle' || row.verified?.ambiguous===true;
-    return ['under','over','unknown'].includes(row.status);
+    return ['under','over','unknown','qualification'].includes(row.status);
 }
 
-return { tesiFullCrew, personnelBounds, emptyTrainingTree, definitelyNoTraining, assignmentTypes, assignmentTarget, assignmentRow, assignmentFilterTypes, assignmentRows, verificationCandidate };
+return { tesiFullCrew, personnelBounds, emptyTrainingTree, definitelyNoTraining, localTrainingSkips, assignmentTypes, assignmentTarget, assignmentRow, assignmentFilterTypes, assignmentRows, verificationCandidate };
 })();
     const planning = (() => {
 // Reine Planung. Keine Spiel-Schreibzugriffe und keine Speicherung von Personal-IDs.
+const { additionalTrainings, mergeAdditionalTrainings } = custom;
 const { assignmentRow, emptyTrainingTree, definitelyNoTraining, tesiFullCrew } = assignment;
 
 // staff.training enthält technische Schlüssel, schooling nur die Anzeigenamen.
@@ -909,7 +1051,7 @@ function matchSlots(slots, candidates, eligible) {
 // rows sind bereits durch Leitstelle, Typ und Suche eingeschränkt. Personen
 // außerhalb dieses Filters bleiben gebunden; freie Personen werden nur einmal
 // innerhalb der gesamten Wache vergeben.
-function planBuilding(rows, snapshot, metaByType, prefs) {
+function planBuilding(rows, snapshot, metaByType, prefs, {validateAdditionalTraining=()=>''}={}) {
     const {persons, crew, vehicles, bindings} = snapshot;
     const people = persons.map(p => ({...p,id:String(p.id)}));
     if (new Set(people.map(p=>p.id)).size !== people.length || people.some(p=>
@@ -950,14 +1092,20 @@ function planBuilding(rows, snapshot, metaByType, prefs) {
             const expectedTrailer=({'171':'174','172':'175'})[typeId];
             const knownPair=!!expectedTrailer && (attached.length===0 ||
                 (attached.length===1 && String(attached[0].vehicle_type)===expectedTrailer));
-            const rules=trainingRules([meta,...attached.map(v=>metaByType[v.vehicle_type])],knownPair?key:null);
+            const official=trainingRules([meta,...attached.map(v=>metaByType[v.vehicle_type])],knownPair?key:null);
             // Retain the existing MTW TeSi full-crew policy; also enforce it
             // for the two tractors when metadata reports only a minimum.
             if (tesiFullCrew(typeId)) {
-                const known=rules.find(rule=>rule.key===key);
+                const known=official.find(rule=>rule.key===key);
                 if (known) known.all=true;
-                else rules.push({key,all:true,min:0});
+                else official.push({key,all:true,min:0});
             }
+            const extra=additionalTrainings(prefs.types[r.v.typeId]?.additionalTrainings);
+            if(extra.length){
+                const error=validateAdditionalTraining(r,extra);
+                if(error)throw Error(error);
+            }
+            const rules=mergeAdditionalTrainings(official,extra);
             if (prefs.skipUntrained && rules.length===0) {
                 out.status='ignored'; out.reason='Ohne Ausbildungsanforderungen – global übersprungen'; continue;
             }
@@ -991,12 +1139,14 @@ function planBuilding(rows, snapshot, metaByType, prefs) {
             }
             if (current.some(p=>!qualifies(p,all))) throw Error('Bestehendes Personal erfüllt nicht alle Pflichtausbildungen – manuell prüfen');
             const remaining = row.target-current.length;
-            const roleSlots = quotas.flatMap(x=>Array.from({length:x.min},()=>({keys:unique([...all,x.key])})));
+            const roleSlots = quotas.flatMap(x=>Array.from({length:x.min},(_,i)=>({
+                keys:unique([...all,x.key]), customOnly:i>=(official.find(r=>r.key===x.key)?.min??0)
+            })));
             // Bestehende Mehrfachqualifikationen bevorzugt für seltene Rollen verwenden.
-            roleSlots.sort((a,b)=>countQualified(a.keys)-countQualified(b.keys));
+            roleSlots.sort((a,b)=>Number(a.customOnly)-Number(b.customOnly)||countQualified(a.keys)-countQualified(b.keys));
             const existing = matchSlots(roleSlots,current.map(p=>({...p,id:String(p.id)})),(p,s)=>qualifies(p,s.keys));
             const required = roleSlots.filter(s=>!existing.has(s));
-            if (required.length>remaining) throw Error('Bestehende Besatzung erfüllt Mindestquoten nicht – manuell prüfen');
+            if (required.length>remaining) throw Error('Bestehende Besatzung erfüllt Mindestquoten nicht – manuell prüfen (keine automatische Umbesetzung)');
             const task = {out,remaining,all,rules,required,missing:[], optional:remaining-required.length};
             for (const s of required) s.task=task;
             // all:true verlangt auch für jeden übrigen Sitz diese Schlüssel.
@@ -1010,7 +1160,7 @@ function planBuilding(rows, snapshot, metaByType, prefs) {
     const priority = t=>t.rules.length>1?0:t.rules.length?1:2;
     const slots = tasks.flatMap(t=>t.required);
     const scarcity = new Map(slots.map(s=>[s,countQualified(s.keys)]));
-    slots.sort((a,b)=>priority(a.task)-priority(b.task)||scarcity.get(a)-scarcity.get(b)||b.keys.length-a.keys.length);
+    slots.sort((a,b)=>Number(!!a.customOnly)-Number(!!b.customOnly)||priority(a.task)-priority(b.task)||scarcity.get(a)-scarcity.get(b)||b.keys.length-a.keys.length);
     const selected = matchSlots(slots,free,(p,s)=>qualifies(p,s.keys));
     const add = (t,p) => {t.out.assignments.push({id:p.id,trainings:[...p.trainings]}); available.delete(p.id);};
     for (const s of slots) {

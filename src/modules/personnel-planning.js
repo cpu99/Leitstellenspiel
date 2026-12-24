@@ -1,4 +1,5 @@
 // Reine Planung. Keine Spiel-Schreibzugriffe und keine Speicherung von Personal-IDs.
+import { additionalTrainings, mergeAdditionalTrainings } from './personnel-custom.js';
 import { assignmentRow, emptyTrainingTree, definitelyNoTraining, tesiFullCrew } from './personnel-assignment.js';
 
 // staff.training enthält technische Schlüssel, schooling nur die Anzeigenamen.
@@ -80,7 +81,7 @@ function matchSlots(slots, candidates, eligible) {
 // rows sind bereits durch Leitstelle, Typ und Suche eingeschränkt. Personen
 // außerhalb dieses Filters bleiben gebunden; freie Personen werden nur einmal
 // innerhalb der gesamten Wache vergeben.
-export function planBuilding(rows, snapshot, metaByType, prefs) {
+export function planBuilding(rows, snapshot, metaByType, prefs, {validateAdditionalTraining=()=>''}={}) {
     const {persons, crew, vehicles, bindings} = snapshot;
     const people = persons.map(p => ({...p,id:String(p.id)}));
     if (new Set(people.map(p=>p.id)).size !== people.length || people.some(p=>
@@ -121,14 +122,20 @@ export function planBuilding(rows, snapshot, metaByType, prefs) {
             const expectedTrailer=({'171':'174','172':'175'})[typeId];
             const knownPair=!!expectedTrailer && (attached.length===0 ||
                 (attached.length===1 && String(attached[0].vehicle_type)===expectedTrailer));
-            const rules=trainingRules([meta,...attached.map(v=>metaByType[v.vehicle_type])],knownPair?key:null);
+            const official=trainingRules([meta,...attached.map(v=>metaByType[v.vehicle_type])],knownPair?key:null);
             // Retain the existing MTW TeSi full-crew policy; also enforce it
             // for the two tractors when metadata reports only a minimum.
             if (tesiFullCrew(typeId)) {
-                const known=rules.find(rule=>rule.key===key);
+                const known=official.find(rule=>rule.key===key);
                 if (known) known.all=true;
-                else rules.push({key,all:true,min:0});
+                else official.push({key,all:true,min:0});
             }
+            const extra=additionalTrainings(prefs.types[r.v.typeId]?.additionalTrainings);
+            if(extra.length){
+                const error=validateAdditionalTraining(r,extra);
+                if(error)throw Error(error);
+            }
+            const rules=mergeAdditionalTrainings(official,extra);
             if (prefs.skipUntrained && rules.length===0) {
                 out.status='ignored'; out.reason='Ohne Ausbildungsanforderungen – global übersprungen'; continue;
             }
@@ -162,12 +169,14 @@ export function planBuilding(rows, snapshot, metaByType, prefs) {
             }
             if (current.some(p=>!qualifies(p,all))) throw Error('Bestehendes Personal erfüllt nicht alle Pflichtausbildungen – manuell prüfen');
             const remaining = row.target-current.length;
-            const roleSlots = quotas.flatMap(x=>Array.from({length:x.min},()=>({keys:unique([...all,x.key])})));
+            const roleSlots = quotas.flatMap(x=>Array.from({length:x.min},(_,i)=>({
+                keys:unique([...all,x.key]), customOnly:i>=(official.find(r=>r.key===x.key)?.min??0)
+            })));
             // Bestehende Mehrfachqualifikationen bevorzugt für seltene Rollen verwenden.
-            roleSlots.sort((a,b)=>countQualified(a.keys)-countQualified(b.keys));
+            roleSlots.sort((a,b)=>Number(a.customOnly)-Number(b.customOnly)||countQualified(a.keys)-countQualified(b.keys));
             const existing = matchSlots(roleSlots,current.map(p=>({...p,id:String(p.id)})),(p,s)=>qualifies(p,s.keys));
             const required = roleSlots.filter(s=>!existing.has(s));
-            if (required.length>remaining) throw Error('Bestehende Besatzung erfüllt Mindestquoten nicht – manuell prüfen');
+            if (required.length>remaining) throw Error('Bestehende Besatzung erfüllt Mindestquoten nicht – manuell prüfen (keine automatische Umbesetzung)');
             const task = {out,remaining,all,rules,required,missing:[], optional:remaining-required.length};
             for (const s of required) s.task=task;
             // all:true verlangt auch für jeden übrigen Sitz diese Schlüssel.
@@ -181,7 +190,7 @@ export function planBuilding(rows, snapshot, metaByType, prefs) {
     const priority = t=>t.rules.length>1?0:t.rules.length?1:2;
     const slots = tasks.flatMap(t=>t.required);
     const scarcity = new Map(slots.map(s=>[s,countQualified(s.keys)]));
-    slots.sort((a,b)=>priority(a.task)-priority(b.task)||scarcity.get(a)-scarcity.get(b)||b.keys.length-a.keys.length);
+    slots.sort((a,b)=>Number(!!a.customOnly)-Number(!!b.customOnly)||priority(a.task)-priority(b.task)||scarcity.get(a)-scarcity.get(b)||b.keys.length-a.keys.length);
     const selected = matchSlots(slots,free,(p,s)=>qualifies(p,s.keys));
     const add = (t,p) => {t.out.assignments.push({id:p.id,trainings:[...p.trainings]}); available.delete(p.id);};
     for (const s of slots) {
