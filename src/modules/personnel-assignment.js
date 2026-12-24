@@ -30,28 +30,37 @@ export function definitelyNoTraining(meta) {
 // Unknown compatible tractor types still require fresh inspection at that
 // station, but no longer disable the filter across the entire account.
 // Do not assume a cached coupling is current; the planner checks live links.
-function localTrainingSkips(data) {
+export function localTrainingSkips(data) {
     const noTraining = new Set(Object.entries(data.vehicleMeta).filter(([id,m])=>!tesiFullCrew(id) && definitelyNoTraining(m)).map(([id])=>String(id)));
     const byStation = new Map();
     const fleet = data.compactVehicles;
     if (!Array.isArray(fleet)) return () => false;
-    for (const v of fleet) {
-        const m = data.vehicleMeta[v.typeId];
-        if (m && (!(m.isTrailer || m.isSwapBody || m.isRollOffContainer) || noTraining.has(String(v.typeId)))) continue;
+    const couldMatter = type => {
+        const m=data.vehicleMeta[type];
+        return !m || ((m.isTrailer || m.isSwapBody || m.isRollOffContainer) && !noTraining.has(String(type)));
+    };
+    function inspect(v) {
+        const m=data.vehicleMeta[v.typeId];
+        if(!couldMatter(v.typeId))return;
         let risk = byStation.get(String(v.buildingId));
         if (!risk) { risk={unknown:false,types:new Set()}; byStation.set(String(v.buildingId),risk); }
         if (!m || !Array.isArray(m.tractiveVehicles) || !m.tractiveVehicles.length ||
             m.tractiveVehicles.some(id=>!/^\d+$/.test(String(id)))) risk.unknown=true;
         else for (const id of m.tractiveVehicles) risk.types.add(String(id));
     }
+    // Der vorhandene Fahrzeugtypindex erspart den Durchlauf aller normalen
+    // Fahrzeuge. Bei unvollständigem Index konservativ die gesamte Liste prüfen.
+    const groups=data.vehicleByType instanceof Map?[...data.vehicleByType]:null;
+    if(groups&&groups.every(([,items])=>Array.isArray(items))&&groups.reduce((n,[,items])=>n+items.length,0)===fleet.length){
+        for(const [type,items] of groups)if(couldMatter(type))for(const v of items)inspect(v);
+    }else for(const v of fleet)inspect(v);
     return v => {
         const risk = byStation.get(String(v.buildingId));
         return noTraining.has(String(v.typeId)) && !risk?.unknown && !risk?.types.has(String(v.typeId));
     };
 }
 
-export function assignmentTypes(data) {
-    const skippable = localTrainingSkips(data);
+export function assignmentTypes(data, skippable = localTrainingSkips(data)) {
     return [...data.vehicleByType].flatMap(([id, vehicles]) => {
         const meta = data.vehicleMeta[id];
         const bounds = personnelBounds(meta);
@@ -88,8 +97,10 @@ export function assignmentRow(v, station, meta, pref = {}) {
     if (reasons.length) return { ...row, target: missingCount && reasons.length === 1 ? (override === null ? desired : Math.min(desired, override)) : null, reason: reasons.join(' · ') };
     // Der individuelle Override ist eine Kapazitätsgrenze; eigene Sollwerte gelten je Typ.
     const target = override === null ? desired : Math.min(desired, override);
-    try { additionalTrainings(pref.additionalTrainings,target); }
-    catch(e) { return {...row,target,reason:e.message}; }
+    if(hasAdditionalTrainings(pref)) {
+        try { additionalTrainings(pref.additionalTrainings,target); }
+        catch(e) { return {...row,target,reason:e.message}; }
+    }
     return { ...row, target, status: v.assignedPersonnel < target ? 'under' :
         v.assignedPersonnel > target ? 'over' : hasAdditionalTrainings(pref) ? 'qualification' : 'equal' };
 }
@@ -104,10 +115,10 @@ export function assignmentFilterTypes(data) {
     }).sort((a,b) => a.name.localeCompare(b.name, 'de'));
 }
 
-export function assignmentRows(data, prefs, { center = 'all', type = 'all', search = '', verificationCache = null, skipUntrained = false } = {}) {
+export function assignmentRows(data, prefs, { center = 'all', type = 'all', search = '', verificationCache = null, skipUntrained = false, trainingSkips = null } = {}) {
     const q = search.trim().toLocaleLowerCase('de');
     const rows = [];
-    const skippable = skipUntrained ? localTrainingSkips(data) : () => false;
+    const skippable = skipUntrained ? trainingSkips ?? localTrainingSkips(data) : () => false;
     const indexed = type === 'all' ? null : data.vehicleByType?.get(String(type)) ?? data.vehicleByType?.get(Number(type));
     const now = Date.now();
     for (const v of indexed ?? data.compactVehicles) {
@@ -118,9 +129,10 @@ export function assignmentRows(data, prefs, { center = 'all', type = 'all', sear
             String(x ?? '').toLocaleLowerCase('de').includes(q))) continue;
         const verified = verificationEntry(v, station, verificationCache, now);
         const effective = verified ? {...v, assignedPersonnel: verified.count} : v;
-        let row = assignmentRow(effective, station, data.vehicleMeta[v.typeId], skippable(v) && !hasAdditionalTrainings(prefs[v.typeId]) ? {...prefs[v.typeId], ignored:true} : prefs[v.typeId]);
+        const pref=prefs[v.typeId];
+        const row = assignmentRow(effective, station, data.vehicleMeta[v.typeId], skippable(v) && !hasAdditionalTrainings(pref) ? {ignored:true} : pref);
         if (row) {
-            row = {...row, apiCount: v.assignedPersonnel, verified};
+            row.apiCount=v.assignedPersonnel; row.verified=verified;
             if (verified?.warning && row.status !== 'ignored') row.reason = verified.warning;
             if (verified?.ambiguous && row.status !== 'ignored') row.reason = verified.error ? `Einzelprüfung: ${verified.error}` : 'Mehrere gleichnamige Fahrzeuge mit Personalbindungen – Einzelprüfung nötig';
             rows.push(row);

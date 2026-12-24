@@ -1,3 +1,12 @@
+## [3.6.0-dev.2] – 2026-12-24
+
+### Verbessert (Verwaltungs-Dashboard, Entwicklung)
+- Zusätzliche Ausbildungen: verfügbare Lehrgänge anhand der Schulzuordnungen der tatsächlichen Fahrzeugwachen einschränken; bei mehreren Wachentypen nur gemeinsam verfügbare Lehrgänge anbieten.
+- Einheitliche deutsche Namen direkt aus dem LSS-Manager-Lehrgangskatalog; bedarfsgerecht laden und 24 Stunden zwischenspeichern. Eigene Ausbildungsquoten vor der Planung pro Wache erneut prüfen.
+- Einstellungen erst beim Öffnen aufbauen; Bearbeiten, Hinzufügen und Entfernen von Ausbildungsquoten aktualisieren nur betroffene Zeilen. Bestandsabhängige Indizes, Tabellenzeilen und Zähler wiederverwenden, mit Invalidierung bei Bestandsänderungen, Filtern und neuer Verifikation.
+- Cache-Schreibvorgänge bei großen Verifikationsläufen bündeln; Sicherheitsprüfungen, Anfrageabstände und Abschluss-Speicherung beibehalten.
+- Regressionstests für Lehrgangsfilter, Katalogcache, sichere Quotenplanung, Einstellungen und Render-Cache.
+
 ## [3.6.0-dev.1] – 2026-12-24
 
 ### Neu (Verwaltungs-Dashboard, Entwicklung)

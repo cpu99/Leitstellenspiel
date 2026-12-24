@@ -81,7 +81,7 @@ function matchSlots(slots, candidates, eligible) {
 // rows sind bereits durch Leitstelle, Typ und Suche eingeschränkt. Personen
 // außerhalb dieses Filters bleiben gebunden; freie Personen werden nur einmal
 // innerhalb der gesamten Wache vergeben.
-export function planBuilding(rows, snapshot, metaByType, prefs) {
+export function planBuilding(rows, snapshot, metaByType, prefs, {validateAdditionalTraining=()=>''}={}) {
     const {persons, crew, vehicles, bindings} = snapshot;
     const people = persons.map(p => ({...p,id:String(p.id)}));
     if (new Set(people.map(p=>p.id)).size !== people.length || people.some(p=>
@@ -131,6 +131,10 @@ export function planBuilding(rows, snapshot, metaByType, prefs) {
                 else official.push({key,all:true,min:0});
             }
             const extra=additionalTrainings(prefs.types[r.v.typeId]?.additionalTrainings);
+            if(extra.length){
+                const error=validateAdditionalTraining(r,extra);
+                if(error)throw Error(error);
+            }
             const rules=mergeAdditionalTrainings(official,extra);
             if (prefs.skipUntrained && rules.length===0) {
                 out.status='ignored'; out.reason='Ohne Ausbildungsanforderungen – global übersprungen'; continue;

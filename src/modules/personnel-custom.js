@@ -22,31 +22,92 @@ export function additionalTrainings(value, target = Infinity) {
     return result;
 }
 
-// Technische Schlüssel stammen aus staff.training. Anzeigenamen nur dann
-// übernehmen, wenn die Zuordnung innerhalb derselben Abteilung eindeutig ist.
-// Keine Zuordnung anhand der Reihenfolge oder erfundener Ausbildungsschlüssel.
-export function trainingCatalog(vehicleMeta) {
-    const names = new Map();
-    const sig = r => r && typeof r === 'object' && !Array.isArray(r) &&
-        Object.keys(r).every(k=>k==='all'||k==='min') &&
-        (!('all' in r)||typeof r.all==='boolean') && (!('min' in r)||Number.isSafeInteger(r.min)) &&
-        ('all' in r || 'min' in r) ? JSON.stringify([r.all===true,r.min??0]) : null;
-    for (const meta of Object.values(vehicleMeta??{})) {
-        for (const [dept,group] of Object.entries(meta?.staff?.training??{})) {
-            if (!group || typeof group!=='object' || Array.isArray(group)) continue;
-            const official = Object.entries(group).filter(([key,rule])=>validKey(key)&&sig(rule)!==null);
-            const schooling = meta.schooling?.[dept];
-            const display = schooling && typeof schooling==='object' && !Array.isArray(schooling) ? Object.entries(schooling) : [];
-            for (const [key,rule] of official) {
-                if (!names.has(key)) names.set(key,new Set());
-                const same = sig(rule);
-                const matches = display.filter(([name,r])=>name.trim()&&sig(r)===same);
-                if (matches.length===1 && official.filter(([,r])=>sig(r)===same).length===1) names.get(key).add(matches[0][0]);
-            }
+// LSSM /de_DE/schoolings: Schule -> [{key,caption,...}]. Der technische
+// Schlüssel ist bereits die ID im Personalbestand; keine Namensheuristik.
+export function trainingCatalog(schoolings) {
+    if (!schoolings || typeof schoolings!=='object' || Array.isArray(schoolings)) throw Error('Lehrgangskatalog ungültig');
+    const schools = new Map();
+    for (const [school, entries] of Object.entries(schoolings)) {
+        if (!school.trim() || !Array.isArray(entries)) throw Error('Lehrgangskatalog ungültig');
+        const lessons = new Map();
+        for (const entry of entries) {
+            if (!validKey(entry?.key) || typeof entry.caption!=='string' || !entry.caption.trim() || lessons.has(entry.key))
+                throw Error('Lehrgangskatalog enthält ungültige oder doppelte Einträge');
+            lessons.set(entry.key,entry.caption.trim());
+        }
+        schools.set(school,lessons);
+    }
+    if (!schools.size) throw Error('Lehrgangskatalog leer');
+    return schools;
+}
+
+const smallType = {'0':'18','2':'20','6':'19'};
+const normalType = {'18':'0','20':'2','19':'6'};
+function stationSchoolTypes(station, buildingMeta) {
+    if (!station || station.typeId==null) return null;
+    const type=String(station.typeId), effective=station.small?smallType[type]??type:type;
+    // Klein- und Normalwache nutzen dieselbe Schule. Nur bei fehlendem
+    // Metadatenfeld aus der bekannten Gegenkategorie übernehmen.
+    const groups=buildingMeta?.[effective]?.schoolingTypes ??
+        buildingMeta?.[normalType[effective]??smallType[effective]]?.schoolingTypes;
+    return Array.isArray(groups)&&groups.every(g=>typeof g==='string'&&g.trim())?[...new Set(groups)]:null;
+}
+
+export function stationTrainingOptions(station, buildingMeta, catalog) {
+    const groups=stationSchoolTypes(station,buildingMeta);
+    if (!catalog || !groups || groups.some(g=>!catalog.has(g))) return null;
+    const labels=new Map();
+    for(const group of groups) for(const [key,label] of catalog.get(group)){
+        if(!labels.has(key)) labels.set(key,new Set());
+        labels.get(key).add(label);
+    }
+    return labels;
+}
+
+// Vorgaben gelten je Typ übergreifend. Nur Lehrgänge anbieten, die in ALLEN
+// tatsächlich vertretenen Wachenkategorien des Typs absolviert werden können.
+// Eine unbekannte Wache darf nicht fälschlich das Angebot erweitern.
+export function trainingOptionsForType(data, typeId, catalog) {
+    const vehicles=data.vehicleByType?.get(String(typeId))??data.vehicleByType?.get(Number(typeId))??[];
+    const seen=new Set();
+    let common=null;
+    for(const v of vehicles){
+        const station=data.byBuilding.get(v.buildingId);
+        if(!station) return null;
+        const category=String(station.typeId)+':'+Boolean(station.small);
+        if(seen.has(category))continue;
+        seen.add(category);
+        const options=stationTrainingOptions(station,data.buildingMeta,catalog);
+        if(!options)return null;
+        if(common===null) common=options;
+        else for(const [key,labels] of common){
+            if(!options.has(key))common.delete(key);
+            else for(const label of options.get(key))labels.add(label);
         }
     }
-    return [...names].map(([key,labels])=>({key,label:labels.size===1?[...labels][0]:key})).sort((a,b)=>
-        a.label.localeCompare(b.label,'de')||a.key.localeCompare(b.key,'de'));
+    if(common===null)return null;
+    const items=[...common].map(([key,labels])=>({key,label:[...labels].sort((a,b)=>a.localeCompare(b,'de')).join(' / ')}));
+    const duplicates=new Map();
+    for(const x of items)duplicates.set(x.label,(duplicates.get(x.label)??0)+1);
+    // Bei identischem Namen in einer zulässigen Schule (selten) muss eine
+    // sichere Auswahl weiterhin möglich sein. Normalerweise nur deutsche Namen.
+    return items.map(x=>({...x,display:duplicates.get(x.label)>1?`${x.label} (${x.key})`:x.label}))
+        .sort((a,b)=>a.label.localeCompare(b.label,'de')||a.key.localeCompare(b.key,'de'));
+}
+
+export function trainingLabel(catalog,key) {
+    const labels=new Set();
+    for(const lessons of catalog?.values()??[])if(lessons.has(key))labels.add(lessons.get(key));
+    return labels.size?[...labels].sort((a,b)=>a.localeCompare(b,'de')).join(' / '):null;
+}
+
+export function customTrainingError(station,buildingMeta,catalog,rules) {
+    if(!rules.length)return '';
+    if(!catalog)return 'Lehrgangskatalog nicht geladen – eigene Ausbildungsquote nicht überprüfbar';
+    const options=stationTrainingOptions(station,buildingMeta,catalog);
+    if(!options)return 'Schulzuordnung der Wache unklar – eigene Ausbildungsquote nicht überprüfbar';
+    const invalid=rules.filter(r=>!options.has(r.key));
+    return invalid.length?'Eigene Ausbildung an dieser Wache nicht verfügbar: '+invalid.map(r=>trainingLabel(catalog,r.key)??r.key).join(', '):'';
 }
 
 // Gleiche Ausbildung: höhere Mindestquote, niemals Pflichtquote abschwächen.

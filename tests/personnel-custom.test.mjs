@@ -1,13 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { additionalTrainings, trainingCatalog, mergeAdditionalTrainings } from '../src/modules/personnel-custom.js';
+import { additionalTrainings, trainingCatalog, trainingOptionsForType, customTrainingError, mergeAdditionalTrainings } from '../src/modules/personnel-custom.js';
+import { createSchoolingLoader, SCHOOLING_TTL } from '../src/modules/personnel-schooling-api.js';
 import { assignmentRow, assignmentRows, verificationCandidate } from '../src/modules/personnel-assignment.js';
 import { planBuilding } from '../src/modules/personnel-planning.js';
 import { loadAssignmentPreferences, saveAssignmentPreferences } from '../src/core/storage.js';
 import { createPersonnelAssignmentViews } from '../src/ui/views/personnel-assignment.js';
 import { createPagination } from '../src/ui/tables.js';
 
-const station={id:'1',center:'10',name:'Wache'};
+const station={id:'1',center:'10',name:'Wache',typeId:'6'};
+const schoolings={
+    Polizei:[{key:'horse',caption:'Reiterstaffel'},{key:'other',caption:'Spezialausbildung'},{key:'shared',caption:'Drohnen-Schulung'}],
+    Feuerwehr:[{key:'elw2',caption:'ELW 2 Lehrgang'},{key:'shared',caption:'Drohnen-Schulung'}],
+    Wasserrettung:[{key:'coastal_helicopter',caption:'Hubschrauberpilot (Seenotrettung)'},{key:'coastal_helicopter_lift',caption:'Windenoperator'},{key:'emergency_paramedic_water_rescue',caption:'Wasserrettungsausbildung für Notfallsanitäter'}]
+};
+const buildingMeta={6:{schoolingTypes:['Polizei']},0:{schoolingTypes:['Feuerwehr']},50:{schoolingTypes:['Wasserrettung']}};
 const meta={
     2:{caption:'Zugfahrzeug Pferdetransport',staff:{min:1,max:3}},
     3:{caption:'Fahrzeug mit Pflichtausbildung',staff:{min:1,max:3,training:{Polizei:{horse:{min:1}}}},schooling:{Polizei:{'Reiterstaffel':{min:1}}}},
@@ -25,11 +32,51 @@ function fixture(vehicles,persons,types,options={},trailers=[]) {
     return planBuilding(rows,snapshot,meta,{types,policy:'strict',...options});
 }
 
-test('Eigene Ausbildungskataloge verwenden exakte Schlüssel und nur eindeutige Labels',()=>{
-    assert.deepEqual(trainingCatalog(meta),[{key:'horse',label:'Reiterstaffel'},{key:'other',label:'Spezialausbildung'}]);
-    const ambiguous={staff:{training:{P:{a:{min:1},b:{min:1}}}},schooling:{P:{X:{min:1},Y:{min:1}}}};
-    assert.deepEqual(trainingCatalog({1:ambiguous}),[{key:'a',label:'a'},{key:'b',label:'b'}]);
-    assert.equal(trainingCatalog({...meta,6:{staff:{training:{P:{horse:{min:1}}}},schooling:{P:{'Anderer Name':{min:1}}}}}).find(x=>x.key==='horse').label,'horse');
+test('Lehrgangskatalog: offizielle Bezeichnungen, tatsächliche Wachentypen und gemeinsame Lehrgänge',()=>{
+    const catalog=trainingCatalog(schoolings);
+    const car=v(1,2),data={vehicleByType:new Map([['2',[car]]]),byBuilding:new Map([['1',station]]),buildingMeta};
+    const options=()=>trainingOptionsForType(data,'2',catalog);
+    assert.deepEqual(options().map(x=>[x.key,x.display]),[['shared','Drohnen-Schulung'],['horse','Reiterstaffel'],['other','Spezialausbildung']]);
+    // Kleinwache ohne eigenes Metadatenfeld hat dieselbe Schule.
+    data.byBuilding.set('1',{...station,small:true});
+    assert.equal(options().length,3);
+    const other={...car,id:'2',buildingId:'2'};
+    data.vehicleByType.get('2').push(other);
+    data.byBuilding.set('2',{...station,id:'2',typeId:'0'});
+    assert.deepEqual(options().map(x=>x.key),['shared']);
+    data.byBuilding.set('1',{...station,typeId:'50'});
+    data.vehicleByType.get('2').pop();
+    assert.deepEqual(options().map(x=>x.label),['Hubschrauberpilot (Seenotrettung)','Wasserrettungsausbildung für Notfallsanitäter','Windenoperator']);
+    data.byBuilding.set('1',{...station,typeId:'999'});
+    assert.equal(options(),null);
+    data.byBuilding.delete('1');
+    assert.equal(options(),null);
+    for(const invalid of [null,{},[],{Polizei:[{key:'a'}]},{Polizei:[{key:'a',caption:'A'},{key:'a',caption:'A'}]}])
+        assert.throws(()=>trainingCatalog(invalid),/Lehrgangskatalog/);
+});
+test('Unzulässige oder nicht prüfbare eigene Quoten werden vor der Planung blockiert',()=>{
+    const catalog=trainingCatalog(schoolings);
+    assert.equal(customTrainingError(station,buildingMeta,catalog,[extra()]),'');
+    assert.match(customTrainingError(station,buildingMeta,catalog,[extra('elw2')]),/ELW 2 Lehrgang/);
+    assert.match(customTrainingError(station,buildingMeta,null,[extra()]),/nicht überprüfbar/);
+    const car=v(1,2),person=p(11,['elw2']);
+    const snapshot={persons:[person],vehicles:[{id:car.id,vehicle_type:car.typeId,caption:car.name}],crew:new Map([['1',[]]]),bindings:new Map([['1',{count:0}]])};
+    const [result]=planBuilding([{v:car,station,target:1}],snapshot,meta,{types:{2:{target:1,additionalTrainings:[extra('elw2')]}},policy:'strict'},
+        {validateAdditionalTraining:(r,extra)=>customTrainingError(r.station,buildingMeta,catalog,extra)});
+    assert.equal(result.status,'blocked');assert.match(result.reason,/ELW 2 Lehrgang/);assert.equal(result.assignments.length,0);
+});
+test('Lehrgangskatalog wird nur auf Bedarf geladen, parallel dedupliziert und 24 Stunden gespeichert',async()=>{
+    let calls=0,time=1000,fail=false;
+    const stored=new Map();
+    const deps={fetchSchoolings:async()=>{calls++;if(fail)throw Error('offline');return schoolings;},now:()=>time,read:k=>stored.get(k),write:(k,v)=>stored.set(k,v)};
+    const loader=createSchoolingLoader(deps);
+    assert.equal(calls,0);
+    const first=loader.load(),second=loader.load();assert.equal(first,second);
+    const loaded=await first;assert.equal(loaded.get('Polizei').get('horse'),'Reiterstaffel');assert.equal(calls,1);
+    assert.equal(await loader.load(),loaded);assert.equal(calls,1);
+    const fresh=createSchoolingLoader(deps);assert.equal((await fresh.load()).get('Feuerwehr').get('elw2'),'ELW 2 Lehrgang');assert.equal(calls,1);
+    time+=SCHOOLING_TTL;fail=true;await assert.rejects(fresh.load(),/offline/);assert.equal(calls,2);
+    fail=false;await fresh.load();assert.equal(calls,3);
 });
 test('Eigene Quoten validieren Anzahl, Eindeutigkeit und Kapazität',()=>{
     assert.deepEqual(additionalTrainings(undefined),[]);
@@ -92,38 +139,56 @@ test('Eigene Quoten bleiben beim Speichern und erneuten Laden erhalten; alte Ein
         assert.deepEqual(loadAssignmentPreferences().types[3],{ignored:true,target:1});
     } finally {delete globalThis.GM_getValue; delete globalThis.GM_setValue;}
 });
-test('Einstellungen: eigene Ausbildung trotz globalem Skip hinzufügen, Anzahl bearbeiten, speichern und löschen',()=>{
+test('Einstellungen: Lehrgänge bedarfsgerecht laden, filtern und ohne kompletten Neuaufbau bearbeiten',async()=>{
     const stored=new Map([['personnel_assignment_v1',{types:{2:{target:2}},skipUntrained:true}]]);
     globalThis.GM_getValue=(key,fallback)=>stored.get(key)??fallback;
     globalThis.GM_setValue=(key,value)=>stored.set(key,structuredClone(value));
     const car=v(1,2,2);
-    const state={data:{centers:[{id:'10',name:'LS'}],compactVehicles:[car],vehicleByType:new Map([['2',[car]]]),vehicleMeta:meta,byBuilding:new Map([['1',station]])},page:0,search:''};
-    let renders=0;
-    const views=createPersonnelAssignmentViews({state,pageRows:createPagination(state).pageRows,render:()=>renders++});
-    function bind(events={}) {
-        const save={addEventListener:(event,fn)=>save[event]=fn};
-        views.bindPersonnelAssignment({
-            querySelector:sel=>sel==='#lssstat-assignment-save'?save:null,
-            querySelectorAll:sel=>events[sel]??[]
-        });
-        return save;
-    }
+    const state={data:{centers:[{id:'10',name:'LS'}],compactVehicles:[car],vehicleByType:new Map([['2',[car]]]),vehicleMeta:meta,buildingMeta,byBuilding:new Map([['1',station]])},page:0,search:'',tab:'personnel-assignment'};
+    let renders=0,fetches=0;
+    const views=createPersonnelAssignmentViews({state,pageRows:createPagination(state).pageRows,render:()=>renders++,fetchSchoolings:async()=>{fetches++;return schoolings;}});
+    const edit={dataset:{assignmentTrainingEdit:'2'}},add={dataset:{assignmentTrainingAdd:'2'},value:'horse'},
+        count={dataset:{assignmentTrainingCount:'2',index:'0'},value:'2',validity:{}},
+        remove={dataset:{assignmentTrainingRemove:'2',index:'0'}};
+    const handlers={'[data-assignment-training-edit]':[edit],'[data-assignment-training-add]':[add],
+        '[data-assignment-training-count]':[count],'[data-assignment-training-remove]':[remove]};
+    const save={addEventListener:(event,fn)=>save[event]=fn};
+    const row={innerHTML:'',querySelectorAll:sel=>handlers[sel]??[]};
+    const body={innerHTML:'',querySelector:sel=>sel==='#lssstat-assignment-save'?save:null,querySelectorAll:sel=>handlers[sel]??[]};
+    const details={isConnected:true,open:false,addEventListener:(event,fn)=>details[event]=fn};
+    const root={querySelector:sel=>sel==='#lssstat-assignment-settings'?details:sel==='#lssstat-assignment-settings-body'?body:sel.includes('data-assignment-setting-row')?row:null,querySelectorAll:()=>[]};
     try {
-        assert.match(views.personnelAssignmentView(),/Global ignoriert/);
-        const edit={dataset:{assignmentTrainingEdit:'2'}};
-        bind({'[data-assignment-training-edit]':[edit]}); edit.onclick();
-        assert.match(views.personnelAssignmentView(),/Reiterstaffel/);
-        const add={dataset:{assignmentTrainingAdd:'2'},value:'horse'};
-        bind({'[data-assignment-training-add]':[add]}); add.onchange();
         assert.doesNotMatch(views.personnelAssignmentView(),/Global ignoriert/);
-        const count={dataset:{assignmentTrainingCount:'2',index:'0'},value:'2',validity:{}};
-        const save=bind({'[data-assignment-training-count]':[count]});count.oninput();save.click();
+        views.bindPersonnelAssignment(root);assert.equal(fetches,0);
+        details.open=true;details.toggle();
+        await new Promise(resolve=>setImmediate(resolve));
+        assert.equal(fetches,1);assert.match(body.innerHTML,/Global ignoriert/);
+        edit.onclick();
+        assert.match(row.innerHTML,/Reiterstaffel/);assert.doesNotMatch(row.innerHTML,/ELW 2 Lehrgang/);
+        add.value='elw2';add.onchange();assert.doesNotMatch(row.innerHTML,/ELW 2 Lehrgang/);
+        add.value='horse';add.onchange();
+        assert.doesNotMatch(row.innerHTML,/Global ignoriert/);
+        count.oninput();assert.equal(renders,0);
+        save.click();assert.equal(renders,1);
         assert.deepEqual(stored.get('personnel_assignment_v1').types[2].additionalTrainings,[extra('horse',2)]);
         assert.match(views.personnelAssignmentView(),/Ausbildung prüfen/);
-        const remove={dataset:{assignmentTrainingRemove:'2',index:'0'}};
-        const save2=bind({'[data-assignment-training-remove]':[remove]});remove.onclick();save2.click();
+        remove.onclick();assert.equal(renders,1);save.click();
         assert.equal(stored.get('personnel_assignment_v1').types[2].additionalTrainings,undefined);
-        assert.match(views.personnelAssignmentView(),/Global ignoriert/);
-        assert.ok(renders>=4);
+        assert.match(row.innerHTML,/Global ignoriert/);
+        assert.equal(renders,2);
     } finally {delete globalThis.GM_getValue; delete globalThis.GM_setValue;}
+});
+test('Anzeige verwendet Bestandsrevision für Cache-Invalidierung, wiederholte Render nutzen vorhandene Zeilen',()=>{
+    const car=v(1,2,0),byBuilding=new Map([['1',station]]);
+    const get=byBuilding.get.bind(byBuilding);let lookups=0,revision=1;
+    byBuilding.get=key=>{lookups++;return get(key);};
+    const state={data:{centers:[{id:'10',name:'LS'}],compactVehicles:[car],vehicleByType:new Map([['2',[car]]]),vehicleMeta:meta,buildingMeta,byBuilding},page:0,search:''};
+    globalThis.GM_getValue=(key,fallback)=>fallback;
+    try {
+        const views=createPersonnelAssignmentViews({state,pageRows:createPagination(state).pageRows,render:()=>{},dataRevision:()=>revision});
+        const first=views.personnelAssignmentView(),n=lookups;assert.ok(n>0);
+        assert.equal(views.personnelAssignmentView(),first);assert.equal(lookups,n);
+        car.assignedPersonnel=3;revision++;
+        assert.notEqual(views.personnelAssignmentView(),first);assert.ok(lookups>n);
+    } finally {delete globalThis.GM_getValue;}
 });

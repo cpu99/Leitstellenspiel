@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Verwaltungs-Dashboard (Entwicklung)
 // @license      MIT
-// @version      3.6.0-dev.1
+// @version      3.6.0-dev.2
 // @author       cpu99 x ChatGPT
 // @icon         https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/assets/branding/cpu99_icon_64.png
 // @description  Statistik-Dashboard und Fahrzeug- & Gebäudemanager mit Statusverwaltung und Personalverwalter, Anhängerzuweisung, Filtern und Diagrammen
@@ -2274,24 +2274,76 @@
     if (result.reduce((sum, r) => sum + r.min, 0) > target) throw Error("Eigene Ausbildungsquoten überschreiten die Soll-Besatzung");
     return result;
   }
-  function trainingCatalog(vehicleMeta) {
-    const names = /* @__PURE__ */ new Map();
-    const sig = (r) => r && typeof r === "object" && !Array.isArray(r) && Object.keys(r).every((k) => k === "all" || k === "min") && (!("all" in r) || typeof r.all === "boolean") && (!("min" in r) || Number.isSafeInteger(r.min)) && ("all" in r || "min" in r) ? JSON.stringify([r.all === true, r.min ?? 0]) : null;
-    for (const meta of Object.values(vehicleMeta ?? {})) {
-      for (const [dept, group] of Object.entries(meta?.staff?.training ?? {})) {
-        if (!group || typeof group !== "object" || Array.isArray(group)) continue;
-        const official = Object.entries(group).filter(([key2, rule]) => validKey(key2) && sig(rule) !== null);
-        const schooling = meta.schooling?.[dept];
-        const display = schooling && typeof schooling === "object" && !Array.isArray(schooling) ? Object.entries(schooling) : [];
-        for (const [key2, rule] of official) {
-          if (!names.has(key2)) names.set(key2, /* @__PURE__ */ new Set());
-          const same = sig(rule);
-          const matches = display.filter(([name2, r]) => name2.trim() && sig(r) === same);
-          if (matches.length === 1 && official.filter(([, r]) => sig(r) === same).length === 1) names.get(key2).add(matches[0][0]);
-        }
+  function trainingCatalog(schoolings) {
+    if (!schoolings || typeof schoolings !== "object" || Array.isArray(schoolings)) throw Error("Lehrgangskatalog ungültig");
+    const schools = /* @__PURE__ */ new Map();
+    for (const [school, entries] of Object.entries(schoolings)) {
+      if (!school.trim() || !Array.isArray(entries)) throw Error("Lehrgangskatalog ungültig");
+      const lessons = /* @__PURE__ */ new Map();
+      for (const entry of entries) {
+        if (!validKey(entry?.key) || typeof entry.caption !== "string" || !entry.caption.trim() || lessons.has(entry.key))
+          throw Error("Lehrgangskatalog enthält ungültige oder doppelte Einträge");
+        lessons.set(entry.key, entry.caption.trim());
+      }
+      schools.set(school, lessons);
+    }
+    if (!schools.size) throw Error("Lehrgangskatalog leer");
+    return schools;
+  }
+  var smallType = { "0": "18", "2": "20", "6": "19" };
+  var normalType = { "18": "0", "20": "2", "19": "6" };
+  function stationSchoolTypes(station, buildingMeta) {
+    if (!station || station.typeId == null) return null;
+    const type2 = String(station.typeId), effective = station.small ? smallType[type2] ?? type2 : type2;
+    const groups = buildingMeta?.[effective]?.schoolingTypes ?? buildingMeta?.[normalType[effective] ?? smallType[effective]]?.schoolingTypes;
+    return Array.isArray(groups) && groups.every((g) => typeof g === "string" && g.trim()) ? [...new Set(groups)] : null;
+  }
+  function stationTrainingOptions(station, buildingMeta, catalog) {
+    const groups = stationSchoolTypes(station, buildingMeta);
+    if (!catalog || !groups || groups.some((g) => !catalog.has(g))) return null;
+    const labels2 = /* @__PURE__ */ new Map();
+    for (const group of groups) for (const [key2, label] of catalog.get(group)) {
+      if (!labels2.has(key2)) labels2.set(key2, /* @__PURE__ */ new Set());
+      labels2.get(key2).add(label);
+    }
+    return labels2;
+  }
+  function trainingOptionsForType(data, typeId, catalog) {
+    const vehicles = data.vehicleByType?.get(String(typeId)) ?? data.vehicleByType?.get(Number(typeId)) ?? [];
+    const seen = /* @__PURE__ */ new Set();
+    let common = null;
+    for (const v of vehicles) {
+      const station = data.byBuilding.get(v.buildingId);
+      if (!station) return null;
+      const category = String(station.typeId) + ":" + Boolean(station.small);
+      if (seen.has(category)) continue;
+      seen.add(category);
+      const options = stationTrainingOptions(station, data.buildingMeta, catalog);
+      if (!options) return null;
+      if (common === null) common = options;
+      else for (const [key2, labels2] of common) {
+        if (!options.has(key2)) common.delete(key2);
+        else for (const label of options.get(key2)) labels2.add(label);
       }
     }
-    return [...names].map(([key2, labels2]) => ({ key: key2, label: labels2.size === 1 ? [...labels2][0] : key2 })).sort((a, b) => a.label.localeCompare(b.label, "de") || a.key.localeCompare(b.key, "de"));
+    if (common === null) return null;
+    const items = [...common].map(([key2, labels2]) => ({ key: key2, label: [...labels2].sort((a, b) => a.localeCompare(b, "de")).join(" / ") }));
+    const duplicates = /* @__PURE__ */ new Map();
+    for (const x of items) duplicates.set(x.label, (duplicates.get(x.label) ?? 0) + 1);
+    return items.map((x) => ({ ...x, display: duplicates.get(x.label) > 1 ? `${x.label} (${x.key})` : x.label })).sort((a, b) => a.label.localeCompare(b.label, "de") || a.key.localeCompare(b.key, "de"));
+  }
+  function trainingLabel(catalog, key2) {
+    const labels2 = /* @__PURE__ */ new Set();
+    for (const lessons of catalog?.values() ?? []) if (lessons.has(key2)) labels2.add(lessons.get(key2));
+    return labels2.size ? [...labels2].sort((a, b) => a.localeCompare(b, "de")).join(" / ") : null;
+  }
+  function customTrainingError(station, buildingMeta, catalog, rules) {
+    if (!rules.length) return "";
+    if (!catalog) return "Lehrgangskatalog nicht geladen – eigene Ausbildungsquote nicht überprüfbar";
+    const options = stationTrainingOptions(station, buildingMeta, catalog);
+    if (!options) return "Schulzuordnung der Wache unklar – eigene Ausbildungsquote nicht überprüfbar";
+    const invalid = rules.filter((r) => !options.has(r.key));
+    return invalid.length ? "Eigene Ausbildung an dieser Wache nicht verfügbar: " + invalid.map((r) => trainingLabel(catalog, r.key) ?? r.key).join(", ") : "";
   }
   function mergeAdditionalTrainings(official, extra) {
     const merged = new Map(official.map((r) => [r.key, { ...r }]));
@@ -2557,9 +2609,13 @@
     const byStation = /* @__PURE__ */ new Map();
     const fleet = data.compactVehicles;
     if (!Array.isArray(fleet)) return () => false;
-    for (const v of fleet) {
+    const couldMatter = (type2) => {
+      const m = data.vehicleMeta[type2];
+      return !m || (m.isTrailer || m.isSwapBody || m.isRollOffContainer) && !noTraining.has(String(type2));
+    };
+    function inspect(v) {
       const m = data.vehicleMeta[v.typeId];
-      if (m && (!(m.isTrailer || m.isSwapBody || m.isRollOffContainer) || noTraining.has(String(v.typeId)))) continue;
+      if (!couldMatter(v.typeId)) return;
       let risk = byStation.get(String(v.buildingId));
       if (!risk) {
         risk = { unknown: false, types: /* @__PURE__ */ new Set() };
@@ -2568,13 +2624,16 @@
       if (!m || !Array.isArray(m.tractiveVehicles) || !m.tractiveVehicles.length || m.tractiveVehicles.some((id) => !/^\d+$/.test(String(id)))) risk.unknown = true;
       else for (const id of m.tractiveVehicles) risk.types.add(String(id));
     }
+    const groups = data.vehicleByType instanceof Map ? [...data.vehicleByType] : null;
+    if (groups && groups.every(([, items]) => Array.isArray(items)) && groups.reduce((n, [, items]) => n + items.length, 0) === fleet.length) {
+      for (const [type2, items] of groups) if (couldMatter(type2)) for (const v of items) inspect(v);
+    } else for (const v of fleet) inspect(v);
     return (v) => {
       const risk = byStation.get(String(v.buildingId));
       return noTraining.has(String(v.typeId)) && !risk?.unknown && !risk?.types.has(String(v.typeId));
     };
   }
-  function assignmentTypes(data) {
-    const skippable = localTrainingSkips(data);
+  function assignmentTypes(data, skippable = localTrainingSkips(data)) {
     return [...data.vehicleByType].flatMap(([id, vehicles]) => {
       const meta = data.vehicleMeta[id];
       const bounds = personnelBounds(meta);
@@ -2606,10 +2665,12 @@
     }
     if (reasons.length) return { ...row, target: missingCount && reasons.length === 1 ? override === null ? desired : Math.min(desired, override) : null, reason: reasons.join(" · ") };
     const target = override === null ? desired : Math.min(desired, override);
-    try {
-      additionalTrainings(pref.additionalTrainings, target);
-    } catch (e) {
-      return { ...row, target, reason: e.message };
+    if (hasAdditionalTrainings(pref)) {
+      try {
+        additionalTrainings(pref.additionalTrainings, target);
+      } catch (e) {
+        return { ...row, target, reason: e.message };
+      }
     }
     return { ...row, target, status: v.assignedPersonnel < target ? "under" : v.assignedPersonnel > target ? "over" : hasAdditionalTrainings(pref) ? "qualification" : "equal" };
   }
@@ -2621,10 +2682,10 @@
       return [{ id: String(id), name: meta?.caption ?? v.type ?? String(id) }];
     }).sort((a, b) => a.name.localeCompare(b.name, "de"));
   }
-  function assignmentRows(data, prefs, { center = "all", type: type2 = "all", search = "", verificationCache = null, skipUntrained = false } = {}) {
+  function assignmentRows(data, prefs, { center = "all", type: type2 = "all", search = "", verificationCache = null, skipUntrained = false, trainingSkips = null } = {}) {
     const q = search.trim().toLocaleLowerCase("de");
     const rows = [];
-    const skippable = skipUntrained ? localTrainingSkips(data) : () => false;
+    const skippable = skipUntrained ? trainingSkips ?? localTrainingSkips(data) : () => false;
     const indexed = type2 === "all" ? null : data.vehicleByType?.get(String(type2)) ?? data.vehicleByType?.get(Number(type2));
     const now = Date.now();
     for (const v of indexed ?? data.compactVehicles) {
@@ -2634,9 +2695,11 @@
       if (q && ![v.name, v.type, v.id, station?.name, station?.id].some((x) => String(x ?? "").toLocaleLowerCase("de").includes(q))) continue;
       const verified = verificationEntry(v, station, verificationCache, now);
       const effective = verified ? { ...v, assignedPersonnel: verified.count } : v;
-      let row = assignmentRow(effective, station, data.vehicleMeta[v.typeId], skippable(v) && !hasAdditionalTrainings(prefs[v.typeId]) ? { ...prefs[v.typeId], ignored: true } : prefs[v.typeId]);
+      const pref = prefs[v.typeId];
+      const row = assignmentRow(effective, station, data.vehicleMeta[v.typeId], skippable(v) && !hasAdditionalTrainings(pref) ? { ignored: true } : pref);
       if (row) {
-        row = { ...row, apiCount: v.assignedPersonnel, verified };
+        row.apiCount = v.assignedPersonnel;
+        row.verified = verified;
         if (verified?.warning && row.status !== "ignored") row.reason = verified.warning;
         if (verified?.ambiguous && row.status !== "ignored") row.reason = verified.error ? `Einzelprüfung: ${verified.error}` : "Mehrere gleichnamige Fahrzeuge mit Personalbindungen – Einzelprüfung nötig";
         rows.push(row);
@@ -2649,6 +2712,51 @@
     if (force) return true;
     if (!planning) return row.verified?.source !== "vehicle" || row.verified?.ambiguous === true;
     return ["under", "over", "unknown", "qualification"].includes(row.status);
+  }
+
+  // src/modules/personnel-schooling-api.js
+  var KEY2 = "personnel_schooling_catalog_v1";
+  var SCHOOLING_TTL = 24 * 60 * 60 * 1e3;
+  function createSchoolingLoader({
+    fetchSchoolings = () => external("https://api.lss-manager.de/de_DE/schoolings"),
+    now = () => Date.now(),
+    read = (key2, fallback) => GM_getValue(key2, fallback),
+    write = (key2, value) => GM_setValue(key2, value)
+  } = {}) {
+    let catalog = null, pending = null, loadedAt = 0;
+    const isCurrent = () => {
+      const time = now();
+      return !!catalog && time >= loadedAt && time - loadedAt < SCHOOLING_TTL;
+    };
+    return {
+      isCurrent,
+      load() {
+        const time = now();
+        if (isCurrent()) return Promise.resolve(catalog);
+        if (pending) return pending;
+        try {
+          const saved = read(KEY2, null);
+          if (saved && Number.isFinite(saved.at) && saved.at <= time && time - saved.at < SCHOOLING_TTL) {
+            catalog = trainingCatalog(saved.raw);
+            loadedAt = saved.at;
+            return Promise.resolve(catalog);
+          }
+        } catch {
+        }
+        pending = Promise.resolve().then(fetchSchoolings).then((raw) => {
+          catalog = trainingCatalog(raw);
+          loadedAt = now();
+          try {
+            write(KEY2, { at: loadedAt, raw });
+          } catch {
+          }
+          return catalog;
+        }).finally(() => {
+          pending = null;
+        });
+        return pending;
+      }
+    };
   }
 
   // src/modules/personnel-planning.js
@@ -2712,7 +2820,7 @@
     for (const slot of slots) visit(slot, /* @__PURE__ */ new Set());
     return assigned;
   }
-  function planBuilding(rows, snapshot, metaByType, prefs) {
+  function planBuilding(rows, snapshot, metaByType, prefs, { validateAdditionalTraining = () => "" } = {}) {
     const { persons, crew, vehicles, bindings } = snapshot;
     const people = persons.map((p) => ({ ...p, id: String(p.id) }));
     if (new Set(people.map((p) => p.id)).size !== people.length || people.some((p) => !Array.isArray(p.trainings) || typeof p.bound !== "string" || typeof p.available !== "boolean")) throw Error("Personaldaten unvollständig");
@@ -2763,6 +2871,10 @@
           else official.push({ key: key2, all: true, min: 0 });
         }
         const extra = additionalTrainings(prefs.types[r.v.typeId]?.additionalTrainings);
+        if (extra.length) {
+          const error = validateAdditionalTraining(r, extra);
+          if (error) throw Error(error);
+        }
         const rules = mergeAdditionalTrainings(official, extra);
         if (prefs.skipUntrained && rules.length === 0) {
           out.status = "ignored";
@@ -2997,43 +3109,170 @@
     qualification: "Ausbildung prüfen"
   };
   var policies = [["strict", "Nur Personal ohne Ausbildung"], ["prefer", "Ohne Ausbildung bevorzugen"], ["any", "Beliebiges Personal"]];
-  function createPersonnelAssignmentViews({ state, pageRows, render }) {
+  function createPersonnelAssignmentViews({ state, pageRows, render, dataRevision = () => 0, fetchSchoolings }) {
     let saved = loadAssignmentPreferences();
     let draft = structuredClone(saved);
-    let cache = loadVerificationCache(), checking = false, cancelCheck = false;
+    let cache = loadVerificationCache(), cacheVersion = 0, checking = false, cancelCheck = false;
     let checkMessage = "";
     let preview = null, previewPage = 0, advancedOpen = false;
     const canExecute = (r) => executable(r, saved.allowPartial);
     const skipBlocked = () => saved.skipBlocked !== false;
     let executing = false, activeVehicle = "", executionMessage = "", executionProgress = null;
-    let settingsOpen = false, editingTraining = null, catalogMeta = null, catalog = [], center = "all", type2 = "all", status = "needs", message = "";
+    let settingsOpen = false, editingTraining = null, center = "all", type2 = "all", status = "needs", message = "";
     const busy = () => state.loading || state.writing;
     const readPref = (id) => draft.types[id] ?? {};
     const display = (n) => n == null ? "—" : fmt(n);
     const update = (id, patch) => {
       draft.types[id] = { ...readPref(id), ...patch };
     };
+    const schoolingLoader = createSchoolingLoader({ fetchSchoolings });
+    let catalog = null, catalogStatus = "idle", catalogPromise = null, catalogMessage = "", activeRoot = null;
+    let inventory = null;
+    function indexes() {
+      const d = state.data, revision = dataRevision();
+      if (!inventory || inventory.data !== d || inventory.revision !== revision || inventory.size !== d.compactVehicles.length)
+        inventory = { data: d, revision, size: d.compactVehicles.length, options: /* @__PURE__ */ new Map(), catalog: null };
+      return inventory;
+    }
+    function trainingSkips() {
+      const index = indexes();
+      return index.skippable ??= localTrainingSkips(index.data);
+    }
+    function settingTypes() {
+      const index = indexes();
+      if (!index.types) {
+        index.types = assignmentTypes(index.data, trainingSkips());
+        index.typeById = new Map(index.types.map((t) => [String(t.id), t]));
+      }
+      return index.types;
+    }
+    function filterTypesForInventory() {
+      const index = indexes();
+      return index.filters ??= assignmentFilterTypes(index.data);
+    }
+    function typeOptions(id) {
+      if (!catalog) return null;
+      const index = indexes();
+      if (index.catalog !== catalog) {
+        index.catalog = catalog;
+        index.options.clear();
+      }
+      id = String(id);
+      if (!index.options.has(id)) index.options.set(id, trainingOptionsForType(index.data, id, catalog));
+      return index.options.get(id);
+    }
+    function scopedRows() {
+      return assignmentRows(state.data, saved.types, {
+        center,
+        type: type2,
+        search: state.search,
+        verificationCache: cache,
+        skipUntrained: saved.skipUntrained,
+        trainingSkips: saved.skipUntrained ? trainingSkips() : null
+      });
+    }
+    let displayed = null;
+    function displaySnapshot() {
+      const index = indexes(), now = Date.now();
+      const scope = JSON.stringify([center, type2, state.search]);
+      if (displayed && displayed.index === index && displayed.saved === saved && displayed.scope === scope && displayed.cacheVersion === cacheVersion && now >= displayed.at && now < displayed.expires) return displayed;
+      const rows = scopedRows();
+      const counts = Object.fromEntries(Object.keys(labels).map((k) => [k, 0]));
+      const diagnostics = /* @__PURE__ */ new Map();
+      let checked = 0, differences = 0, expires = Infinity;
+      for (const r of rows) {
+        counts[r.status]++;
+        if (r.verified) {
+          expires = Math.min(expires, r.verified.at + VERIFICATION_TTL);
+          if (r.status !== "ignored" && !r.verified.ambiguous) {
+            checked++;
+            if (r.apiCount !== r.verified.count) differences++;
+          }
+        }
+        if (r.status === "unknown") {
+          const key2 = `${r.v.type} (Typ ${r.v.typeId}): ${r.reason}`;
+          diagnostics.set(key2, (diagnostics.get(key2) ?? 0) + 1);
+        }
+      }
+      displayed = {
+        index,
+        saved,
+        scope,
+        cacheVersion,
+        at: now,
+        expires,
+        rows,
+        counts,
+        checked,
+        differences,
+        diagnosticRows: [...diagnostics].sort((a, b) => b[1] - a[1]),
+        sortKey: null,
+        sorted: null
+      };
+      return displayed;
+    }
+    function requiredCatalog() {
+      return Object.values(saved.types).some((p) => !p.ignored && hasAdditionalTrainings(p));
+    }
+    function ensureCatalog(retry = false) {
+      if (catalogPromise) return catalogPromise;
+      if (catalogStatus === "ready" && schoolingLoader.isCurrent()) return Promise.resolve(catalog);
+      if (catalogStatus === "error" && !retry) return Promise.resolve(null);
+      catalogStatus = "loading";
+      catalog = null;
+      catalogPromise = schoolingLoader.load().then((value) => {
+        catalog = value;
+        catalogStatus = "ready";
+        catalogMessage = "";
+        return value;
+      }).catch((e) => {
+        catalog = null;
+        catalogStatus = "error";
+        catalogMessage = e.message;
+        return null;
+      }).finally(() => {
+        catalogPromise = null;
+        if (settingsOpen) refreshSettings();
+      });
+      return catalogPromise;
+    }
+    const planOptions = (d) => ({ validateAdditionalTraining: (r, extra) => customTrainingError(r.station, d.buildingMeta, catalog, extra) });
     function trainingEditor(t, p) {
       const open = editingTraining === String(t.id);
       const rules = Array.isArray(p.additionalTrainings) ? p.additionalTrainings : [];
       const malformed = hasAdditionalTrainings(p) && (!Array.isArray(p.additionalTrainings) || rules.some((r) => !r || typeof r.key !== "string"));
-      const labelFor = (key2) => catalog.find((x) => x.key === key2)?.label ?? key2;
+      const options = open || rules.length ? typeOptions(t.id) : null;
+      const byKey = new Map((options ?? []).map((x) => [x.key, x]));
+      const labelFor = (key2) => byKey.get(key2)?.label ?? trainingLabel(catalog, key2) ?? (catalog ? "Unbekannter Lehrgang (" + key2 + ")" : "Gespeicherte Ausbildung");
+      const unavailable = (key2) => catalogStatus === "ready" && !byKey.has(key2);
       const disabled = busy() || p.ignored;
-      const summary = malformed ? "Ungültige Vorgaben" : rules.length ? rules.map((r) => `${esc(r.min)}× ${esc(labelFor(r.key))}`).join(", ") : "Keine";
+      const summary = malformed ? "Ungültige Vorgaben" : rules.length ? rules.map((r) => `${esc(r.min)}× ${esc(labelFor(r.key))}${unavailable(r.key) ? " (nicht verfügbar)" : ""}`).join(", ") : "Keine";
       if (!open) return `<div class="assignment-training-summary">${summary} <button type="button" data-assignment-training-edit="${esc(t.id)}" ${disabled ? "disabled" : ""}>${rules.length ? "Bearbeiten" : "+ Ausbildung"}</button></div>`;
-      const available = catalog.filter((x) => !rules.some((r) => r?.key === x.key));
+      const chosen = new Set(rules.map((r) => r?.key));
+      const available = (options ?? []).filter((x) => !chosen.has(x.key));
       const disabledAttr = disabled ? "disabled" : "";
+      const placeholder = catalogStatus === "loading" ? "Lehrgänge werden geladen …" : catalogStatus !== "ready" ? "Lehrgangskatalog nicht verfügbar" : options === null ? "Schulzuordnung unklar" : !available.length ? "Keine weiteren passenden Lehrgänge" : "Ausbildung hinzufügen …";
       return `<div class="assignment-training-editor">
             ${malformed ? `<div class="muted">Ungültige Vorgaben. <button type="button" data-assignment-training-reset="${esc(t.id)}" ${disabledAttr}>Zurücksetzen</button></div>` : rules.map((r, i) => `<div class="assignment-training-line">
-                <label title="${esc(r.key)}">${esc(labelFor(r.key))}</label>
+                <label title="${esc(r.key)}">${esc(labelFor(r.key))}${unavailable(r.key) ? " (nicht verfügbar)" : ""}</label>
                 <input type="number" min="1" max="${t.max}" step="1" aria-label="Mindestanzahl ${esc(labelFor(r.key))}" value="${esc(r.min ?? "")}" data-assignment-training-count="${esc(t.id)}" data-index="${i}" ${disabledAttr}>
                 <button type="button" data-assignment-training-remove="${esc(t.id)}" data-index="${i}" aria-label="${esc(labelFor(r.key))} entfernen" ${disabledAttr}>×</button></div>`).join("")}
-            <div class="assignment-training-line"><select data-assignment-training-add="${esc(t.id)}" aria-label="Zusätzliche Ausbildung für ${esc(t.name)}" ${disabled || malformed || !available.length ? "disabled" : ""}><option value="">Ausbildung hinzufügen …</option>
-                ${available.map((x) => `<option value="${esc(x.key)}">${esc(catalog.some((other) => other.key !== x.key && other.label === x.label) ? `${x.label} (${x.key})` : x.label)}</option>`).join("")}</select>
+            <div class="assignment-training-line"><select data-assignment-training-add="${esc(t.id)}" aria-label="Zusätzliche Ausbildung für ${esc(t.name)}" ${disabled || malformed || !available.length ? "disabled" : ""}><option value="">${esc(placeholder)}</option>
+                ${available.map((x) => `<option value="${esc(x.key)}">${esc(x.display)}</option>`).join("")}</select>
                 <button type="button" data-assignment-training-edit="${esc(t.id)}">Fertig</button></div>
         </div>`;
     }
-    function settings(types) {
+    function settingsRow(t) {
+      const p = readPref(t.id);
+      const global = draft.skipUntrained && t.globalSkip && !hasAdditionalTrainings(p);
+      return `<td>${esc(t.name)}${global ? '<div class="muted">Global ignoriert</div>' : ""}</td><td><input type="checkbox" role="switch" class="assignment-switch"
+            aria-label="${esc(t.name)} ignorieren" data-assignment-ignore="${esc(t.id)}" ${p.ignored || global ? "checked" : ""} ${busy() || global ? "disabled" : ""}></td>
+            <td class="num">${fmt(t.min)}</td><td class="num">${fmt(t.max)}</td>
+            <td><input type="number" min="${t.min}" max="${t.max}" step="1" placeholder="${t.max}"
+            aria-label="Soll für ${esc(t.name)}" data-assignment-target="${esc(t.id)}" value="${esc(t.min === t.max ? t.max : p.target ?? "")}"
+            ${global || p.ignored || busy() || t.min === t.max ? "disabled" : ""}></td><td>${trainingEditor(t, p)}</td>`;
+    }
+    function settingsContent() {
       const options = [
         ["skipUntrained", "Fahrzeuge ohne Ausbildungsanforderungen überspringen", "Eigene Ausbildungsquoten sind ausgenommen. Eigene Sollwerte bleiben erhalten. Mögliche Ausbildungsanhänger derselben Wache werden berücksichtigt; die tatsächliche Kopplung wird bei der Planung geprüft."],
         ["skipFull", "Schnellmodus: laut API/Cache volle Fahrzeuge überspringen", "Fahrzeuge mit eigenen Ausbildungsquoten werden trotzdem geprüft. Kann sonst falsch als voll gemeldete Fahrzeuge übersehen. Deaktivieren für eine vollständige Einzelprüfung bei Planung und Zuweisung."],
@@ -3041,12 +3280,9 @@
         ["allowPartial", "Teilbesetzungen zulassen", "Passendes Personal auch bei nicht vollständig erreichbarem Soll ergänzen."],
         ["removeExcess", "Überschüssiges Personal entfernen", "Bestehende Bindungen oberhalb des Solls lösen, sofern Ausbildungsquoten erhalten bleiben. Freie Personen beim nächsten Lauf neu einplanen."]
       ];
-      return `<details id="lssstat-assignment-settings" class="personnel-defaults" ${settingsOpen ? "open" : ""}>
-            <summary>⚙ Einstellungen und Soll-Besatzungen</summary>
-            <div class="personnel-defaults-content">
-            <p class="muted">Leer = API-Maximum. Individuelle Fahrzeuggrenzen werden berücksichtigt.
-            Einstellungen gelten leitstellenübergreifend und ändern keine Personalbindungen.</p>
-            <p class="muted">Zusätzliche Ausbildungen sind Mindestquoten je Typ. Offizielle Pflichtausbildungen gelten weiter; gleiche Ausbildung = höhere Quote, verschiedene Mindestquoten = getrennte Personen. Falsche bestehende Vollbesatzungen werden gemeldet, nicht automatisch umbesetzt.</p>
+      return `<p class="muted">Leer = API-Maximum. Individuelle Fahrzeuggrenzen werden berücksichtigt. Einstellungen gelten leitstellenübergreifend und ändern keine Personalbindungen.</p>
+            <p class="muted">Zusätzliche Ausbildungen sind Mindestquoten je Typ. Nur Lehrgänge, die an allen Wachen mit diesem Fahrzeugtyp verfügbar sind, werden angeboten. Offizielle Pflichtausbildungen gelten weiter; gleiche Ausbildung = höhere Quote, verschiedene Mindestquoten = getrennte Personen. Falsche bestehende Vollbesatzungen werden nicht automatisch umbesetzt.</p>
+            ${catalogStatus === "loading" ? '<div class="muted">Lehrgangskatalog wird geladen …</div>' : catalogStatus === "error" ? `<div class="notice">Lehrgangskatalog nicht verfügbar: ${esc(catalogMessage)} <button type="button" id="lssstat-assignment-schoolings-retry" ${busy() ? "disabled" : ""}>Erneut laden</button></div>` : ""}
             <div style="margin:8px 0 16px">${options.map(([key2, label, description]) => `<div style="margin:8px 0"><label><input type="checkbox" role="switch" class="assignment-switch" data-assignment-option="${key2}" ${draft[key2] ? "checked" : ""} ${busy() ? "disabled" : ""}> ${esc(label)}</label><div class="muted">${esc(description)}</div></div>`).join("")}</div>
             <div class="personnel-defaults-table">${table([
         ["Fahrzeugtyp"],
@@ -3055,21 +3291,30 @@
         ["Max. Besatzung", true],
         ["Eigenes Soll"],
         ["Zusätzliche Ausbildung"]
-      ], types.map((t) => {
-        const p = readPref(t.id);
-        const global = draft.skipUntrained && t.globalSkip && !hasAdditionalTrainings(p);
-        return `<tr><td>${esc(t.name)}${global ? '<div class="muted">Global ignoriert</div>' : ""}</td><td><input type="checkbox" role="switch" class="assignment-switch"
-                    aria-label="${esc(t.name)} ignorieren" data-assignment-ignore="${esc(t.id)}" ${p.ignored || global ? "checked" : ""} ${busy() || global ? "disabled" : ""}></td>
-                    <td class="num">${fmt(t.min)}</td><td class="num">${fmt(t.max)}</td>
-                    <td><input type="number" min="${t.min}" max="${t.max}" step="1" placeholder="${t.max}"
-                    aria-label="Soll für ${esc(t.name)}" data-assignment-target="${esc(t.id)}" value="${esc(t.min === t.max ? t.max : p.target ?? "")}"
-                    ${global || p.ignored || busy() || t.min === t.max ? "disabled" : ""}></td><td>${trainingEditor(t, p)}</td></tr>`;
-      }).join(""), ["25%", "10%", "12%", "12%", "13%", "28%"])}</div>
+      ], settingTypes().map((t) => `<tr data-assignment-setting-row="${esc(t.id)}">${settingsRow(t)}</tr>`).join(""), ["25%", "10%", "12%", "12%", "13%", "28%"])}</div>
             <div class="toolbar" style="margin:12px 0"><label>Personal für Fahrzeuge ohne Ausbildungsanforderungen:
                 ${personnelSelect("lssstat-assignment-policy", draft.policy, policies)}</label></div>
             <div class="personnel-defaults-footer"><button class="primary" id="lssstat-assignment-save" ${busy() ? "disabled" : ""}>Einstellungen speichern</button>
             <span class="muted">Dauerhaft in Tampermonkey gespeichert</span></div>
-            </div></details>`;
+            ${message ? `<div class="notice">${esc(message)}</div>` : ""}`;
+    }
+    function settings() {
+      return `<details id="lssstat-assignment-settings" class="personnel-defaults" ${settingsOpen ? "open" : ""}>
+            <summary>⚙ Einstellungen und Soll-Besatzungen</summary>
+            <div id="lssstat-assignment-settings-body" class="personnel-defaults-content">${settingsOpen ? settingsContent() : ""}</div></details>`;
+    }
+    function refreshSettings() {
+      const body = activeRoot?.querySelector("#lssstat-assignment-settings-body");
+      if (!body || !settingsOpen) return;
+      body.innerHTML = settingsContent();
+      bindSettings(body);
+    }
+    function refreshSettingRow(id) {
+      const t = indexes().typeById?.get(String(id));
+      const row = activeRoot?.querySelector(`[data-assignment-setting-row="${id}"]`);
+      if (!row || !t) return;
+      row.innerHTML = settingsRow(t);
+      bindSettingRows(row);
     }
     function previewView() {
       if (!preview) return "";
@@ -3095,39 +3340,27 @@
                 <td><a href="/vehicles/${encodeURIComponent(r.id)}" target="_blank" rel="noopener">${esc(r.name)}</a></td><td>${esc(r.station ?? "Unbekannt")}</td>
                 <td class="num">${display(r.current)}</td><td class="num">${display(r.target)}</td><td class="num">${r.removals?.length ? "-" + fmt(r.removals.length) : "+" + fmt(r.assignments.length)}</td>
                 <td>${esc({ complete: "Vollständig", shortage: "Personalmangel", blocked: "Blockiert", ignored: "Ignoriert" }[r.status])}<div class="muted">${esc(r.reason)}</div>
-                ${planActionCount(r) ? `<details><summary>${r.removals?.length ? "Zu lösende Bindungen" : "Geplantes Personal"} (${planActionCount(r)})</summary>${(r.removals?.length ? r.removals : r.assignments).map((p) => `<div>${esc(p.id)}: ${esc(p.trainings.join(", ") || "Ohne Ausbildung")}</div>`).join("")}</details>` : ""}</td></tr>`).join("") || '<tr><td colspan="6">Noch keine Ergebnisse.</td></tr>')}
+                ${planActionCount(r) ? `<details><summary>${r.removals?.length ? "Zu lösende Bindungen" : "Geplantes Personal"} (${planActionCount(r)})</summary>${(r.removals?.length ? r.removals : r.assignments).map((p) => `<div>${esc(p.id)}: ${esc(p.trainings.map((key2) => trainingLabel(catalog, key2) ?? key2).join(", ") || "Ohne Ausbildung")}</div>`).join("")}</details>` : ""}</td></tr>`).join("") || '<tr><td colspan="6">Noch keine Ergebnisse.</td></tr>')}
             <div class="toolbar"><button class="lssstat-bulk-action" id="lssstat-assignment-execute-plan" ${busy() || preview.running || preview.partial || !executableCount || !skipBlocked() && blocked ? "disabled" : ""}>Plan ausführen (${fmt(executableCount)} Änderungen)</button><span class="muted">${saved.allowPartial ? "Teilbesetzungen sind zugelassen." : "Nur vollständig planbare Fahrzeuge."}</span></div>
             <div class="toolbar"><button id="lssstat-assignment-plan-prev" ${previewPage === 0 ? "disabled" : ""}>Zurück</button><span>Seite ${previewPage + 1} / ${pages}</span><button id="lssstat-assignment-plan-next" ${previewPage + 1 >= pages ? "disabled" : ""}>Weiter</button></div></div>`;
     }
     function personnelAssignmentView() {
       const d = state.data;
-      const types = assignmentTypes(d);
-      if (catalogMeta !== d.vehicleMeta) {
-        catalogMeta = d.vehicleMeta;
-        catalog = trainingCatalog(d.vehicleMeta);
-      }
       if (center !== "all" && !d.centers.some((c) => c.id === center)) center = "all";
-      const filterTypes = assignmentFilterTypes(d);
+      const filterTypes = filterTypesForInventory();
       if (type2 !== "all" && !filterTypes.some((t) => t.id === type2)) type2 = "all";
-      const rows = assignmentRows(d, saved.types, { center, type: type2, search: state.search, verificationCache: cache, skipUntrained: saved.skipUntrained });
-      const counts = Object.fromEntries(Object.keys(labels).map((k) => [k, 0]));
-      const diagnostics = /* @__PURE__ */ new Map();
-      const checked = rows.filter((r) => r.status !== "ignored" && r.verified && !r.verified.ambiguous).length;
-      const differences = rows.filter((r) => r.status !== "ignored" && r.verified && !r.verified.ambiguous && r.apiCount !== r.verified.count).length;
-      for (const r of rows) {
-        counts[r.status]++;
-        if (r.status === "unknown") {
-          const key2 = `${r.v.type} (Typ ${r.v.typeId}): ${r.reason}`;
-          diagnostics.set(key2, (diagnostics.get(key2) ?? 0) + 1);
-        }
-      }
-      const diagnosticRows = [...diagnostics].sort((a, b) => b[1] - a[1]);
-      const visible = (r) => status === "all" || (status === "needs" ? ["under", "over", "unknown", "qualification"].includes(r.status) : r.status === status);
-      const shown = rows.filter(visible);
+      const snapshot = displaySnapshot();
+      const { rows, counts, checked, differences, diagnosticRows } = snapshot;
       const sorting = tableSorting(state, "personnel-assignment");
-      const { items, pageCtl } = pageRows(sorting.rows(shown));
+      const sortKey = JSON.stringify([status, sorting.selected]);
+      if (snapshot.sortKey !== sortKey) {
+        const visible = (r) => status === "all" || (status === "needs" ? ["under", "over", "unknown", "qualification"].includes(r.status) : r.status === status);
+        snapshot.sorted = sorting.rows(rows.filter(visible));
+        snapshot.sortKey = sortKey;
+      }
+      const { items, pageCtl } = pageRows(snapshot.sorted);
       return `<h3>Personalzuweisung</h3><div class="notice">Leitstellenbereich und Fahrzeugtyp auswählen, dann „Personal zuweisen“. Nach Bestätigung prüft und bearbeitet das Dashboard jede Wache direkt. Für eine vollständige Vorschau „Zuweisungsplan erstellen“ wählen.</div>
-            ${settings(types)}${message ? `<div class="notice">${esc(message)}</div>` : ""}
+            ${settings()}
             <div class="toolbar" style="margin:12px 0">${centerFilter("lssstat-assignment-center", center, d.centers)}
             <label>Fahrzeugtyp: ${personnelSelect("lssstat-assignment-type", type2, [["all", "Alle Fahrzeugtypen"], ...filterTypes.map((t) => [t.id, t.name])])}</label>
             <label>Anzeigen: ${personnelSelect("lssstat-assignment-status", status, [["needs", "Handlungsbedarf"], ["all", "Alle Fahrzeuge"], ...Object.entries(labels)])}</label></div>
@@ -3159,7 +3392,12 @@
     async function runVerification(force, planning = false) {
       if (busy() || checking) return;
       const d = state.data;
-      const candidates = assignmentRows(d, saved.types, { center, type: type2, search: state.search, verificationCache: cache, skipUntrained: saved.skipUntrained }).filter((r) => verificationCandidate(r, { force, planning }));
+      if (planning && !schoolingLoader.isCurrent() && requiredCatalog() && scopedRows().some((r) => r.status !== "ignored" && hasAdditionalTrainings(saved.types[r.v.typeId]))) {
+        const before = [saved, center, type2, state.search, state.tab];
+        await ensureCatalog(true);
+        if (busy() || checking || d !== state.data || before.some((v, i) => v !== [saved, center, type2, state.search, state.tab][i])) return;
+      }
+      const candidates = scopedRows().filter((r) => verificationCandidate(r, { force, planning }));
       const forceIndividual = !planning || force;
       const groups = /* @__PURE__ */ new Map();
       for (const r of candidates) {
@@ -3199,6 +3437,7 @@
         for (const [buildingId, rows] of groups) {
           if (cancelCheck || state.stopWrite || state.data !== d || planning && state.search !== selectedSearch) break;
           for (const r of rows) delete cache[r.v.id];
+          cacheVersion++;
           try {
             const resultData = await verifyBuilding(rows[0].station, d.vehiclesByBuilding.get(buildingId) ?? [], {
               vehicleIds: rows.map((r) => r.v.id),
@@ -3213,8 +3452,9 @@
               cacheBuildingBindings(cache, d.vehiclesByBuilding.get(buildingId) ?? [], rows[0].station, bindings, rows.map((r) => r.v.id));
             }
             if (planning && preview && !cancelCheck && !state.stopWrite && ![...bindings.values()].some((e) => e.stopVerification)) {
-              preview.rows.push(...planBuilding(rows, resultData, d.vehicleMeta, saved));
+              preview.rows.push(...planBuilding(rows, resultData, d.vehicleMeta, saved, planOptions(d)));
             }
+            cacheVersion++;
             for (const r of rows) {
               const original = d.vehicleById.get(r.v.id);
               const result = bindings.get(r.v.id);
@@ -3269,6 +3509,11 @@
     async function executePreview(direct = false) {
       if (busy() || checking || !direct && (!preview || preview.running || preview.partial)) return;
       const d = state.data;
+      if (!schoolingLoader.isCurrent() && requiredCatalog() && scopedRows().some((r) => r.status !== "ignored" && hasAdditionalTrainings(saved.types[r.v.typeId]))) {
+        const before = [saved, center, type2, state.search, state.tab, preview];
+        await ensureCatalog(true);
+        if (busy() || checking || d !== state.data || before.some((v, i) => v !== [saved, center, type2, state.search, state.tab, preview][i])) return;
+      }
       const approved = direct ? null : preview;
       const scope = direct ? { data: d, saved, center, type: type2, search: state.search } : approved;
       const sameScope = () => scope.data === state.data && scope.saved === saved && scope.center === center && scope.type === type2 && scope.search === state.search;
@@ -3304,7 +3549,7 @@
         render();
         return;
       }
-      const currentRows = new Map(assignmentRows(d, saved.types, { center, type: type2, search: state.search, verificationCache: cache, skipUntrained: saved.skipUntrained }).map((r) => [String(r.v.id), r]));
+      const currentRows = new Map(scopedRows().map((r) => [String(r.v.id), r]));
       const groups = /* @__PURE__ */ new Map(), eligibleIds = new Set(targets.map((r) => String(r.id)));
       const candidates = direct ? [...currentRows.values()].filter((r) => r.status !== "ignored" && r.station && (saved.skipFull === false || ["under", "over", "unknown", "qualification"].includes(r.status))) : approved.rows.map((p) => currentRows.get(String(p.id)));
       for (const r of candidates) {
@@ -3350,7 +3595,7 @@
       state.writeLog = [];
       const batch = state.batchProgress = { label: "Personalzuweisung", total: activeGroups.length, changed: 0, skipped: 0, errors: 0, phase: "running", startedAt: Date.now(), unit: "Wachen" };
       let confirmed = 0, removed = 0, finished = 0, partialFinished = 0, skipped = 0, fatal = "", lastRender = 0;
-      let processedBuildings = 0, currentBuilding = "", stage = "";
+      let processedBuildings = 0, currentBuilding = "", stage = "", lastCacheSave = Date.now();
       const reservedPeople = /* @__PURE__ */ new Set();
       const hardStop = () => !sameScope();
       const stop = () => cancelCheck || state.stopWrite || hardStop();
@@ -3373,7 +3618,10 @@
       };
       const cacheCount = (r, count) => {
         const original = d.vehicleById.get(r.v.id);
-        if (original) cache[r.v.id] = { count, source: "vehicle", at: Date.now(), signature: verificationSignature(original, r.station) };
+        if (original) {
+          cacheVersion++;
+          cache[r.v.id] = { count, source: "vehicle", at: Date.now(), signature: verificationSignature(original, r.station) };
+        }
       };
       try {
         progress();
@@ -3393,8 +3641,9 @@
             snapshot = await verifyBuilding(rows[0].station, d.vehiclesByBuilding.get(buildingId) ?? [], { vehicleIds: rows.map((r) => r.v.id), detailed: true, vehicleMeta: d.vehicleMeta, forceIndividual: saved.skipFull === false, shouldStop: stop });
             if (stop()) break;
             if ([...snapshot.bindings.values()].some((e) => e.stopVerification)) throw Object.assign(Error("Server hat Prüfung abgebrochen"), { stopVerification: true });
-            const plans = planBuilding(rows, snapshot, d.vehicleMeta, saved);
+            const plans = planBuilding(rows, snapshot, d.vehicleMeta, saved, planOptions(d));
             fresh = new Map(plans.map((p) => [String(p.id), p]));
+            cacheVersion++;
             if (direct) cacheBuildingBindings(cache, saved.skipFull === false ? rows.map((r) => d.vehicleById.get(r.v.id)).filter(Boolean) : d.vehiclesByBuilding.get(buildingId) ?? [], rows[0].station, snapshot.bindings, rows.map((r) => r.v.id));
             for (const r of rows) {
               const b = snapshot.bindings.get(String(r.v.id));
@@ -3460,6 +3709,7 @@
                   renderProgress();
                 },
                 onUncertain: () => {
+                  cacheVersion++;
                   for (const v of d.vehiclesByBuilding.get(buildingId) ?? []) delete cache[v.id];
                 }
               });
@@ -3472,7 +3722,10 @@
               if (Number.isSafeInteger(e.confirmedCount)) cacheCount(r, e.confirmedCount);
               else {
                 const original = d.vehicleById.get(r.v.id);
-                if (original) cache[id] = { count: null, ambiguous: true, error: e.message, at: Date.now(), signature: verificationSignature(original, r.station) };
+                if (original) {
+                  cacheVersion++;
+                  cache[id] = { count: null, ambiguous: true, error: e.message, at: Date.now(), signature: verificationSignature(original, r.station) };
+                }
               }
               const scope2 = executionFailureScope(e, skipBlocked());
               const detail = `${r.v.name} #${id}: ${e.message}`;
@@ -3493,10 +3746,13 @@
               activeVehicle = "";
             }
           }
-          try {
-            saveVerificationCache(cache);
-          } catch (e) {
-            log(`Cache nicht gespeichert: ${e.message}`);
+          if (Date.now() - lastCacheSave >= 5e3) {
+            lastCacheSave = Date.now();
+            try {
+              saveVerificationCache(cache);
+            } catch (e) {
+              log(`Cache nicht gespeichert: ${e.message}`);
+            }
           }
           if (fatal || stop()) break;
           processedBuildings++;
@@ -3534,7 +3790,122 @@
     async function planAndExecute() {
       await executePreview(true);
     }
+    function bindSettingRows(c) {
+      c.querySelectorAll("[data-assignment-ignore]").forEach((el) => el.onchange = () => {
+        if (busy()) return;
+        const id = el.dataset.assignmentIgnore;
+        update(id, { ignored: el.checked });
+        refreshSettingRow(id);
+      });
+      c.querySelectorAll("[data-assignment-target]").forEach((el) => el.oninput = () => {
+        if (busy()) return;
+        update(el.dataset.assignmentTarget, { target: el.validity.badInput ? "invalid" : el.value });
+      });
+      c.querySelectorAll("[data-assignment-training-edit]").forEach((el) => el.onclick = () => {
+        if (busy()) return;
+        const id = el.dataset.assignmentTrainingEdit, previous = editingTraining;
+        editingTraining = previous === id ? null : id;
+        if (previous && previous !== id) refreshSettingRow(previous);
+        refreshSettingRow(id);
+      });
+      c.querySelectorAll("[data-assignment-training-add]").forEach((el) => el.onchange = () => {
+        const id = el.dataset.assignmentTrainingAdd, key2 = el.value;
+        const rules = readPref(id).additionalTrainings ?? [];
+        if (busy() || !key2 || readPref(id).ignored || !typeOptions(id)?.some((x) => x.key === key2) || !Array.isArray(rules) || rules.some((r) => r.key === key2)) return;
+        update(id, { additionalTrainings: [...rules, { key: key2, min: 1 }] });
+        refreshSettingRow(id);
+      });
+      c.querySelectorAll("[data-assignment-training-count]").forEach((el) => el.oninput = () => {
+        const id = el.dataset.assignmentTrainingCount;
+        if (busy() || readPref(id).ignored) return;
+        const rules = readPref(id).additionalTrainings ?? [];
+        update(id, { additionalTrainings: rules.map((r, i) => i === Number(el.dataset.index) ? { ...r, min: el.validity.badInput ? "invalid" : el.value } : r) });
+      });
+      c.querySelectorAll("[data-assignment-training-remove]").forEach((el) => el.onclick = () => {
+        const id = el.dataset.assignmentTrainingRemove;
+        if (busy() || readPref(id).ignored) return;
+        update(id, { additionalTrainings: (readPref(id).additionalTrainings ?? []).filter((_, i) => i !== Number(el.dataset.index)) });
+        refreshSettingRow(id);
+      });
+      c.querySelectorAll("[data-assignment-training-reset]").forEach((el) => el.onclick = () => {
+        const id = el.dataset.assignmentTrainingReset;
+        if (busy() || readPref(id).ignored) return;
+        update(id, { additionalTrainings: [] });
+        refreshSettingRow(id);
+      });
+    }
+    function bindSettings(c) {
+      const $ = (sel) => c.querySelector(sel);
+      bindSettingRows(c);
+      c.querySelectorAll("[data-assignment-option]").forEach((el) => el.onchange = () => {
+        if (busy()) return;
+        draft[el.dataset.assignmentOption] = el.checked;
+        if (el.dataset.assignmentOption === "skipUntrained") refreshSettings();
+      });
+      $("#lssstat-assignment-schoolings-retry")?.addEventListener("click", () => {
+        if (busy()) return;
+        void ensureCatalog(true);
+        refreshSettings();
+      });
+      const policy = $("#lssstat-assignment-policy");
+      if (policy) {
+        policy.disabled = busy() || draft.skipUntrained;
+        policy.onchange = () => {
+          if (!busy()) draft.policy = policy.value;
+        };
+      }
+      $("#lssstat-assignment-save")?.addEventListener("click", () => {
+        if (busy()) return;
+        const next = structuredClone(draft);
+        for (const t of settingTypes()) {
+          const p = next.types[t.id];
+          if (!p) continue;
+          let target = assignmentTarget(p.target, t);
+          if (target === null && (p.ignored || next.skipUntrained && t.globalSkip && !hasAdditionalTrainings(p))) {
+            target = assignmentTarget(saved.types[t.id]?.target, t);
+            p.target = target;
+          }
+          if (target === null) {
+            message = `${t.name}: Soll muss zwischen ${t.min} und ${t.max} liegen.`;
+            refreshSettings();
+            return;
+          }
+          try {
+            const rules = additionalTrainings(p.additionalTrainings, target);
+            if (rules.length) {
+              if (!p.ignored) {
+                const options = typeOptions(t.id);
+                const unchanged = JSON.stringify(rules) === JSON.stringify(saved.types[t.id]?.additionalTrainings ?? []);
+                if (!options && !unchanged) throw Error("Schulzuordnung oder Lehrgangskatalog nicht verfügbar");
+                if (options) {
+                  const invalid = rules.filter((r) => !options.some((x) => x.key === r.key));
+                  if (invalid.length) throw Error("Nicht verfügbare Ausbildung entfernen: " + invalid.map((r) => trainingLabel(catalog, r.key) ?? r.key).join(", "));
+                }
+              }
+              p.additionalTrainings = rules;
+            } else delete p.additionalTrainings;
+          } catch (e) {
+            message = `${t.name}: ${e.message}.`;
+            refreshSettings();
+            return;
+          }
+          p.target = t.min === t.max || p.target == null || p.target === "" ? null : target;
+        }
+        try {
+          saveAssignmentPreferences(next);
+          saved = next;
+          draft = structuredClone(next);
+          preview = null;
+          message = "Einstellungen gespeichert.";
+        } catch (e) {
+          message = `Speichern fehlgeschlagen: ${e.message}`;
+        }
+        state.page = 0;
+        render();
+      });
+    }
     function bindPersonnelAssignment(c) {
+      activeRoot = c;
       const $ = (sel) => c.querySelector(sel);
       $("#lssstat-assignment-execute-plan")?.addEventListener("click", () => void executePreview());
       $("#lssstat-assignment-direct")?.addEventListener("click", () => void planAndExecute());
@@ -3547,15 +3918,12 @@
         try {
           saveVerificationCache({});
           cache = /* @__PURE__ */ Object.create(null);
+          cacheVersion++;
           preview = null;
           checkMessage = "Verifikationscache zurückgesetzt.";
         } catch (e) {
           checkMessage = `Cache nicht zurückgesetzt: ${e.message}`;
         }
-        render();
-      });
-      c.querySelectorAll("[data-assignment-option]").forEach((el) => el.onchange = () => {
-        draft[el.dataset.assignmentOption] = el.checked;
         render();
       });
       $("#lssstat-assignment-plan-prev")?.addEventListener("click", () => {
@@ -3577,95 +3945,26 @@
         const el = $("#lssstat-assignment-" + id);
         if (el) el.disabled = true;
       }
-      $("#lssstat-assignment-settings")?.addEventListener("toggle", (e) => {
-        if (e.currentTarget.isConnected) settingsOpen = e.currentTarget.open;
-      });
-      c.querySelectorAll("[data-assignment-ignore]").forEach((el) => el.onchange = () => {
-        update(el.dataset.assignmentIgnore, { ignored: el.checked });
-        render();
-      });
-      c.querySelectorAll("[data-assignment-target]").forEach((el) => el.oninput = () => {
-        update(el.dataset.assignmentTarget, { target: el.validity.badInput ? "invalid" : el.value });
-      });
-      c.querySelectorAll("[data-assignment-training-edit]").forEach((el) => el.onclick = () => {
-        if (busy()) return;
-        const id = el.dataset.assignmentTrainingEdit;
-        editingTraining = editingTraining === id ? null : id;
-        settingsOpen = true;
-        render();
-      });
-      c.querySelectorAll("[data-assignment-training-add]").forEach((el) => el.onchange = () => {
-        const id = el.dataset.assignmentTrainingAdd, key2 = el.value;
-        const rules = readPref(id).additionalTrainings ?? [];
-        if (busy() || !key2 || readPref(id).ignored || !catalog.some((x) => x.key === key2) || !Array.isArray(rules) || rules.some((r) => r.key === key2)) return;
-        update(id, { additionalTrainings: [...rules, { key: key2, min: 1 }] });
-        render();
-      });
-      c.querySelectorAll("[data-assignment-training-count]").forEach((el) => el.oninput = () => {
-        const id = el.dataset.assignmentTrainingCount;
-        if (busy() || readPref(id).ignored) return;
-        const rules = readPref(id).additionalTrainings ?? [];
-        update(id, { additionalTrainings: rules.map((r, i) => i === Number(el.dataset.index) ? { ...r, min: el.validity.badInput ? "invalid" : el.value } : r) });
-      });
-      c.querySelectorAll("[data-assignment-training-remove]").forEach((el) => el.onclick = () => {
-        const id = el.dataset.assignmentTrainingRemove;
-        if (busy() || readPref(id).ignored) return;
-        update(id, { additionalTrainings: (readPref(id).additionalTrainings ?? []).filter((_, i) => i !== Number(el.dataset.index)) });
-        render();
-      });
-      c.querySelectorAll("[data-assignment-training-reset]").forEach((el) => el.onclick = () => {
-        const id = el.dataset.assignmentTrainingReset;
-        if (busy() || readPref(id).ignored) return;
-        update(id, { additionalTrainings: [] });
-        render();
-      });
-      const policy = $("#lssstat-assignment-policy");
-      if (policy) {
-        policy.disabled = busy() || draft.skipUntrained;
-        policy.onchange = () => {
-          draft.policy = policy.value;
-        };
+      const details = $("#lssstat-assignment-settings");
+      const body = $("#lssstat-assignment-settings-body");
+      if (details && body) {
+        details.addEventListener("toggle", () => {
+          if (!details.isConnected || details.open === settingsOpen) return;
+          settingsOpen = details.open;
+          if (settingsOpen) {
+            if (catalogStatus === "idle" || catalogStatus === "ready" && !schoolingLoader.isCurrent()) void ensureCatalog();
+            refreshSettings();
+          } else {
+            editingTraining = null;
+            body.innerHTML = "";
+          }
+        });
+        if (settingsOpen) bindSettings(body);
       }
-      $("#lssstat-assignment-save")?.addEventListener("click", () => {
-        if (busy()) return;
-        const types = assignmentTypes(state.data);
-        const next = structuredClone(draft);
-        for (const t of types) {
-          const p = next.types[t.id];
-          if (!p) continue;
-          let target = assignmentTarget(p.target, t);
-          if (target === null && (p.ignored || next.skipUntrained && t.globalSkip && !hasAdditionalTrainings(p))) {
-            target = assignmentTarget(saved.types[t.id]?.target, t);
-            p.target = target;
-          }
-          if (target === null) {
-            message = `${t.name}: Soll muss zwischen ${t.min} und ${t.max} liegen.`;
-            render();
-            return;
-          }
-          try {
-            const rules = additionalTrainings(p.additionalTrainings, target);
-            if (rules.length) p.additionalTrainings = rules;
-            else delete p.additionalTrainings;
-          } catch (e) {
-            message = `${t.name}: ${e.message}.`;
-            render();
-            return;
-          }
-          p.target = t.min === t.max || p.target == null || p.target === "" ? null : target;
-        }
-        try {
-          saveAssignmentPreferences(next);
-          saved = next;
-          draft = structuredClone(next);
-          preview = null;
-          message = "Einstellungen gespeichert.";
-        } catch (e) {
-          message = `Speichern fehlgeschlagen: ${e.message}`;
-        }
-        state.page = 0;
-        render();
-      });
+      if ((settingsOpen || requiredCatalog()) && (catalogStatus === "idle" || catalogStatus === "ready" && !schoolingLoader.isCurrent())) {
+        void ensureCatalog();
+        if (settingsOpen) refreshSettings();
+      }
       $("#lssstat-assignment-center")?.addEventListener("change", (e) => {
         center = e.target.value;
         state.page = 0;
@@ -4902,9 +5201,9 @@
   }
 
   // src/ui/views/purchase.js
-  var KEY2 = "vehicle_carts_v1";
+  var KEY3 = "vehicle_carts_v1";
   function createPurchaseViews({ state, dataStore, actionManager, pageRows, render }) {
-    const saved = GM_getValue(KEY2, {}) || {};
+    const saved = GM_getValue(KEY3, {}) || {};
     let carts = Array.isArray(saved.carts) ? saved.carts.filter((c) => c && typeof c.id === "string" && typeof c.name === "string" && typeof c.category === "string" && c.items && typeof c.items === "object") : [];
     let active = Object.assign(/* @__PURE__ */ Object.create(null), saved.active || {});
     let mode = "buy", center = "all", type2 = "all", status = "all", editCategory = "", editId = "", draft = {}, name2 = "", reserve = 0, balance = null, expand = false, busy = false, message = "", snapshot = null;
@@ -4914,7 +5213,7 @@
     const disabled = () => busy || actionManager.isBlocked();
     const filterLocked = () => filterInteractionLocked(state, actionManager, busy);
     const lock = () => disabled() ? "disabled" : "";
-    const save = () => GM_setValue(KEY2, { carts, active: { ...active } });
+    const save = () => GM_setValue(KEY3, { carts, active: { ...active } });
     const clear = () => {
       selected.clear();
       state.page = 0;
@@ -5254,10 +5553,10 @@
   }
 
   // src/ui/views/expansion.js
-  var KEY3 = "expansion_defaults_v1";
+  var KEY4 = "expansion_defaults_v1";
   function createExpansionViews({ state, dataStore, actionManager, pageRows, render }) {
     let defaults = /* @__PURE__ */ Object.create(null);
-    const saved = GM_getValue(KEY3, {});
+    const saved = GM_getValue(KEY4, {});
     for (const [id, value] of Object.entries(saved || {}))
       if (/^\d+$/.test(id) && Number.isSafeInteger(value) && value >= 0) defaults[id] = value;
     let reserve = 0, balance = null, mode = "plan", center = "all", type2 = "all", status = "all", message = "", busy = false;
@@ -5595,7 +5894,7 @@
         const value = el.value === "" ? null : normalizeTarget(Number(el.value), cat.max);
         if (value === null) delete defaults[id];
         else defaults[id] = value;
-        GM_setValue(KEY3, { ...defaults });
+        GM_setValue(KEY4, { ...defaults });
         render();
       });
       root.querySelectorAll("[data-exp-target]").forEach((el) => el.onchange = () => {
@@ -8735,7 +9034,7 @@ ${p.ready.length ? "" : "disabled"}
     };
     const personnelManager = management?.createPersonnelManager({ state, dataStore, actionManager, render, progress, scrollToTop });
     const { personnelView, bindPersonnel } = management?.createPersonnelViews({ state, actionManager, personnelManager, pageRows, render }) ?? {};
-    const { personnelAssignmentView, bindPersonnelAssignment } = management?.createPersonnelAssignmentViews({ state, pageRows, render }) ?? {};
+    const { personnelAssignmentView, bindPersonnelAssignment } = management?.createPersonnelAssignmentViews({ state, pageRows, render, dataRevision: () => dataStore.revision }) ?? {};
     const { purchaseView, bindPurchase } = management?.createPurchaseViews?.({ state, dataStore, actionManager, pageRows, render }) ?? {};
     const { expansionView, bindExpansion } = management?.createExpansionViews?.({ state, dataStore, actionManager, pageRows, render }) ?? {};
     const { extensionBuildView, bindExtensionBuild } = management?.createExtensionBuildViews?.({ state, dataStore, actionManager, pageRows, render }) ?? {};
