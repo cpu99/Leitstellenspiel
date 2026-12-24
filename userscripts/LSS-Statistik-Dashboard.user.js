@@ -1,16 +1,18 @@
 // ==UserScript==
-// @name         LSS Statistik-Dashboard (Entwicklung, nur lesend)
+// @name         LSS Statistik-Dashboard
 // @license      MIT
-// @version      3.6.0-dev.2
+// @version      3.6.0
 // @author       cpu99 x ChatGPT
 // @icon         https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/assets/branding/cpu99_icon_64.png
 // @description  Nur lesende Gebäude- und Fahrzeugstatistiken, Erweiterungsübersicht, Filter, Diagramme und CSV-Export
-// @namespace    local.lss.dashboard.statistics.dev
+// @namespace    local.lss.statistics.readonly
 // @match        https://www.leitstellenspiel.de/
 // @match        https://leitstellenspiel.de/
 // @grant        GM_xmlhttpRequest
 // @connect      api.lss-manager.de
 // @run-at       document-idle
+// @updateURL    https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Statistik-Dashboard.user.js
+// @downloadURL  https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Statistik-Dashboard.user.js
 // ==/UserScript==
 
 /*
