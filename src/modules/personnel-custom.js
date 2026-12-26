@@ -95,6 +95,18 @@ export function trainingOptionsForType(data, typeId, catalog) {
         .sort((a,b)=>a.label.localeCompare(b.label,'de')||a.key.localeCompare(b.key,'de'));
 }
 
+// Nur exakte, eindeutige Namenszuordnung innerhalb der für die Wache
+// erlaubten Schulen. Keine Teilstrings oder Vermutungen über technische IDs.
+export function courseKeyForStation(station, buildingMeta, catalog, course) {
+    const options = stationTrainingOptions(station,buildingMeta,catalog);
+    if (!options || typeof course !== 'string') return null;
+    const normalize = value=>value.trim().replace(/\s+/g,' ').toLocaleLowerCase('de');
+    const name=normalize(course);
+    if (!name) return null;
+    const matches=[...options].filter(([,labels])=>[...labels].some(label=>normalize(label)===name));
+    return matches.length===1 ? matches[0][0] : null;
+}
+
 export function trainingLabel(catalog,key) {
     const labels=new Set();
     for(const lessons of catalog?.values()??[])if(lessons.has(key))labels.add(lessons.get(key));

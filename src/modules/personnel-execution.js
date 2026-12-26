@@ -4,7 +4,7 @@ import { verificationPause, parseVehicleAssignments } from './personnel-verifica
 
 const validId = id => /^\d+$/.test(String(id));
 const sameSet = (a,b) => a.size===b.size && [...a].every(x=>b.has(x));
-const key = p => JSON.stringify([String(p.id), [...p.trainings].sort()]);
+const key = p => JSON.stringify([String(p.id), [...p.trainings].sort(), p.pendingTraining??null]);
 export const planActionCount = r => r.assignments.length + (r.removals?.length ?? 0);
 export const executable = (r, allowPartial = false) => (r.status === 'complete' || (allowPartial === true && r.status === 'shortage')) && planActionCount(r) > 0;
 export function sameApprovedPlan(approved, fresh, allowPartial = false) {
@@ -86,7 +86,7 @@ async function request(path, options={}, before=()=>{}) {
         return await response.text();
     } finally { clearTimeout(timer); }
 }
-export function vehicleExecutionIO(vehicleId, persons, caption, csrf, shouldAbort=()=>false) {
+export function vehicleExecutionIO(vehicleId, persons, caption, csrf, shouldAbort=()=>false, onPersonnelMismatch) {
     if (!validId(vehicleId) || !csrf) throw Error('Fahrzeug-ID oder CSRF-Token fehlt');
     return {
         read: async()=>{
@@ -95,7 +95,17 @@ export function vehicleExecutionIO(vehicleId, persons, caption, csrf, shouldAbor
             // A login page or other unexpected document must not be interpreted as a vehicle error.
             if(!doc.querySelector('#personal_table')) throw scopedError('Fahrzeug-Personaltabelle fehlt – Seite/Anmeldung prüfen','all');
             try { return inspectAssignmentPage(doc,vehicleId,persons,caption,location.origin); }
-            catch(e) { throw scopedError(e.message,'vehicle'); }
+            catch(e) {
+                if(e.personnelCountMismatch && onPersonnelMismatch) {
+                    try {
+                        const updated=await onPersonnelMismatch(persons);
+                        if(updated){persons=updated;return inspectAssignmentPage(doc,vehicleId,persons,caption,location.origin);}
+                    } catch(retry) {
+                        throw scopedError(retry.message,retry.stopVerification?'all':'building');
+                    }
+                }
+                throw scopedError(e.message,'vehicle');
+            }
         },
         post: async(path)=>{
             if (shouldAbort()) throw Object.assign(Error('Abbruch vor Schreibzugriff'),{noWrite:true});

@@ -132,11 +132,14 @@ test('Eigene Quoten bleiben beim Speichern und erneuten Laden erhalten; alte Ein
     globalThis.GM_setValue=(key,value)=>stored.set(key,structuredClone(value));
     try {
         const prefs=loadAssignmentPreferences();
+        assert.equal(prefs.includeTraining,false);assert.equal(prefs.includeDeployed,false);
+        prefs.includeTraining=true;prefs.includeDeployed=true;
         assert.deepEqual(prefs.types[2],{ignored:false,target:2});
         prefs.types[2].additionalTrainings=[extra()];
         saveAssignmentPreferences(prefs);
         assert.deepEqual(loadAssignmentPreferences().types[2].additionalTrainings,[extra()]);
         assert.deepEqual(loadAssignmentPreferences().types[3],{ignored:true,target:1});
+        assert.equal(loadAssignmentPreferences().includeTraining,true);assert.equal(loadAssignmentPreferences().includeDeployed,true);
     } finally {delete globalThis.GM_getValue; delete globalThis.GM_setValue;}
 });
 test('Einstellungen: Lehrgänge bedarfsgerecht laden, filtern und ohne kompletten Neuaufbau bearbeiten',async()=>{
@@ -191,4 +194,15 @@ test('Anzeige verwendet Bestandsrevision für Cache-Invalidierung, wiederholte R
         car.assignedPersonnel=3;revision++;
         assert.notEqual(views.personnelAssignmentView(),first);assert.ok(lookups>n);
     } finally {delete globalThis.GM_getValue;}
+});
+
+test('Laufender Lehrgang: Schulzuordnung und exakter eindeutiger Katalogname',async()=>{
+    const {courseKeyForStation}=await import('../src/modules/personnel-custom.js');
+    const catalog=trainingCatalog(schoolings);
+    const fire={...station,typeId:'0'};
+    assert.equal(courseKeyForStation(fire,buildingMeta,catalog,'ELW 2 Lehrgang'),'elw2');
+    assert.equal(courseKeyForStation(station,buildingMeta,catalog,'ELW 2 Lehrgang'),null);
+    assert.equal(courseKeyForStation(fire,buildingMeta,catalog,'ELW 2'),null);
+    const ambiguous=trainingCatalog({...schoolings,Feuerwehr:[...schoolings.Feuerwehr,{key:'different',caption:'ELW 2 Lehrgang'}]});
+    assert.equal(courseKeyForStation(fire,buildingMeta,ambiguous,'ELW 2 Lehrgang'),null);
 });

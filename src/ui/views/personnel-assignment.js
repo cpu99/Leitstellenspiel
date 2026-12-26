@@ -3,8 +3,8 @@ import { tableSorting } from '../sort-definitions.js';
 import { fmt, esc } from '../../core/utils.js';
 import { table, hrefB, personnelSelect } from '../tables.js';
 import { assignmentTypes, assignmentFilterTypes, assignmentRows, assignmentTarget, verificationCandidate, localTrainingSkips } from '../../modules/personnel-assignment.js';
-import { VERIFICATION_TTL, loadVerificationCache, saveVerificationCache, verificationSignature, verificationPause, verifyBuilding, cacheBuildingBindings } from '../../modules/personnel-verification.js';
-import { additionalTrainings, hasAdditionalTrainings, trainingOptionsForType, trainingLabel, customTrainingError } from '../../modules/personnel-custom.js';
+import { VERIFICATION_TTL, loadVerificationCache, saveVerificationCache, verificationSignature, verificationPause, verifyBuilding, cacheBuildingBindings, createPersonnelCountRefresh, readRecruitmentSnapshot } from '../../modules/personnel-verification.js';
+import { additionalTrainings, hasAdditionalTrainings, trainingOptionsForType, trainingLabel, customTrainingError, courseKeyForStation } from '../../modules/personnel-custom.js';
 import { createSchoolingLoader } from '../../modules/personnel-schooling-api.js';
 import { planBuilding } from '../../modules/personnel-planning.js';
 import { executable, sameApprovedPlan, vehicleExecutionIO, executeVehiclePlan, executionFailureScope, directBuildingTargets, planActionCount } from '../../modules/personnel-execution.js';
@@ -14,7 +14,7 @@ const labels = { equal: 'Soll-Anzahl erfüllt', under: 'Unter Soll', over: 'Übe
     ignored: 'Ignoriert', unknown: 'Daten unklar', qualification: 'Ausbildung prüfen' };
 const policies = [['strict','Nur Personal ohne Ausbildung'], ['prefer','Ohne Ausbildung bevorzugen'], ['any','Beliebiges Personal']];
 
-export function createPersonnelAssignmentViews({ state, pageRows, render, dataRevision=()=>0, fetchSchoolings }) {
+export function createPersonnelAssignmentViews({ state, pageRows, render, dataRevision=()=>0, fetchSchoolings, refreshPersonnelCounts }) {
     let saved = loadAssignmentPreferences();
     let draft = structuredClone(saved);
     let cache = loadVerificationCache(), cacheVersion=0, checking = false, cancelCheck = false;
@@ -111,7 +111,18 @@ export function createPersonnelAssignmentViews({ state, pageRows, render, dataRe
         });
         return catalogPromise;
     }
-    const planOptions=d=>({validateAdditionalTraining:(r,extra)=>customTrainingError(r.station,d.buildingMeta,catalog,extra)});
+    const planOptions=d=>({
+        validateAdditionalTraining:(r,extra)=>customTrainingError(r.station,d.buildingMeta,catalog,extra),
+        labelTraining:key=>trainingLabel(catalog,key)??key,
+        resolveCourse:(station,course)=>courseKeyForStation(station,d.buildingMeta,catalog,course)
+    });
+    function personnelRefreshForRun() {
+        return createPersonnelCountRefresh(refreshPersonnelCounts && (async(shouldStop)=>{
+            const changed=await refreshPersonnelCounts(shouldStop);
+            cacheVersion++;
+            state.writeLog.push(`Personalbestand automatisch aktualisiert: ${fmt(changed)} Wachen mit geändertem Personalbestand`);
+        }));
+    }
     function trainingEditor(t,p) {
         const open = editingTraining === String(t.id);
         const rules = Array.isArray(p.additionalTrainings) ? p.additionalTrainings : [];
@@ -153,6 +164,8 @@ export function createPersonnelAssignmentViews({ state, pageRows, render, dataRe
             ['skipUntrained','Fahrzeuge ohne Ausbildungsanforderungen überspringen','Eigene Ausbildungsquoten sind ausgenommen. Eigene Sollwerte bleiben erhalten. Mögliche Ausbildungsanhänger derselben Wache werden berücksichtigt; die tatsächliche Kopplung wird bei der Planung geprüft.'],
             ['skipFull','Schnellmodus: laut API/Cache volle Fahrzeuge überspringen','Fahrzeuge mit eigenen Ausbildungsquoten werden trotzdem geprüft. Kann sonst falsch als voll gemeldete Fahrzeuge übersehen. Deaktivieren für eine vollständige Einzelprüfung bei Planung und Zuweisung.'],
             ['skipBlocked','Bei blockierten Fahrzeugen fortfahren','Lokale Probleme überspringen; bei Server-/Anmeldefehlern wird weiterhin gestoppt.'],
+            ['includeTraining','Personal auf Lehrgängen berücksichtigen','Auch ungebundene Personen in einem eindeutig erkannten Lehrgang einplanen; laufende Ausbildungen zählen nur als zukünftige Qualifikation.'],
+            ['includeDeployed','Personal im Einsatz berücksichtigen','Auch ungebundenes Personal im Fahrzeug berücksichtigen; verfügbare Personen werden bevorzugt.'],
             ['allowPartial','Teilbesetzungen zulassen','Passendes Personal auch bei nicht vollständig erreichbarem Soll ergänzen.'],
             ['removeExcess','Überschüssiges Personal entfernen','Bestehende Bindungen oberhalb des Solls lösen, sofern Ausbildungsquoten erhalten bleiben. Freie Personen beim nächsten Lauf neu einplanen.']
         ];
@@ -210,7 +223,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render, dataRe
                 <td><a href="/vehicles/${encodeURIComponent(r.id)}" target="_blank" rel="noopener">${esc(r.name)}</a></td><td>${esc(r.station??'Unbekannt')}</td>
                 <td class="num">${display(r.current)}</td><td class="num">${display(r.target)}</td><td class="num">${r.removals?.length?'-'+fmt(r.removals.length):'+'+fmt(r.assignments.length)}</td>
                 <td>${esc(({complete:'Vollständig',shortage:'Personalmangel',blocked:'Blockiert',ignored:'Ignoriert'})[r.status])}<div class="muted">${esc(r.reason)}</div>
-                ${planActionCount(r)?`<details><summary>${r.removals?.length?'Zu lösende Bindungen':'Geplantes Personal'} (${planActionCount(r)})</summary>${(r.removals?.length?r.removals:r.assignments).map(p=>`<div>${esc(p.id)}: ${esc(p.trainings.map(key=>trainingLabel(catalog,key)??key).join(', ')||'Ohne Ausbildung')}</div>`).join('')}</details>`:''}</td></tr>`).join('')||'<tr><td colspan="6">Noch keine Ergebnisse.</td></tr>')}
+                ${planActionCount(r)?`<details><summary>${r.removals?.length?'Zu lösende Bindungen':'Geplantes Personal'} (${planActionCount(r)})</summary>${(r.removals?.length?r.removals:r.assignments).map(p=>`<div>${esc(p.id)}: ${esc([...p.trainings.map(key=>trainingLabel(catalog,key)??key),...(p.pendingTraining?['Im Unterricht: '+(trainingLabel(catalog,p.pendingTraining)??p.pendingTraining)]:[])].join(', ')||'Ohne Ausbildung')}</div>`).join('')}</details>`:''}</td></tr>`).join('')||'<tr><td colspan="6">Noch keine Ergebnisse.</td></tr>')}
             <div class="toolbar"><button class="lssstat-bulk-action" id="lssstat-assignment-execute-plan" ${busy()||preview.running||preview.partial||!executableCount||(!skipBlocked()&&blocked)?'disabled':''}>Plan ausführen (${fmt(executableCount)} Änderungen)</button><span class="muted">${saved.allowPartial?'Teilbesetzungen sind zugelassen.':'Nur vollständig planbare Fahrzeuge.'}</span></div>
             <div class="toolbar"><button id="lssstat-assignment-plan-prev" ${previewPage===0?'disabled':''}>Zurück</button><span>Seite ${previewPage+1} / ${pages}</span><button id="lssstat-assignment-plan-next" ${previewPage+1>=pages?'disabled':''}>Weiter</button></div></div>`;
     }
@@ -261,7 +274,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render, dataRe
     async function runVerification(force, planning = false) {
         if (busy() || checking) return;
         const d = state.data;
-        if(planning&&!schoolingLoader.isCurrent()&&requiredCatalog()&&scopedRows().some(r=>r.status!=='ignored'&&hasAdditionalTrainings(saved.types[r.v.typeId]))){
+        if(planning&&!schoolingLoader.isCurrent()){
             const before=[saved,center,type,state.search,state.tab];
             await ensureCatalog(true);
             if(busy()||checking||d!==state.data||before.some((v,i)=>v!==[saved,center,type,state.search,state.tab][i]))return;
@@ -282,6 +295,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render, dataRe
         const selectedSearch=state.search;
         checking = true; cancelCheck = false; state.writeLog = []; state.writing = true; state.stopWrite = false;
         const batch=state.batchProgress={label:planning?'Personal – Zuweisungsplan':'Personal – Prüfung',total:groups.size,changed:0,skipped:0,errors:0,phase:'running',startedAt:Date.now(),unit:'Wachen'};
+        const refresh=personnelRefreshForRun();
         let done = 0, resolved = 0, ambiguous = 0, failures = 0, lastError = '', lastRender = 0;
         const report = () => {
             batch.changed=done-failures;batch.errors=failures;batch.detail=fmt(resolved)+' Fahrzeuge verifiziert · '+fmt(ambiguous)+' nicht eindeutig';
@@ -295,7 +309,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render, dataRe
                 cacheVersion++;
                 try {
                     const resultData = await verifyBuilding(rows[0].station, d.vehiclesByBuilding.get(buildingId) ?? [], {
-                        vehicleIds: rows.map(r => r.v.id), detailed:planning, vehicleMeta:d.vehicleMeta, forceIndividual,
+                        vehicleIds: rows.map(r => r.v.id), detailed:planning, vehicleMeta:d.vehicleMeta, forceIndividual, refreshPersonnelCounts:refresh,
                         shouldStop: () => cancelCheck || state.stopWrite || state.data !== d || (planning && state.search !== selectedSearch)
                     });
                     if (state.data !== d) break;
@@ -342,7 +356,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render, dataRe
     async function executePreview(direct = false) {
         if (busy() || checking || (!direct && (!preview || preview.running || preview.partial))) return;
         const d = state.data;
-        if(!schoolingLoader.isCurrent()&&requiredCatalog()&&scopedRows().some(r=>r.status!=='ignored'&&hasAdditionalTrainings(saved.types[r.v.typeId]))){
+        if(!schoolingLoader.isCurrent()){
             const before=[saved,center,type,state.search,state.tab,preview];
             await ensureCatalog(true);
             if(busy()||checking||d!==state.data||before.some((v,i)=>v!==[saved,center,type,state.search,state.tab,preview][i]))return;
@@ -388,6 +402,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render, dataRe
         let confirmed=0, removed=0, finished=0, partialFinished=0, skipped=0, fatal='', lastRender=0;
         let processedBuildings=0, currentBuilding='', stage='', lastCacheSave=Date.now();
         const reservedPeople=new Set();
+        const refresh=personnelRefreshForRun();
         const hardStop=()=>!sameScope();
         const stop=()=>cancelCheck||state.stopWrite||hardStop();
         // Full render includes filtering, sorting and pagination of the entire fleet.
@@ -413,7 +428,7 @@ export function createPersonnelAssignmentViews({ state, pageRows, render, dataRe
                 currentBuilding=rows[0].station?.name??String(buildingId); stage='Prüfe Wache';
                 if(direct){progress();renderProgress();}
                 try {
-                    snapshot=await verifyBuilding(rows[0].station,d.vehiclesByBuilding.get(buildingId)??[],{vehicleIds:rows.map(r=>r.v.id),detailed:true,vehicleMeta:d.vehicleMeta,forceIndividual:saved.skipFull===false,shouldStop:stop});
+                    snapshot=await verifyBuilding(rows[0].station,d.vehiclesByBuilding.get(buildingId)??[],{vehicleIds:rows.map(r=>r.v.id),detailed:true,vehicleMeta:d.vehicleMeta,forceIndividual:saved.skipFull===false,refreshPersonnelCounts:refresh,shouldStop:stop});
                     if (stop()) break;
                     if ([...snapshot.bindings.values()].some(e=>e.stopVerification)) throw Object.assign(Error('Server hat Prüfung abgebrochen'),{stopVerification:true});
                     const plans=planBuilding(rows,snapshot,d.vehicleMeta,saved,planOptions(d));
@@ -449,11 +464,20 @@ export function createPersonnelAssignmentViews({ state, pageRows, render, dataRe
                     }
                     try {
                         activeVehicle=r.v.name;
-                        const io=vehicleExecutionIO(id,snapshot.persons,r.v.name,csrf,hardStop);
+                        const io=vehicleExecutionIO(id,snapshot.persons,r.v.name,csrf,hardStop,async(previous)=>{
+                            // Vor und nach einem POST nur lesend nachprüfen;
+                            // ein bereits bestätigter POST wird nie wiederholt.
+                            if(r.station.personal===previous.length && !await refresh(hardStop))return null;
+                            if(hardStop())return null;
+                            const persons=await readRecruitmentSnapshot(r.station,previous);
+                            snapshot.persons=persons;
+                            return persons;
+                        });
                         const result=await executeVehiclePlan(p,snapshot.crew.get(id),io,{
                             shouldStop:stop, shouldAbort:hardStop, allowPartial:saved.allowPartial===true,
                             onConfirmed:({id:personId,count,removed:wasRemoved})=>{
-                                confirmed++; if(wasRemoved) removed++; cacheCount(r,count); log(`${r.v.name} #${id}: Personal ${personId} ${wasRemoved?'gelöst':'zugewiesen'} (${count}/${p.target})`,id);
+                                confirmed++; if(wasRemoved) removed++; cacheCount(r,count); const pending=p.assignments.find(a=>String(a.id)===String(personId))?.pendingTraining;
+                                log(`${r.v.name} #${id}: Personal ${personId} ${wasRemoved?'gelöst':'zugewiesen'} (${count}/${p.target})${pending?' · Im Unterricht: '+(trainingLabel(catalog,pending)??pending):''}`,id);
                                 progress();
                                 // Die Übersicht verwendet den verifizierten Cache; die API-Werte bleiben unverändert.
                                 renderProgress();

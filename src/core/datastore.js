@@ -543,6 +543,35 @@ export function createDataStore() {
             vehicle(id).assignment = assignment;
             revision++;
         },
+        // Aktualisiert den vollständigen Personalbestand atomar, ohne das
+        // Datenobjekt (und damit einen laufenden Zuweisungsplan) auszutauschen.
+        refreshPersonnelCounts(buildings) {
+            if (!Array.isArray(buildings) || !data) throw Error('Gebäudeliste fehlt');
+            const records = new Map();
+            for (const b of buildings) {
+                const id = String(b?.id ?? '');
+                if (!/^[1-9]\d*$/.test(id) || records.has(id)) throw Error('Gebäudeliste nicht eindeutig');
+                records.set(id,b);
+            }
+            const updates = [];
+            for (const st of data.stations) {
+                const b = records.get(st.id);
+                if (!b || String(b.building_type) !== st.typeId) throw Error('Gebäudebestand hat sich geändert (Daten neu laden)');
+                // Nicht-personalführende Gebäude können dieses Feld auslassen.
+                if (b.personal_count == null && !st.personal) continue;
+                const count = b.personal_count;
+                if (!Number.isSafeInteger(count) || count < 0) throw Error('Personalbestand nicht eindeutig');
+                const part = data.familyByKey.get(st.familyKey)?.[st.small?'small':'normal'];
+                if (!part) throw Error('Gebäudeindex nicht eindeutig');
+                if (count !== st.personal) updates.push({st,part,count});
+            }
+            for (const {st,part,count} of updates) {
+                part.personal += count-st.personal;
+                st.personal = count;
+            }
+            if (updates.length) revision++;
+            return updates.length;
+        },
         updatePersonnel(id, confirmed) {
             const local = building(id);
             if (

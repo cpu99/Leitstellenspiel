@@ -514,11 +514,15 @@ function parsePersonnelTable(doc, expectedCount, detailed = false) {
             if (!Array.isArray(trainings) || trainings.some(k => typeof k !== 'string' || !k.trim()) ||
                 !row.cells[4]) throw Error('Ausbildung oder Personalstatus nicht eindeutig lesbar');
             person.trainings = [...new Set(trainings)];
-            person.available = normalized(row.cells[4].textContent) === 'Verfügbar';
+            const status = normalized(row.cells[4].textContent);
+            person.available = status === 'Verfügbar';
+            person.course = status.match(/^Im Unterricht\s*:\s*(.+)$/i)?.[1]?.trim() || null;
+            person.deployed = /^Im Fahrzeug\s*:\s*\S/i.test(status);
         }
         return person;
     });
-    if (persons.length !== expectedCount) throw Error(`Personaltabelle: ${persons.length} statt ${expectedCount} Personen (Daten neu laden)`);
+    if (new Set(persons.map(p=>p.id)).size !== persons.length) throw Error('Personal-ID doppelt');
+    if (persons.length !== expectedCount) throw Object.assign(Error(`Personaltabelle: ${persons.length} statt ${expectedCount} Personen (Daten neu laden)`),{personnelCountMismatch:true});
     return persons;
 }
 
@@ -532,7 +536,8 @@ function parseVehicleAssignments(doc, persons, caption) {
     if (doc.querySelector('.pagination a[rel="next"], .pagination li.next:not(.disabled) a, a[rel="next"]')) throw Error('Weitere Personalseiten vorhanden');
     const expected = new Map(persons.map(p => [String(p.id), normalized(p.bound)]));
     const rows = [...table.querySelectorAll('tbody tr')];
-    if (expected.size !== persons.length || rows.length !== expected.size) throw Error(`Fahrzeug-Personaltabelle: ${rows.length} statt ${expected.size} Personen`);
+    if (expected.size !== persons.length) throw Error('Personal-ID doppelt');
+    if (rows.length !== expected.size) throw Object.assign(Error(`Fahrzeug-Personaltabelle: ${rows.length} statt ${expected.size} Personen`),{personnelCountMismatch:true});
     const seen = new Set(), assigned = new Set();
     let markers = 0;
     for (const row of rows) {
@@ -578,7 +583,7 @@ async function resolveAmbiguousBindings(bindings, vehicles, persons, vehicleIds,
             try {
                 confirmed.set(id, await readVehicle(v));
             } catch (e) {
-                bindings.set(id, {count:null, ambiguous:true, error:e.message, stopVerification:!!e.stopVerification});
+                bindings.set(id, {count:null, ambiguous:true, error:e.message, stopVerification:!!e.stopVerification, ...(e.personnelCountMismatch?{personnelCountMismatch:true}:{})});
                 if (e.stopVerification) { stop = true; break; }
             }
         }
@@ -642,7 +647,35 @@ function assertSameVehicleInventory(station, loadedVehicles, fresh, vehicleMeta 
                 effectiveCapacity(previous.maxPersonnelOverride, previous.typeId);
         })) throw Error('Fahrzeugbestand hat sich geändert (Daten neu laden)');
 }
-async function verifyBuilding(station, loadedVehicles, {vehicleIds = [], shouldStop = () => false, detailed = false, vehicleMeta = {}, forceIndividual = false} = {}) {
+// Je Lauf nur bei einer Abweichung aktualisieren; auch anhaltende
+// Tabellenfehler lösen höchstens alle fünf Minuten einen Gesamt-Abruf aus.
+function createPersonnelCountRefresh(refresh, {now=()=>Date.now(), cooldown=5*60*1000}={}) {
+    let last = -Infinity;
+    return async (shouldStop=()=>false) => {
+        if (!refresh || shouldStop() || now()-last<cooldown) return false;
+        last=now();
+        try { await refresh(shouldStop); }
+        catch(e) { throw Object.assign(Error(`Personalbestand nicht aktualisierbar: ${e.message}`),{stopVerification:true}); }
+        finally { last=now(); }
+        return !shouldStop();
+    };
+}
+
+async function parseWithPersonnelRefresh(doc, station, detailed, refresh, shouldStop=()=>false, reread) {
+    try { return parsePersonnelTable(doc,station.personal,detailed); }
+    catch(e) {
+        if (!e.personnelCountMismatch || !refresh || !await refresh(shouldStop)) throw e;
+        // Die bereits geladene Tabelle weiterverwenden, wenn sie mit dem
+        // neuen API-Bestand übereinstimmt; sonst genau einmal frisch lesen.
+        try { return parsePersonnelTable(doc,station.personal,detailed); }
+        catch(retry) {
+            if (!retry.personnelCountMismatch || !reread || shouldStop()) throw retry;
+            return parsePersonnelTable(await reread(),station.personal,detailed);
+        }
+    }
+}
+
+async function verifyBuilding(station, loadedVehicles, {vehicleIds = [], shouldStop = () => false, detailed = false, vehicleMeta = {}, forceIndividual = false, refreshPersonnelCounts, retryVehicleCount = true} = {}) {
     if (!idValid(station.id)) throw Error('Ungültige Wachen-ID');
     const id = station.id;
     const list = await get(`/api/v2/buildings/${id}/vehicles`, true);
@@ -652,7 +685,10 @@ async function verifyBuilding(station, loadedVehicles, {vehicleIds = [], shouldS
     await verificationPause();
     const html = await get(`/buildings/${id}/personals`);
     const doc = new DOMParser().parseFromString(html, 'text/html');
-    const persons = parsePersonnelTable(doc, station.personal, detailed);
+    const persons = await parseWithPersonnelRefresh(doc,station,detailed,refreshPersonnelCounts,shouldStop,async()=>{
+        await verificationPause();
+        return new DOMParser().parseFromString(await get(`/buildings/${id}/personals`),'text/html');
+    });
     const bindings = resolveBuildingBindings(fresh, persons);
     const individual = new Map();
     await resolveAmbiguousBindings(bindings, fresh, persons, vehicleIds, async v => {
@@ -664,6 +700,11 @@ async function verifyBuilding(station, loadedVehicles, {vehicleIds = [], shouldS
         individual.set(String(v.id), ids);
         return ids;
     }, shouldStop, forceIndividual);
+    if (retryVehicleCount && ![...bindings.values()].some(e=>e.stopVerification) &&
+        [...bindings.values()].some(e=>e.personnelCountMismatch) && refreshPersonnelCounts &&
+        await refreshPersonnelCounts(shouldStop)) {
+        return verifyBuilding(station,loadedVehicles,{vehicleIds,shouldStop,detailed,vehicleMeta,forceIndividual,refreshPersonnelCounts,retryVehicleCount:false});
+    }
     if (!detailed) return bindings;
     const byName = new Map();
     for (const p of persons) {
@@ -684,7 +725,30 @@ async function verifyBuilding(station, loadedVehicles, {vehicleIds = [], shouldS
     return {bindings, crew, persons, vehicles: fresh};
 }
 
-return { VERIFICATION_TTL, verificationSignature, verificationEntry, cacheBuildingBindings, loadVerificationCache, saveVerificationCache, resolveBuildingBindings, parsePersonnelTable, parseVehicleAssignments, resolveAmbiguousBindings, verificationPause, assertSameVehicleInventory, verifyBuilding };
+// Bei einem Personalzuwachs zwischen Planung und Live-Fahrzeugseite die
+// Personen-IDs neu einlesen. Nur reinen Zuwachs akzeptieren; bestehende
+// Qualifikationen und Status müssen unverändert sein. Alte Bindungen können
+// sich durch bestätigte eigene POSTs geändert haben; Crew-IDs werden separat
+// durch die Fahrzeugseite verifiziert.
+function assertRecruitmentOnly(previous, fresh) {
+    const byId=new Map(fresh.map(p=>[String(p.id),p]));
+    const oldIds=new Set(previous.map(p=>String(p.id)));
+    const sameTraining=(a,b)=>JSON.stringify([...a.trainings].sort())===JSON.stringify([...b.trainings].sort());
+    if (fresh.length<=previous.length || byId.size!==fresh.length || oldIds.size!==previous.length ||
+        previous.some(p=>{
+            const n=byId.get(String(p.id));
+            return !n || !sameTraining(p,n) || p.available!==n.available || p.course!==n.course || p.deployed!==n.deployed;
+        }) || fresh.some(p=>!oldIds.has(String(p.id))&&p.bound))
+        throw Error('Personalbestand nicht ausschließlich durch Werbung gewachsen – Wache erneut prüfen');
+    return fresh;
+}
+async function readRecruitmentSnapshot(station, previous) {
+    await verificationPause();
+    const html=await get(`/buildings/${station.id}/personals`);
+    return assertRecruitmentOnly(previous,parsePersonnelTable(new DOMParser().parseFromString(html,'text/html'),station.personal,true));
+}
+
+return { VERIFICATION_TTL, verificationSignature, verificationEntry, cacheBuildingBindings, loadVerificationCache, saveVerificationCache, resolveBuildingBindings, parsePersonnelTable, parseVehicleAssignments, resolveAmbiguousBindings, verificationPause, assertSameVehicleInventory, createPersonnelCountRefresh, parseWithPersonnelRefresh, verifyBuilding, assertRecruitmentOnly, readRecruitmentSnapshot };
 })();
     const custom = (() => {
 // Eigene Mindestquoten je Fahrzeugtyp, zusätzlich zu den Spielanforderungen.
@@ -784,6 +848,18 @@ function trainingOptionsForType(data, typeId, catalog) {
         .sort((a,b)=>a.label.localeCompare(b.label,'de')||a.key.localeCompare(b.key,'de'));
 }
 
+// Nur exakte, eindeutige Namenszuordnung innerhalb der für die Wache
+// erlaubten Schulen. Keine Teilstrings oder Vermutungen über technische IDs.
+function courseKeyForStation(station, buildingMeta, catalog, course) {
+    const options = stationTrainingOptions(station,buildingMeta,catalog);
+    if (!options || typeof course !== 'string') return null;
+    const normalize = value=>value.trim().replace(/\s+/g,' ').toLocaleLowerCase('de');
+    const name=normalize(course);
+    if (!name) return null;
+    const matches=[...options].filter(([,labels])=>[...labels].some(label=>normalize(label)===name));
+    return matches.length===1 ? matches[0][0] : null;
+}
+
 function trainingLabel(catalog,key) {
     const labels=new Set();
     for(const lessons of catalog?.values()??[])if(lessons.has(key))labels.add(lessons.get(key));
@@ -810,7 +886,7 @@ function mergeAdditionalTrainings(official, extra) {
     return [...merged.values()];
 }
 
-return { hasAdditionalTrainings, additionalTrainings, trainingCatalog, stationTrainingOptions, trainingOptionsForType, trainingLabel, customTrainingError, mergeAdditionalTrainings };
+return { hasAdditionalTrainings, additionalTrainings, trainingCatalog, stationTrainingOptions, trainingOptionsForType, courseKeyForStation, trainingLabel, customTrainingError, mergeAdditionalTrainings };
 })();
     const assignment = (() => {
 // Rein lesender Soll-Ist-Vergleich. Keine Netzwerk- oder Schreibzugriffe.
@@ -978,7 +1054,7 @@ const { assignmentRow, emptyTrainingTree, definitelyNoTraining, tesiFullCrew } =
 // mit getrennten Personen belegt. Ein benannter Lehrgang mit min:0
 // bleibt relevant (z.B. Dekon-P); wie im bisherigen Personalzuweiser
 // wird dafür mindestens eine qualifizierte Person eingeplant.
-function trainingRules(metaList, fullCrewKey = null) {
+function trainingRules(metaList, fullCrewKey = null, labelTraining=key=>key) {
     const rules = new Map();
     // Only documented TeSi combinations pass this policy. The same qualified
     // crew serves the tractor and trailer; preserve every actual minimum.
@@ -1000,7 +1076,7 @@ function trainingRules(metaList, fullCrewKey = null) {
                 if (!key || !rule || typeof rule !== 'object' || Object.keys(rule).some(k => !['all','min'].includes(k)) ||
                     ('all' in rule && typeof rule.all !== 'boolean') ||
                     ('min' in rule && (!Number.isSafeInteger(rule.min) || rule.min < 0)) ||
-                    (!('min' in rule) && typeof rule.all !== 'boolean')) throw Error(`Unbekannte Ausbildungsregel: ${key}`);
+                    (!('min' in rule) && typeof rule.all !== 'boolean')) throw Error(`Unbekannte Ausbildungsregel: ${labelTraining(key)}`);
                 entries.push({key,all:rule.all === true,min:rule.all === true ? rule.min ?? 0 : Math.max(1,rule.min ?? 0)});
             }
             entries.sort((a,b)=>a.key.localeCompare(b.key));
@@ -1012,14 +1088,14 @@ function trainingRules(metaList, fullCrewKey = null) {
             const prior = rules.get(rule.key) ?? {key:rule.key, all:false, min:0};
             // Ob gleichartige Mindestquoten bei mehreren gekoppelten Einheiten
             // additiv gelten, ist noch nicht bestätigt. Keine Schätzung.
-            if (prior.min > 0 && rule.min > 0 && !prior.all && !rule.all) throw Error(`Überlappende Anhänger-Mindestquote: ${rule.key} – manuell prüfen`);
+            if (prior.min > 0 && rule.min > 0 && !prior.all && !rule.all) throw Error(`Überlappende Anhänger-Mindestquote: ${labelTraining(rule.key)} – manuell prüfen`);
             rules.set(rule.key,{key:rule.key,all:prior.all || rule.all,min:Math.max(prior.min,rule.min)});
         }
     }
     return [...rules.values()].filter(r => r.all || r.min > 0);
 }
 
-const qualifies = (p, keys) => keys.every(k => p.trainings.includes(k));
+const qualifies = (p, keys) => keys.every(k => (p.planningTrainings??p.trainings).includes(k));
 const unique = a => [...new Set(a)];
 const byId = (a,b) => String(a.id).localeCompare(String(b.id), 'de', {numeric:true});
 // Augmentierende Pfade: eine Person je Slot; frühere Slots behalten Vorrang.
@@ -1051,12 +1127,27 @@ function matchSlots(slots, candidates, eligible) {
 // rows sind bereits durch Leitstelle, Typ und Suche eingeschränkt. Personen
 // außerhalb dieses Filters bleiben gebunden; freie Personen werden nur einmal
 // innerhalb der gesamten Wache vergeben.
-function planBuilding(rows, snapshot, metaByType, prefs, {validateAdditionalTraining=()=>''}={}) {
+function planBuilding(rows, snapshot, metaByType, prefs, {validateAdditionalTraining=()=>'', labelTraining=key=>key, resolveCourse=()=>null}={}) {
     const {persons, crew, vehicles, bindings} = snapshot;
     const people = persons.map(p => ({...p,id:String(p.id)}));
     if (new Set(people.map(p=>p.id)).size !== people.length || people.some(p=>
         !Array.isArray(p.trainings) || typeof p.bound !== 'string' || typeof p.available !== 'boolean')) throw Error('Personaldaten unvollständig');
-    const free = people.filter(p => !p.bound && p.available).sort((a,b)=>a.trainings.length-b.trainings.length || byId(a,b));
+    const courseKeys = new Map(), station = rows[0]?.station;
+    const projected = new Map(people.map(p=>{
+        let pendingTraining=null;
+        if(prefs.includeTraining===true && p.course && !p.available) {
+            if(!courseKeys.has(p.course))courseKeys.set(p.course,resolveCourse(station,p.course));
+            pendingTraining=courseKeys.get(p.course)??null;
+        }
+        // Unbekannte laufende Lehrgänge nicht zu erratener Qualifikation machen.
+        const planningTrainings=unique([...p.trainings,...(pendingTraining?[pendingTraining]:[])]);
+        return [p.id,{...p,pendingTraining,planningTrainings}];
+    }));
+    const byAvailability=(a,b)=>Number(!a.available)-Number(!b.available);
+    const free = [...projected.values()].filter(p => !p.bound && (p.available ||
+        (prefs.includeTraining===true && p.course && p.pendingTraining) ||
+        (prefs.includeDeployed===true && p.deployed===true)))
+        .sort((a,b)=>byAvailability(a,b)||a.planningTrainings.length-b.planningTrainings.length||byId(a,b));
     const available = new Map(free.map(p=>[p.id,p]));
     const scarcityByKeys = new Map();
     const countQualified = keys => {
@@ -1064,7 +1155,7 @@ function planBuilding(rows, snapshot, metaByType, prefs, {validateAdditionalTrai
         if(!scarcityByKeys.has(key)) scarcityByKeys.set(key,free.filter(p=>qualifies(p,keys)).length);
         return scarcityByKeys.get(key);
     };
-    const anyOrder = prefs.policy==='any' ? [...free].sort(byId) : free;
+    const anyOrder = prefs.policy==='any' ? [...free].sort((a,b)=>byAvailability(a,b)||byId(a,b)) : free;
     const raw = new Map(vehicles.map(v=>[String(v.id),v]));
     const trailers = new Map();
     for (const v of vehicles) if (v.tractive_vehicle_id != null && Number(v.tractive_vehicle_id)>0) {
@@ -1075,7 +1166,7 @@ function planBuilding(rows, snapshot, metaByType, prefs, {validateAdditionalTrai
     const results = [], tasks = [];
     for (const r of rows) {
         const id = String(r.v.id);
-        const current = crew.get(id);
+        const current = crew.get(id)?.map(p=>projected.get(String(p.id)));
         const out = {id, name:r.v.name, type:r.v.type, station:r.station?.name, current:current?.length ?? null,
             target:r.target, assignments:[], status:'blocked', reason:''};
         results.push(out);
@@ -1092,7 +1183,7 @@ function planBuilding(rows, snapshot, metaByType, prefs, {validateAdditionalTrai
             const expectedTrailer=({'171':'174','172':'175'})[typeId];
             const knownPair=!!expectedTrailer && (attached.length===0 ||
                 (attached.length===1 && String(attached[0].vehicle_type)===expectedTrailer));
-            const official=trainingRules([meta,...attached.map(v=>metaByType[v.vehicle_type])],knownPair?key:null);
+            const official=trainingRules([meta,...attached.map(v=>metaByType[v.vehicle_type])],knownPair?key:null,labelTraining);
             // Retain the existing MTW TeSi full-crew policy; also enforce it
             // for the two tractors when metadata reports only a minimum.
             if (tesiFullCrew(typeId)) {
@@ -1121,7 +1212,7 @@ function planBuilding(rows, snapshot, metaByType, prefs, {validateAdditionalTrai
                 if (row.target<1) throw Error('Vollständiges Lösen aller Bindungen nicht unterstützt – manuell prüfen');
                 // Erst alle nicht entfernbaren und alle für Pflichtquoten benötigten Personen sichern.
                 // Eine Person je Mindestquoten-Slot, wie bei der Zuweisung.
-                const ordered = current.map(p=>({...p,id:String(p.id)})).sort((a,b)=>
+                const ordered = current.map(p=>({...p,id:String(p.id),planningTrainings:p.trainings})).sort((a,b)=>
                     Number(a.available)-Number(b.available) || b.trainings.length-a.trainings.length || byId(a,b));
                 const keep = new Set(ordered.filter(p=>!p.available).map(p=>p.id));
                 if (ordered.some(p=>keep.has(p.id)&&!qualifies(p,all))) throw Error('Nicht verfügbares Personal ohne Pflichtausbildung – manuell prüfen');
@@ -1147,7 +1238,7 @@ function planBuilding(rows, snapshot, metaByType, prefs, {validateAdditionalTrai
             const existing = matchSlots(roleSlots,current.map(p=>({...p,id:String(p.id)})),(p,s)=>qualifies(p,s.keys));
             const required = roleSlots.filter(s=>!existing.has(s));
             if (required.length>remaining) throw Error('Bestehende Besatzung erfüllt Mindestquoten nicht – manuell prüfen (keine automatische Umbesetzung)');
-            const task = {out,remaining,all,rules,required,missing:[], optional:remaining-required.length};
+            const task = {out,remaining,all,rules,required,missing:[], optional:remaining-required.length, future:current.filter(p=>p.pendingTraining&&!p.trainings.includes(p.pendingTraining)).length};
             for (const s of required) s.task=task;
             // all:true verlangt auch für jeden übrigen Sitz diese Schlüssel.
             if (all.length) {
@@ -1162,10 +1253,14 @@ function planBuilding(rows, snapshot, metaByType, prefs, {validateAdditionalTrai
     const scarcity = new Map(slots.map(s=>[s,countQualified(s.keys)]));
     slots.sort((a,b)=>Number(!!a.customOnly)-Number(!!b.customOnly)||priority(a.task)-priority(b.task)||scarcity.get(a)-scarcity.get(b)||b.keys.length-a.keys.length);
     const selected = matchSlots(slots,free,(p,s)=>qualifies(p,s.keys));
-    const add = (t,p) => {t.out.assignments.push({id:p.id,trainings:[...p.trainings]}); available.delete(p.id);};
+    const add = (t,p) => {
+        t.out.assignments.push({id:p.id,trainings:[...p.trainings],...(p.pendingTraining?{pendingTraining:p.pendingTraining}:{})});
+        if(p.pendingTraining&&!p.trainings.includes(p.pendingTraining))t.future++;
+        available.delete(p.id);
+    };
     for (const s of slots) {
         const p=selected.get(s);
-        if (p) add(s.task,p); else s.task.missing.push(s.keys.join(' + '));
+        if (p) add(s.task,p); else s.task.missing.push(s.keys.map(labelTraining).join(' + '));
     }
     // Erst Pflichtqualifikationen aller ausgewählten Fahrzeuge, dann Restplätze.
     for (const t of tasks.sort((a,b)=>priority(a)-priority(b))) {
@@ -1173,7 +1268,7 @@ function planBuilding(rows, snapshot, metaByType, prefs, {validateAdditionalTrai
             const p = !t.rules.length && prefs.policy==='any'
                 ? anyOrder.find(p=>available.has(p.id))
                 : !t.rules.length && prefs.policy==='strict'
-                    ? free.find(p=>available.has(p.id)&&p.trainings.length===0)
+                    ? free.find(p=>available.has(p.id)&&p.planningTrainings.length===0)
                     : available.values().next().value;
             if (!p) break;
             add(t,p);
@@ -1185,6 +1280,7 @@ function planBuilding(rows, snapshot, metaByType, prefs, {validateAdditionalTrai
         t.out.reason=missingSeats ? `${missingSeats} Platz/Plätze offen · ` + (missing.size ? [...missing].map(([key,n])=>`${n}× ${key} fehlt`).join(' · ') :
             !t.rules.length&&prefs.policy==='strict'?'Ungeschultes verfügbares Personal fehlt':'Verfügbares Personal fehlt') :
             t.out.assignments.length?'Soll und Ausbildungsregeln nach Plan erfüllt':'Soll und Ausbildungsregeln erfüllt';
+        if(t.future)t.out.reason+=` · ${t.future} im laufenden Lehrgang (zukünftige Qualifikation)`;
     }
     return results;
 }
@@ -1198,7 +1294,7 @@ const { verificationPause, parseVehicleAssignments } = verification;
 
 const validId = id => /^\d+$/.test(String(id));
 const sameSet = (a,b) => a.size===b.size && [...a].every(x=>b.has(x));
-const key = p => JSON.stringify([String(p.id), [...p.trainings].sort()]);
+const key = p => JSON.stringify([String(p.id), [...p.trainings].sort(), p.pendingTraining??null]);
 const planActionCount = r => r.assignments.length + (r.removals?.length ?? 0);
 const executable = (r, allowPartial = false) => (r.status === 'complete' || (allowPartial === true && r.status === 'shortage')) && planActionCount(r) > 0;
 function sameApprovedPlan(approved, fresh, allowPartial = false) {
@@ -1280,7 +1376,7 @@ async function request(path, options={}, before=()=>{}) {
         return await response.text();
     } finally { clearTimeout(timer); }
 }
-function vehicleExecutionIO(vehicleId, persons, caption, csrf, shouldAbort=()=>false) {
+function vehicleExecutionIO(vehicleId, persons, caption, csrf, shouldAbort=()=>false, onPersonnelMismatch) {
     if (!validId(vehicleId) || !csrf) throw Error('Fahrzeug-ID oder CSRF-Token fehlt');
     return {
         read: async()=>{
@@ -1289,7 +1385,17 @@ function vehicleExecutionIO(vehicleId, persons, caption, csrf, shouldAbort=()=>f
             // A login page or other unexpected document must not be interpreted as a vehicle error.
             if(!doc.querySelector('#personal_table')) throw scopedError('Fahrzeug-Personaltabelle fehlt – Seite/Anmeldung prüfen','all');
             try { return inspectAssignmentPage(doc,vehicleId,persons,caption,location.origin); }
-            catch(e) { throw scopedError(e.message,'vehicle'); }
+            catch(e) {
+                if(e.personnelCountMismatch && onPersonnelMismatch) {
+                    try {
+                        const updated=await onPersonnelMismatch(persons);
+                        if(updated){persons=updated;return inspectAssignmentPage(doc,vehicleId,persons,caption,location.origin);}
+                    } catch(retry) {
+                        throw scopedError(retry.message,retry.stopVerification?'all':'building');
+                    }
+                }
+                throw scopedError(e.message,'vehicle');
+            }
         },
         post: async(path)=>{
             if (shouldAbort()) throw Object.assign(Error('Abbruch vor Schreibzugriff'),{noWrite:true});

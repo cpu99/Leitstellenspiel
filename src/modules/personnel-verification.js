@@ -82,11 +82,15 @@ export function parsePersonnelTable(doc, expectedCount, detailed = false) {
             if (!Array.isArray(trainings) || trainings.some(k => typeof k !== 'string' || !k.trim()) ||
                 !row.cells[4]) throw Error('Ausbildung oder Personalstatus nicht eindeutig lesbar');
             person.trainings = [...new Set(trainings)];
-            person.available = normalized(row.cells[4].textContent) === 'Verfügbar';
+            const status = normalized(row.cells[4].textContent);
+            person.available = status === 'Verfügbar';
+            person.course = status.match(/^Im Unterricht\s*:\s*(.+)$/i)?.[1]?.trim() || null;
+            person.deployed = /^Im Fahrzeug\s*:\s*\S/i.test(status);
         }
         return person;
     });
-    if (persons.length !== expectedCount) throw Error(`Personaltabelle: ${persons.length} statt ${expectedCount} Personen (Daten neu laden)`);
+    if (new Set(persons.map(p=>p.id)).size !== persons.length) throw Error('Personal-ID doppelt');
+    if (persons.length !== expectedCount) throw Object.assign(Error(`Personaltabelle: ${persons.length} statt ${expectedCount} Personen (Daten neu laden)`),{personnelCountMismatch:true});
     return persons;
 }
 
@@ -100,7 +104,8 @@ export function parseVehicleAssignments(doc, persons, caption) {
     if (doc.querySelector('.pagination a[rel="next"], .pagination li.next:not(.disabled) a, a[rel="next"]')) throw Error('Weitere Personalseiten vorhanden');
     const expected = new Map(persons.map(p => [String(p.id), normalized(p.bound)]));
     const rows = [...table.querySelectorAll('tbody tr')];
-    if (expected.size !== persons.length || rows.length !== expected.size) throw Error(`Fahrzeug-Personaltabelle: ${rows.length} statt ${expected.size} Personen`);
+    if (expected.size !== persons.length) throw Error('Personal-ID doppelt');
+    if (rows.length !== expected.size) throw Object.assign(Error(`Fahrzeug-Personaltabelle: ${rows.length} statt ${expected.size} Personen`),{personnelCountMismatch:true});
     const seen = new Set(), assigned = new Set();
     let markers = 0;
     for (const row of rows) {
@@ -146,7 +151,7 @@ export async function resolveAmbiguousBindings(bindings, vehicles, persons, vehi
             try {
                 confirmed.set(id, await readVehicle(v));
             } catch (e) {
-                bindings.set(id, {count:null, ambiguous:true, error:e.message, stopVerification:!!e.stopVerification});
+                bindings.set(id, {count:null, ambiguous:true, error:e.message, stopVerification:!!e.stopVerification, ...(e.personnelCountMismatch?{personnelCountMismatch:true}:{})});
                 if (e.stopVerification) { stop = true; break; }
             }
         }
@@ -210,7 +215,35 @@ export function assertSameVehicleInventory(station, loadedVehicles, fresh, vehic
                 effectiveCapacity(previous.maxPersonnelOverride, previous.typeId);
         })) throw Error('Fahrzeugbestand hat sich geändert (Daten neu laden)');
 }
-export async function verifyBuilding(station, loadedVehicles, {vehicleIds = [], shouldStop = () => false, detailed = false, vehicleMeta = {}, forceIndividual = false} = {}) {
+// Je Lauf nur bei einer Abweichung aktualisieren; auch anhaltende
+// Tabellenfehler lösen höchstens alle fünf Minuten einen Gesamt-Abruf aus.
+export function createPersonnelCountRefresh(refresh, {now=()=>Date.now(), cooldown=5*60*1000}={}) {
+    let last = -Infinity;
+    return async (shouldStop=()=>false) => {
+        if (!refresh || shouldStop() || now()-last<cooldown) return false;
+        last=now();
+        try { await refresh(shouldStop); }
+        catch(e) { throw Object.assign(Error(`Personalbestand nicht aktualisierbar: ${e.message}`),{stopVerification:true}); }
+        finally { last=now(); }
+        return !shouldStop();
+    };
+}
+
+export async function parseWithPersonnelRefresh(doc, station, detailed, refresh, shouldStop=()=>false, reread) {
+    try { return parsePersonnelTable(doc,station.personal,detailed); }
+    catch(e) {
+        if (!e.personnelCountMismatch || !refresh || !await refresh(shouldStop)) throw e;
+        // Die bereits geladene Tabelle weiterverwenden, wenn sie mit dem
+        // neuen API-Bestand übereinstimmt; sonst genau einmal frisch lesen.
+        try { return parsePersonnelTable(doc,station.personal,detailed); }
+        catch(retry) {
+            if (!retry.personnelCountMismatch || !reread || shouldStop()) throw retry;
+            return parsePersonnelTable(await reread(),station.personal,detailed);
+        }
+    }
+}
+
+export async function verifyBuilding(station, loadedVehicles, {vehicleIds = [], shouldStop = () => false, detailed = false, vehicleMeta = {}, forceIndividual = false, refreshPersonnelCounts, retryVehicleCount = true} = {}) {
     if (!idValid(station.id)) throw Error('Ungültige Wachen-ID');
     const id = station.id;
     const list = await get(`/api/v2/buildings/${id}/vehicles`, true);
@@ -220,7 +253,10 @@ export async function verifyBuilding(station, loadedVehicles, {vehicleIds = [], 
     await verificationPause();
     const html = await get(`/buildings/${id}/personals`);
     const doc = new DOMParser().parseFromString(html, 'text/html');
-    const persons = parsePersonnelTable(doc, station.personal, detailed);
+    const persons = await parseWithPersonnelRefresh(doc,station,detailed,refreshPersonnelCounts,shouldStop,async()=>{
+        await verificationPause();
+        return new DOMParser().parseFromString(await get(`/buildings/${id}/personals`),'text/html');
+    });
     const bindings = resolveBuildingBindings(fresh, persons);
     const individual = new Map();
     await resolveAmbiguousBindings(bindings, fresh, persons, vehicleIds, async v => {
@@ -232,6 +268,11 @@ export async function verifyBuilding(station, loadedVehicles, {vehicleIds = [], 
         individual.set(String(v.id), ids);
         return ids;
     }, shouldStop, forceIndividual);
+    if (retryVehicleCount && ![...bindings.values()].some(e=>e.stopVerification) &&
+        [...bindings.values()].some(e=>e.personnelCountMismatch) && refreshPersonnelCounts &&
+        await refreshPersonnelCounts(shouldStop)) {
+        return verifyBuilding(station,loadedVehicles,{vehicleIds,shouldStop,detailed,vehicleMeta,forceIndividual,refreshPersonnelCounts,retryVehicleCount:false});
+    }
     if (!detailed) return bindings;
     const byName = new Map();
     for (const p of persons) {
@@ -250,4 +291,27 @@ export async function verifyBuilding(station, loadedVehicles, {vehicleIds = [], 
         if (members.length === result.count && members.every(Boolean)) crew.set(key, members);
     }
     return {bindings, crew, persons, vehicles: fresh};
+}
+
+// Bei einem Personalzuwachs zwischen Planung und Live-Fahrzeugseite die
+// Personen-IDs neu einlesen. Nur reinen Zuwachs akzeptieren; bestehende
+// Qualifikationen und Status müssen unverändert sein. Alte Bindungen können
+// sich durch bestätigte eigene POSTs geändert haben; Crew-IDs werden separat
+// durch die Fahrzeugseite verifiziert.
+export function assertRecruitmentOnly(previous, fresh) {
+    const byId=new Map(fresh.map(p=>[String(p.id),p]));
+    const oldIds=new Set(previous.map(p=>String(p.id)));
+    const sameTraining=(a,b)=>JSON.stringify([...a.trainings].sort())===JSON.stringify([...b.trainings].sort());
+    if (fresh.length<=previous.length || byId.size!==fresh.length || oldIds.size!==previous.length ||
+        previous.some(p=>{
+            const n=byId.get(String(p.id));
+            return !n || !sameTraining(p,n) || p.available!==n.available || p.course!==n.course || p.deployed!==n.deployed;
+        }) || fresh.some(p=>!oldIds.has(String(p.id))&&p.bound))
+        throw Error('Personalbestand nicht ausschließlich durch Werbung gewachsen – Wache erneut prüfen');
+    return fresh;
+}
+export async function readRecruitmentSnapshot(station, previous) {
+    await verificationPause();
+    const html=await get(`/buildings/${station.id}/personals`);
+    return assertRecruitmentOnly(previous,parsePersonnelTable(new DOMParser().parseFromString(html,'text/html'),station.personal,true));
 }
