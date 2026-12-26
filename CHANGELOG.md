@@ -1,4 +1,4 @@
-## [3.7.0-dev.1] – 2026-12-26
+## [3.7.0] – 2026-12-26
 
 ### Neu (Verwaltungs-Dashboard)
 - Optionale Zuweisung ungebundener Personen auf laufenden Lehrgängen oder im Fahrzeug. Verfügbares Personal wird bevorzugt; zukünftige Qualifikationen werden nur bei eindeutiger Zuordnung zum Lehrgangskatalog berücksichtigt.
