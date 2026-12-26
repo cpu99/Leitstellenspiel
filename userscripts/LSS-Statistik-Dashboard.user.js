@@ -1,18 +1,16 @@
 // ==UserScript==
-// @name         LSS Statistik-Dashboard
+// @name         LSS Statistik-Dashboard (Entwicklung, nur lesend)
 // @license      MIT
-// @version      3.6.0
+// @version      3.7.0-dev.1
 // @author       cpu99 x ChatGPT
 // @icon         https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/assets/branding/cpu99_icon_64.png
 // @description  Nur lesende Gebäude- und Fahrzeugstatistiken, Erweiterungsübersicht, Filter, Diagramme und CSV-Export
-// @namespace    local.lss.statistics.readonly
+// @namespace    local.lss.dashboard.statistics.dev
 // @match        https://www.leitstellenspiel.de/
 // @match        https://leitstellenspiel.de/
 // @grant        GM_xmlhttpRequest
 // @connect      api.lss-manager.de
 // @run-at       document-idle
-// @updateURL    https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Statistik-Dashboard.user.js
-// @downloadURL  https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Statistik-Dashboard.user.js
 // ==/UserScript==
 
 /*
@@ -3319,6 +3317,34 @@ ${p.ready.length ? "" : "disabled"}
         vehicle(id).assignment = assignment;
         revision++;
       },
+      // Aktualisiert den vollständigen Personalbestand atomar, ohne das
+      // Datenobjekt (und damit einen laufenden Zuweisungsplan) auszutauschen.
+      refreshPersonnelCounts(buildings) {
+        if (!Array.isArray(buildings) || !data) throw Error("Gebäudeliste fehlt");
+        const records = /* @__PURE__ */ new Map();
+        for (const b of buildings) {
+          const id = String(b?.id ?? "");
+          if (!/^[1-9]\d*$/.test(id) || records.has(id)) throw Error("Gebäudeliste nicht eindeutig");
+          records.set(id, b);
+        }
+        const updates = [];
+        for (const st of data.stations) {
+          const b = records.get(st.id);
+          if (!b || String(b.building_type) !== st.typeId) throw Error("Gebäudebestand hat sich geändert (Daten neu laden)");
+          if (b.personal_count == null && !st.personal) continue;
+          const count = b.personal_count;
+          if (!Number.isSafeInteger(count) || count < 0) throw Error("Personalbestand nicht eindeutig");
+          const part = data.familyByKey.get(st.familyKey)?.[st.small ? "small" : "normal"];
+          if (!part) throw Error("Gebäudeindex nicht eindeutig");
+          if (count !== st.personal) updates.push({ st, part, count });
+        }
+        for (const { st, part, count } of updates) {
+          part.personal += count - st.personal;
+          st.personal = count;
+        }
+        if (updates.length) revision++;
+        return updates.length;
+      },
       updatePersonnel(id, confirmed) {
         const local = building(id);
         if (confirmed.personal_count_target != null && Number.isFinite(
@@ -3456,7 +3482,22 @@ ${p.ready.length ? "" : "disabled"}
     };
     const personnelManager = management?.createPersonnelManager({ state, dataStore, actionManager, render, progress, scrollToTop });
     const { personnelView, bindPersonnel } = management?.createPersonnelViews({ state, actionManager, personnelManager, pageRows, render }) ?? {};
-    const { personnelAssignmentView, bindPersonnelAssignment } = management?.createPersonnelAssignmentViews({ state, pageRows, render, dataRevision: () => dataStore.revision }) ?? {};
+    const { personnelAssignmentView, bindPersonnelAssignment } = management?.createPersonnelAssignmentViews({
+      state,
+      pageRows,
+      render,
+      dataRevision: () => dataStore.revision,
+      refreshPersonnelCounts: async (shouldStop = () => false) => {
+        const before = dataStore.data;
+        const controller = new AbortController();
+        const buildings = await allPages("buildings", controller.signal, () => {
+          if (shouldStop()) controller.abort();
+        });
+        if (shouldStop()) throw Error("Abgebrochen");
+        if (dataStore.data !== before) throw Error("Datenbestand geändert");
+        return dataStore.refreshPersonnelCounts(buildings);
+      }
+    }) ?? {};
     const { purchaseView, bindPurchase } = management?.createPurchaseViews?.({ state, dataStore, actionManager, pageRows, render }) ?? {};
     const { expansionView, bindExpansion } = management?.createExpansionViews?.({ state, dataStore, actionManager, pageRows, render }) ?? {};
     const { extensionBuildView, bindExtensionBuild } = management?.createExtensionBuildViews?.({ state, dataStore, actionManager, pageRows, render }) ?? {};

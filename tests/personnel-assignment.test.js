@@ -305,3 +305,33 @@ test('MTW-TeSi bleibt bei leerer API-Ausbildungsgruppe sichtbar',()=>{
     const d={compactVehicles:[v],byBuilding:new Map([[v.buildingId,station]]),vehicleByType:new Map([['173',[v]]]),vehicleMeta:{173:{staff:{min:1,max:7,training:{RD:{}}}}}};
     assert.notEqual(assignmentRows(d,{},{skipUntrained:true})[0].status,'ignored');
 });
+
+test('Personalbestands-Abweichung aktualisiert nur bei Bedarf, verwendet neue Zähler, begrenzt Wiederholungen',async()=>{
+    const {parseWithPersonnelRefresh,createPersonnelCountRefresh}=await import('../src/modules/personnel-verification.js');
+    const docFor=(n,status='Verfügbar')=>{
+        const rows=Array.from({length:n},(_,i)=>({cells:[null,null,null,{textContent:''},{textContent:status}],querySelector:()=>({value:String(i+1)}),getAttribute:()=> '[]'}));
+        const table={querySelectorAll:s=>s==='thead th'?['','Name','Ausbildung','Gebunden an','Status'].map(textContent=>({textContent})):rows};
+        return {querySelector:s=>s==='#personal_table'?table:null};
+    };
+    const station={personal:36}, later={personal:40};
+    let calls=0,time=0;
+    const refresh=createPersonnelCountRefresh(async()=>{calls++;station.personal=37;later.personal=41;},{now:()=>time,cooldown:300000});
+    assert.equal((await parseWithPersonnelRefresh(docFor(36),station,true,refresh)).length,36);assert.equal(calls,0);
+    const persons=await parseWithPersonnelRefresh(docFor(37,'Im Unterricht: ELW 2 Lehrgang'),station,true,refresh);
+    assert.equal(calls,1);assert.equal(persons[0].course,'ELW 2 Lehrgang');assert.equal(persons[0].available,false);assert.deepEqual(persons[0].trainings,[]);
+    assert.equal((await parseWithPersonnelRefresh(docFor(41,'Im Fahrzeug: FwK'),later,true,refresh))[0].deployed,true);assert.equal(calls,1);
+    await assert.rejects(parseWithPersonnelRefresh(docFor(39),station,true,refresh),/39 statt 37/);assert.equal(calls,1);
+    time=300000;
+    await assert.rejects(parseWithPersonnelRefresh(docFor(39),station,true,refresh),/39 statt 37/);assert.equal(calls,2);
+});
+
+test('Nachträglicher Zuwachs: nur neue ungebundene IDs, keine Änderungen alter Qualifikationen',async()=>{
+    const {assertRecruitmentOnly}=await import('../src/modules/personnel-verification.js');
+    const old=[{id:'1',bound:'',trainings:['fwk'],available:true,course:null,deployed:false}];
+    const newPerson={id:'2',bound:'',trainings:[],available:true,course:null,deployed:false};
+    const fresh=[{...old[0],bound:'V1'},newPerson];
+    assert.equal(assertRecruitmentOnly(old,fresh),fresh);
+    assert.throws(()=>assertRecruitmentOnly(old,[{...old[0],trainings:[]},newPerson]),/Werbung/);
+    assert.throws(()=>assertRecruitmentOnly(old,[old[0],{...newPerson,bound:'V2'}]),/Werbung/);
+    assert.throws(()=>assertRecruitmentOnly(old,[{...newPerson,id:'3'},newPerson]),/Werbung/);
+});

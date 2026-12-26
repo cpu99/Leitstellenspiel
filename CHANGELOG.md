@@ -1,3 +1,13 @@
+## [3.7.0-dev.1] – 2026-12-26
+
+### Neu (Verwaltungs-Dashboard)
+- Optionale Zuweisung ungebundener Personen auf laufenden Lehrgängen oder im Fahrzeug. Verfügbares Personal wird bevorzugt; zukünftige Qualifikationen werden nur bei eindeutiger Zuordnung zum Lehrgangskatalog berücksichtigt.
+- Laufende und abgeschlossene Ausbildungen bleiben getrennt; die Vorschau und das Protokoll kennzeichnen laufende Lehrgänge.
+
+### Behoben (Verwaltungs-Dashboard)
+- Bei einer abweichenden Personalzahl alle Gebäudeseiten automatisch nachladen, Personalbestände atomar aktualisieren und die Wache vor Schreibzugriffen erneut prüfen. Keine erneute Bestätigung; fünf Minuten Sperrfrist bei weiteren Abweichungen.
+- Deutsche Lehrgangsbezeichnungen auch in Meldungen über fehlende Ausbildungsquoten.
+
 ## [3.6.0] – 2026-12-24
 
 ### Neu (Verwaltungs-Dashboard)

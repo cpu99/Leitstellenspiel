@@ -50,7 +50,8 @@ export function loadAssignmentPreferences() {
     const policy = ['strict','prefer','any'].includes(saved.policy) ? saved.policy : 'strict';
     return { types, policy, skipUntrained: saved.skipUntrained === true,
         skipFull: saved.skipFull !== false, skipBlocked: saved.skipBlocked !== false,
-        allowPartial: saved.allowPartial === true, removeExcess: saved.removeExcess === true };
+        allowPartial: saved.allowPartial === true, removeExcess: saved.removeExcess === true,
+        includeTraining: saved.includeTraining === true, includeDeployed: saved.includeDeployed === true };
 }
 
 export function saveAssignmentPreferences(prefs) {

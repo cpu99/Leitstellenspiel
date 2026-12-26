@@ -112,3 +112,16 @@ test('DataStore: vollständiger Datenaustausch ersetzt alte Indizes', () => {
     assert.equal(s.data.byBuilding.size,0); assert.equal(s.data.extensionsByBuilding.size,0);
     assert.equal(old.vehicleById.size,4);
 });
+
+test('Personalbestand gesammelt aktualisieren: Datenidentität, Familien und atomare Validierung',()=>{
+    const store=storeFixture(), data=store.data, st=data.byBuilding.get('2'), rev=store.revision;
+    const buildings=[{id:1,building_type:7},{id:2,building_type:0,personal_count:21},
+        {id:3,building_type:0,personal_count:1}];
+    assert.throws(()=>store.refreshPersonnelCounts([...buildings.slice(0,2),{...buildings[2],personal_count:-1}]),/Personalbestand/);
+    assert.equal(st.personal,20);assert.equal(store.revision,rev);
+    assert.equal(store.refreshPersonnelCounts(buildings),2);
+    assert.equal(store.data,data);assert.equal(data.byBuilding.get('2'),st);
+    assert.equal(st.personal,21);assert.equal(data.familyByKey.get('fire').normal.personal,21);
+    assert.equal(data.familyByKey.get('fire').small.personal,1);assert.equal(store.revision,rev+1);
+    assert.equal(store.refreshPersonnelCounts(buildings),0);assert.equal(store.revision,rev+1);
+});

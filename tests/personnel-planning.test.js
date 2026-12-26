@@ -162,3 +162,38 @@ test('Entfernung: nicht verfügbares Personal nicht lösen',()=>{
     const [r]=run(fixture([[1,2,1]],[p(11,[],'V1',false),p(12,[],'V1',false)],[],{removeExcess:true}));
     assert.equal(r.status,'blocked');assert.equal(r.removals,undefined);
 });
+
+test('Laufende Lehrgänge nur opt-in, zukünftige Qualifikation getrennt, auch gebundene Crew',()=>{
+    const trainee=(id,bound='')=>({...p(id,[],bound,false),course:'ELW 2 Lehrgang'});
+    const opts={resolveCourse:(_,name)=>name==='ELW 2 Lehrgang'?'elw2':null,labelTraining:k=>k==='elw2'?'ELW 2 Lehrgang':k};
+    const people=[trainee(11,'V1'),trainee(12),p(13,['elw2']),trainee(14,'V99')];
+    const f=fixture([[1,34,2]],people);
+    assert.equal(run(f)[0].status,'blocked');
+    f.prefs.includeTraining=true;
+    const [r]=planBuilding(f.rows,f.snapshot,meta,f.prefs,opts);
+    assert.equal(r.status,'complete');assert.equal(r.assignments[0].id,'13');
+    assert.match(r.reason,/laufenden Lehrgang/);
+    const second=fixture([[1,34,2]],[trainee(11,'V1'),trainee(12),trainee(14,'V99')],[],{includeTraining:true});
+    const [planned]=planBuilding(second.rows,second.snapshot,meta,second.prefs,opts);
+    assert.deepEqual(planned.assignments,[{id:'12',trainings:[],pendingTraining:'elw2'}]);
+    assert.deepEqual(second.snapshot.persons[1].trainings,[]);
+    const unknown=fixture([[1,34,1]],[{...trainee(12),course:'Anderer Lehrgang'}],[],{includeTraining:true});
+    const [short]=planBuilding(unknown.rows,unknown.snapshot,meta,unknown.prefs,opts);
+    assert.equal(short.status,'shortage');assert.match(short.reason,/ELW 2 Lehrgang fehlt/);
+    assert.doesNotMatch(short.reason,/elw2/);
+});
+test('Ausgerückte nur opt-in, nicht fest gebunden, verfügbare Personen bevorzugt',()=>{
+    const busy=(id,bound='')=>({...p(id,['elw2'],bound,false),deployed:true});
+    const f=fixture([[1,34,2]],[busy(11),p(20,['elw2']),busy(12,'V99'),p(13,['elw2'],'',false)]);
+    assert.equal(run(f)[0].status,'shortage');
+    f.prefs.includeDeployed=true;
+    const [r]=run(f);
+    assert.equal(r.status,'complete');assert.deepEqual(new Set(r.assignments.map(p=>p.id)),new Set(['11','20']));
+    const only=fixture([[1,2,1]],[busy(11),p(20,['elw2'])],[],{includeDeployed:true,policy:'any'});
+    assert.equal(run(only)[0].assignments[0].id,'20');
+});
+test('Laufende Fremdausbildung nicht als ungeschultes Personal einplanen',()=>{
+    const f=fixture([[1,2,1]],[{...p(1,[],'',false),course:'ELW 2 Lehrgang'}],[],{includeTraining:true});
+    const [r]=planBuilding(f.rows,f.snapshot,meta,f.prefs,{resolveCourse:()=> 'elw2'});
+    assert.equal(r.status,'shortage');
+});

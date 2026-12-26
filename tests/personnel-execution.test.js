@@ -36,8 +36,8 @@ test('Zuweisungslink muss eigene Domain sowie exakt Fahrzeug- und Personal-ID ha
     assert.equal(assignmentPath(origin+path,origin,'10','2'),path);
     for(const bad of ['https://example.org'+path,'/vehicles/11/zuweisungDo/2','/vehicles/10/zuweisungDo/4',path+'?x=1',path+'#a','/personals/2','/vehicles/10/zuweisung/2','/vehicles/10/zuweisungdo/2','']) assert.throws(()=>assignmentPath(bad,origin,'10','2'));
 });
-function fakeDoc({capacity=3,assigned=['1'],wrongLink=false,disabled=false,method=null}={}) {
-    const rows=['1','2','3'].map(id=>{
+function fakeDoc({capacity=3,assigned=['1'],wrongLink=false,disabled=false,method=null,people=['1','2','3']}={}) {
+    const rows=people.map(id=>{
         const attrs={getAttribute:()=>id};
         const btn={classList:{contains:()=>disabled},getAttribute:k=>k==='href'?`/vehicles/10/zuweisungDo/${wrongLink?'9':id}`:k==='data-method'?method:null};
         return {hasAttribute:()=>false,querySelectorAll:s=>s==='[personal_id]'?[attrs]:s==='.btn-assigned'&&assigned.includes(id)?[attrs]:s==='a.btn-success'&&!assigned.includes(id)||s==='a.btn-assigned'&&assigned.includes(id)?[btn]:[]};
@@ -224,4 +224,32 @@ test('Entfernung: geänderter Iststand oder fehlender Link verhindert jeden POST
 });
 test('Entfernung: unbestätigter oder trotz Timeout bestätigter Toggle wird nicht wiederholt',async()=>{
     for(const options of [{noChange:true},{postError:true}]){const {io,calls}=removalFixture(options);await assert.rejects(executeVehiclePlan(removalPlan,removalCrew,io));assert.deepEqual(calls,['read','POST 2','read']);}
+});
+
+test('Bestätigungslesen nach POST: neu geworbene Person löst nur Leseabgleich aus, kein zweiter POST',async()=>{
+    const originals={fetch:globalThis.fetch,DOMParser:globalThis.DOMParser,location:globalThis.location};
+    let assigned=['1'],people=['1','2','3'],refreshes=0;const calls=[];
+    const snapshot=()=>people.map(id=>({id,bound:assigned.includes(id)?'V':'',trainings:[],available:true}));
+    globalThis.location={origin};
+    globalThis.DOMParser=class {parseFromString(){return fakeDoc({assigned,people});}};
+    globalThis.fetch=async(path,options)=>{
+        calls.push([path,options.method??'GET']);
+        if(options.method==='POST'){
+            assigned.push(path.split('/').pop());
+            if(people.length===3)people.push('4');
+        }
+        return {ok:true,redirected:false,text:async()=>''};
+    };
+    try {
+        const io=vehicleExecutionIO('10',snapshot(),'V','token',()=>false,async()=>{refreshes++;return snapshot();});
+        const result=await executeVehiclePlan(plan,crew,io);
+        assert.equal(result.confirmed,2);assert.equal(refreshes,1);
+        assert.equal(calls.filter(([,method])=>method==='POST').length,2);
+        assert.deepEqual(assigned,['1','2','3']);
+    } finally {for(const [key,value] of Object.entries(originals)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
+});
+test('Bestätigter Plan enthält auch die noch laufende Qualifikation',()=>{
+    const pending={...plan,assignments:[{id:'2',trainings:[],pendingTraining:'a'},plan.assignments[1]]};
+    assert.equal(sameApprovedPlan(pending,pending),true);
+    assert.equal(sameApprovedPlan(pending,{...pending,assignments:[{id:'2',trainings:[],pendingTraining:'b'},plan.assignments[1]]}),false);
 });

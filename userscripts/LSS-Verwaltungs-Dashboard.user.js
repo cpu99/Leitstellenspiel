@@ -1,11 +1,11 @@
 // ==UserScript==
-// @name         LSS Verwaltungs-Dashboard
+// @name         LSS Verwaltungs-Dashboard (Entwicklung)
 // @license      MIT
-// @version      3.6.0
+// @version      3.7.0-dev.1
 // @author       cpu99 x ChatGPT
 // @icon         https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/assets/branding/cpu99_icon_64.png
 // @description  Statistik-Dashboard und Fahrzeug- & Gebäudemanager mit Statusverwaltung und Personalverwalter, Anhängerzuweisung, Filtern und Diagrammen
-// @namespace    local.lss.statistics
+// @namespace    local.lss.dashboard.dev
 // @match        https://www.leitstellenspiel.de/
 // @match        https://leitstellenspiel.de/
 // @grant        GM_xmlhttpRequest
@@ -13,8 +13,6 @@
 // @grant        GM_setValue
 // @connect      api.lss-manager.de
 // @run-at       document-idle
-// @updateURL    https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Verwaltungs-Dashboard.user.js
-// @downloadURL  https://raw.githubusercontent.com/cpu99/Leitstellenspiel/main/userscripts/LSS-Verwaltungs-Dashboard.user.js
 // ==/UserScript==
 
 /*
@@ -1589,7 +1587,9 @@
       skipFull: saved.skipFull !== false,
       skipBlocked: saved.skipBlocked !== false,
       allowPartial: saved.allowPartial === true,
-      removeExcess: saved.removeExcess === true
+      removeExcess: saved.removeExcess === true,
+      includeTraining: saved.includeTraining === true,
+      includeDeployed: saved.includeDeployed === true
     };
   }
   function saveAssignmentPreferences(prefs) {
@@ -2334,6 +2334,15 @@
     for (const x of items) duplicates.set(x.label, (duplicates.get(x.label) ?? 0) + 1);
     return items.map((x) => ({ ...x, display: duplicates.get(x.label) > 1 ? `${x.label} (${x.key})` : x.label })).sort((a, b) => a.label.localeCompare(b.label, "de") || a.key.localeCompare(b.key, "de"));
   }
+  function courseKeyForStation(station, buildingMeta, catalog, course) {
+    const options = stationTrainingOptions(station, buildingMeta, catalog);
+    if (!options || typeof course !== "string") return null;
+    const normalize = (value) => value.trim().replace(/\s+/g, " ").toLocaleLowerCase("de");
+    const name2 = normalize(course);
+    if (!name2) return null;
+    const matches = [...options].filter(([, labels2]) => [...labels2].some((label) => normalize(label) === name2));
+    return matches.length === 1 ? matches[0][0] : null;
+  }
   function trainingLabel(catalog, key2) {
     const labels2 = /* @__PURE__ */ new Set();
     for (const lessons of catalog?.values() ?? []) if (lessons.has(key2)) labels2.add(lessons.get(key2));
@@ -2440,11 +2449,15 @@
         }
         if (!Array.isArray(trainings) || trainings.some((k) => typeof k !== "string" || !k.trim()) || !row.cells[4]) throw Error("Ausbildung oder Personalstatus nicht eindeutig lesbar");
         person.trainings = [...new Set(trainings)];
-        person.available = normalized(row.cells[4].textContent) === "Verfügbar";
+        const status = normalized(row.cells[4].textContent);
+        person.available = status === "Verfügbar";
+        person.course = status.match(/^Im Unterricht\s*:\s*(.+)$/i)?.[1]?.trim() || null;
+        person.deployed = /^Im Fahrzeug\s*:\s*\S/i.test(status);
       }
       return person;
     });
-    if (persons.length !== expectedCount) throw Error(`Personaltabelle: ${persons.length} statt ${expectedCount} Personen (Daten neu laden)`);
+    if (new Set(persons.map((p) => p.id)).size !== persons.length) throw Error("Personal-ID doppelt");
+    if (persons.length !== expectedCount) throw Object.assign(Error(`Personaltabelle: ${persons.length} statt ${expectedCount} Personen (Daten neu laden)`), { personnelCountMismatch: true });
     return persons;
   }
   function parseVehicleAssignments(doc, persons, caption) {
@@ -2453,7 +2466,8 @@
     if (doc.querySelector('.pagination a[rel="next"], .pagination li.next:not(.disabled) a, a[rel="next"]')) throw Error("Weitere Personalseiten vorhanden");
     const expected = new Map(persons.map((p) => [String(p.id), normalized(p.bound)]));
     const rows = [...table2.querySelectorAll("tbody tr")];
-    if (expected.size !== persons.length || rows.length !== expected.size) throw Error(`Fahrzeug-Personaltabelle: ${rows.length} statt ${expected.size} Personen`);
+    if (expected.size !== persons.length) throw Error("Personal-ID doppelt");
+    if (rows.length !== expected.size) throw Object.assign(Error(`Fahrzeug-Personaltabelle: ${rows.length} statt ${expected.size} Personen`), { personnelCountMismatch: true });
     const seen = /* @__PURE__ */ new Set(), assigned = /* @__PURE__ */ new Set();
     let markers = 0;
     for (const row of rows) {
@@ -2497,7 +2511,7 @@
         try {
           confirmed.set(id, await readVehicle(v));
         } catch (e) {
-          bindings.set(id, { count: null, ambiguous: true, error: e.message, stopVerification: !!e.stopVerification });
+          bindings.set(id, { count: null, ambiguous: true, error: e.message, stopVerification: !!e.stopVerification, ...e.personnelCountMismatch ? { personnelCountMismatch: true } : {} });
           if (e.stopVerification) {
             stop = true;
             break;
@@ -2549,7 +2563,35 @@
       return !idValid(v.id) || !previous || String(v.building_id) !== String(station.id) || normalized(v.caption) !== normalized(previous.name) || String(v.vehicle_type) !== String(previous.typeId) || effectiveCapacity(v.max_personnel_override == null ? null : Number.isSafeInteger(v.max_personnel_override) ? v.max_personnel_override : -1, v.vehicle_type) !== effectiveCapacity(previous.maxPersonnelOverride, previous.typeId);
     })) throw Error("Fahrzeugbestand hat sich geändert (Daten neu laden)");
   }
-  async function verifyBuilding(station, loadedVehicles, { vehicleIds = [], shouldStop = () => false, detailed = false, vehicleMeta = {}, forceIndividual = false } = {}) {
+  function createPersonnelCountRefresh(refresh, { now = () => Date.now(), cooldown = 5 * 60 * 1e3 } = {}) {
+    let last = -Infinity;
+    return async (shouldStop = () => false) => {
+      if (!refresh || shouldStop() || now() - last < cooldown) return false;
+      last = now();
+      try {
+        await refresh(shouldStop);
+      } catch (e) {
+        throw Object.assign(Error(`Personalbestand nicht aktualisierbar: ${e.message}`), { stopVerification: true });
+      } finally {
+        last = now();
+      }
+      return !shouldStop();
+    };
+  }
+  async function parseWithPersonnelRefresh(doc, station, detailed, refresh, shouldStop = () => false, reread) {
+    try {
+      return parsePersonnelTable(doc, station.personal, detailed);
+    } catch (e) {
+      if (!e.personnelCountMismatch || !refresh || !await refresh(shouldStop)) throw e;
+      try {
+        return parsePersonnelTable(doc, station.personal, detailed);
+      } catch (retry) {
+        if (!retry.personnelCountMismatch || !reread || shouldStop()) throw retry;
+        return parsePersonnelTable(await reread(), station.personal, detailed);
+      }
+    }
+  }
+  async function verifyBuilding(station, loadedVehicles, { vehicleIds = [], shouldStop = () => false, detailed = false, vehicleMeta = {}, forceIndividual = false, refreshPersonnelCounts, retryVehicleCount = true } = {}) {
     if (!idValid(station.id)) throw Error("Ungültige Wachen-ID");
     const id = station.id;
     const list = await get(`/api/v2/buildings/${id}/vehicles`, true);
@@ -2559,7 +2601,10 @@
     await verificationPause();
     const html = await get(`/buildings/${id}/personals`);
     const doc = new DOMParser().parseFromString(html, "text/html");
-    const persons = parsePersonnelTable(doc, station.personal, detailed);
+    const persons = await parseWithPersonnelRefresh(doc, station, detailed, refreshPersonnelCounts, shouldStop, async () => {
+      await verificationPause();
+      return new DOMParser().parseFromString(await get(`/buildings/${id}/personals`), "text/html");
+    });
     const bindings = resolveBuildingBindings(fresh, persons);
     const individual = /* @__PURE__ */ new Map();
     await resolveAmbiguousBindings(bindings, fresh, persons, vehicleIds, async (v) => {
@@ -2571,6 +2616,9 @@
       individual.set(String(v.id), ids);
       return ids;
     }, shouldStop, forceIndividual);
+    if (retryVehicleCount && ![...bindings.values()].some((e) => e.stopVerification) && [...bindings.values()].some((e) => e.personnelCountMismatch) && refreshPersonnelCounts && await refreshPersonnelCounts(shouldStop)) {
+      return verifyBuilding(station, loadedVehicles, { vehicleIds, shouldStop, detailed, vehicleMeta, forceIndividual, refreshPersonnelCounts, retryVehicleCount: false });
+    }
     if (!detailed) return bindings;
     const byName = /* @__PURE__ */ new Map();
     for (const p of persons) {
@@ -2587,6 +2635,22 @@
       if (members.length === result.count && members.every(Boolean)) crew.set(key2, members);
     }
     return { bindings, crew, persons, vehicles: fresh };
+  }
+  function assertRecruitmentOnly(previous, fresh) {
+    const byId2 = new Map(fresh.map((p) => [String(p.id), p]));
+    const oldIds = new Set(previous.map((p) => String(p.id)));
+    const sameTraining = (a, b) => JSON.stringify([...a.trainings].sort()) === JSON.stringify([...b.trainings].sort());
+    if (fresh.length <= previous.length || byId2.size !== fresh.length || oldIds.size !== previous.length || previous.some((p) => {
+      const n = byId2.get(String(p.id));
+      return !n || !sameTraining(p, n) || p.available !== n.available || p.course !== n.course || p.deployed !== n.deployed;
+    }) || fresh.some((p) => !oldIds.has(String(p.id)) && p.bound))
+      throw Error("Personalbestand nicht ausschließlich durch Werbung gewachsen – Wache erneut prüfen");
+    return fresh;
+  }
+  async function readRecruitmentSnapshot(station, previous) {
+    await verificationPause();
+    const html = await get(`/buildings/${station.id}/personals`);
+    return assertRecruitmentOnly(previous, parsePersonnelTable(new DOMParser().parseFromString(html, "text/html"), station.personal, true));
   }
 
   // src/modules/personnel-assignment.js
@@ -2762,7 +2826,7 @@
   }
 
   // src/modules/personnel-planning.js
-  function trainingRules(metaList, fullCrewKey = null) {
+  function trainingRules(metaList, fullCrewKey = null, labelTraining = (key2) => key2) {
     const rules = /* @__PURE__ */ new Map();
     if (fullCrewKey) rules.set(fullCrewKey, { key: fullCrewKey, all: true, min: 0 });
     for (const meta of metaList) {
@@ -2779,7 +2843,7 @@
         if (!department || typeof department !== "object" || Array.isArray(department)) throw Error("Unbekannte Ausbildungsgruppe");
         const entries = [];
         for (const [key2, rule] of Object.entries(department)) {
-          if (!key2 || !rule || typeof rule !== "object" || Object.keys(rule).some((k) => !["all", "min"].includes(k)) || "all" in rule && typeof rule.all !== "boolean" || "min" in rule && (!Number.isSafeInteger(rule.min) || rule.min < 0) || !("min" in rule) && typeof rule.all !== "boolean") throw Error(`Unbekannte Ausbildungsregel: ${key2}`);
+          if (!key2 || !rule || typeof rule !== "object" || Object.keys(rule).some((k) => !["all", "min"].includes(k)) || "all" in rule && typeof rule.all !== "boolean" || "min" in rule && (!Number.isSafeInteger(rule.min) || rule.min < 0) || !("min" in rule) && typeof rule.all !== "boolean") throw Error(`Unbekannte Ausbildungsregel: ${labelTraining(key2)}`);
           entries.push({ key: key2, all: rule.all === true, min: rule.all === true ? rule.min ?? 0 : Math.max(1, rule.min ?? 0) });
         }
         entries.sort((a, b) => a.key.localeCompare(b.key));
@@ -2789,13 +2853,13 @@
       if (!(group ?? []).length && !emptyTrainingTree(meta.schooling)) throw Error("Technische Ausbildungsschlüssel fehlen");
       for (const rule of group ?? []) {
         const prior = rules.get(rule.key) ?? { key: rule.key, all: false, min: 0 };
-        if (prior.min > 0 && rule.min > 0 && !prior.all && !rule.all) throw Error(`Überlappende Anhänger-Mindestquote: ${rule.key} – manuell prüfen`);
+        if (prior.min > 0 && rule.min > 0 && !prior.all && !rule.all) throw Error(`Überlappende Anhänger-Mindestquote: ${labelTraining(rule.key)} – manuell prüfen`);
         rules.set(rule.key, { key: rule.key, all: prior.all || rule.all, min: Math.max(prior.min, rule.min) });
       }
     }
     return [...rules.values()].filter((r) => r.all || r.min > 0);
   }
-  var qualifies = (p, keys) => keys.every((k) => p.trainings.includes(k));
+  var qualifies = (p, keys) => keys.every((k) => (p.planningTrainings ?? p.trainings).includes(k));
   var unique = (a) => [...new Set(a)];
   var byId = (a, b) => String(a.id).localeCompare(String(b.id), "de", { numeric: true });
   function matchSlots(slots, candidates, eligible) {
@@ -2822,11 +2886,22 @@
     for (const slot of slots) visit(slot, /* @__PURE__ */ new Set());
     return assigned;
   }
-  function planBuilding(rows, snapshot, metaByType, prefs, { validateAdditionalTraining = () => "" } = {}) {
+  function planBuilding(rows, snapshot, metaByType, prefs, { validateAdditionalTraining = () => "", labelTraining = (key2) => key2, resolveCourse = () => null } = {}) {
     const { persons, crew, vehicles, bindings } = snapshot;
     const people = persons.map((p) => ({ ...p, id: String(p.id) }));
     if (new Set(people.map((p) => p.id)).size !== people.length || people.some((p) => !Array.isArray(p.trainings) || typeof p.bound !== "string" || typeof p.available !== "boolean")) throw Error("Personaldaten unvollständig");
-    const free = people.filter((p) => !p.bound && p.available).sort((a, b) => a.trainings.length - b.trainings.length || byId(a, b));
+    const courseKeys = /* @__PURE__ */ new Map(), station = rows[0]?.station;
+    const projected = new Map(people.map((p) => {
+      let pendingTraining = null;
+      if (prefs.includeTraining === true && p.course && !p.available) {
+        if (!courseKeys.has(p.course)) courseKeys.set(p.course, resolveCourse(station, p.course));
+        pendingTraining = courseKeys.get(p.course) ?? null;
+      }
+      const planningTrainings = unique([...p.trainings, ...pendingTraining ? [pendingTraining] : []]);
+      return [p.id, { ...p, pendingTraining, planningTrainings }];
+    }));
+    const byAvailability = (a, b) => Number(!a.available) - Number(!b.available);
+    const free = [...projected.values()].filter((p) => !p.bound && (p.available || prefs.includeTraining === true && p.course && p.pendingTraining || prefs.includeDeployed === true && p.deployed === true)).sort((a, b) => byAvailability(a, b) || a.planningTrainings.length - b.planningTrainings.length || byId(a, b));
     const available = new Map(free.map((p) => [p.id, p]));
     const scarcityByKeys = /* @__PURE__ */ new Map();
     const countQualified = (keys) => {
@@ -2834,7 +2909,7 @@
       if (!scarcityByKeys.has(key2)) scarcityByKeys.set(key2, free.filter((p) => qualifies(p, keys)).length);
       return scarcityByKeys.get(key2);
     };
-    const anyOrder = prefs.policy === "any" ? [...free].sort(byId) : free;
+    const anyOrder = prefs.policy === "any" ? [...free].sort((a, b) => byAvailability(a, b) || byId(a, b)) : free;
     const raw = new Map(vehicles.map((v) => [String(v.id), v]));
     const trailers = /* @__PURE__ */ new Map();
     for (const v of vehicles) if (v.tractive_vehicle_id != null && Number(v.tractive_vehicle_id) > 0) {
@@ -2845,7 +2920,7 @@
     const results = [], tasks = [];
     for (const r of rows) {
       const id = String(r.v.id);
-      const current = crew.get(id);
+      const current = crew.get(id)?.map((p) => projected.get(String(p.id)));
       const out = {
         id,
         name: r.v.name,
@@ -2866,7 +2941,7 @@
         const key2 = "disaster_response_technology";
         const expectedTrailer = { "171": "174", "172": "175" }[typeId];
         const knownPair = !!expectedTrailer && (attached.length === 0 || attached.length === 1 && String(attached[0].vehicle_type) === expectedTrailer);
-        const official = trainingRules([meta, ...attached.map((v) => metaByType[v.vehicle_type])], knownPair ? key2 : null);
+        const official = trainingRules([meta, ...attached.map((v) => metaByType[v.vehicle_type])], knownPair ? key2 : null, labelTraining);
         if (tesiFullCrew(typeId)) {
           const known = official.find((rule) => rule.key === key2);
           if (known) known.all = true;
@@ -2893,7 +2968,7 @@
         if (current.length > row.target) {
           if (prefs.removeExcess !== true) throw Error("Überbesetzt – keine automatische Lösung von Bindungen");
           if (row.target < 1) throw Error("Vollständiges Lösen aller Bindungen nicht unterstützt – manuell prüfen");
-          const ordered = current.map((p) => ({ ...p, id: String(p.id) })).sort((a, b) => Number(a.available) - Number(b.available) || b.trainings.length - a.trainings.length || byId(a, b));
+          const ordered = current.map((p) => ({ ...p, id: String(p.id), planningTrainings: p.trainings })).sort((a, b) => Number(a.available) - Number(b.available) || b.trainings.length - a.trainings.length || byId(a, b));
           const keep = new Set(ordered.filter((p) => !p.available).map((p) => p.id));
           if (ordered.some((p) => keep.has(p.id) && !qualifies(p, all))) throw Error("Nicht verfügbares Personal ohne Pflichtausbildung – manuell prüfen");
           const eligible = ordered.filter((p) => qualifies(p, all));
@@ -2918,7 +2993,7 @@
         const existing = matchSlots(roleSlots, current.map((p) => ({ ...p, id: String(p.id) })), (p, s) => qualifies(p, s.keys));
         const required = roleSlots.filter((s) => !existing.has(s));
         if (required.length > remaining) throw Error("Bestehende Besatzung erfüllt Mindestquoten nicht – manuell prüfen (keine automatische Umbesetzung)");
-        const task = { out, remaining, all, rules, required, missing: [], optional: remaining - required.length };
+        const task = { out, remaining, all, rules, required, missing: [], optional: remaining - required.length, future: current.filter((p) => p.pendingTraining && !p.trainings.includes(p.pendingTraining)).length };
         for (const s of required) s.task = task;
         if (all.length) {
           for (let i = 0; i < task.optional; i++) required.push({ keys: all, task });
@@ -2935,17 +3010,18 @@
     slots.sort((a, b) => Number(!!a.customOnly) - Number(!!b.customOnly) || priority(a.task) - priority(b.task) || scarcity.get(a) - scarcity.get(b) || b.keys.length - a.keys.length);
     const selected = matchSlots(slots, free, (p, s) => qualifies(p, s.keys));
     const add = (t, p) => {
-      t.out.assignments.push({ id: p.id, trainings: [...p.trainings] });
+      t.out.assignments.push({ id: p.id, trainings: [...p.trainings], ...p.pendingTraining ? { pendingTraining: p.pendingTraining } : {} });
+      if (p.pendingTraining && !p.trainings.includes(p.pendingTraining)) t.future++;
       available.delete(p.id);
     };
     for (const s of slots) {
       const p = selected.get(s);
       if (p) add(s.task, p);
-      else s.task.missing.push(s.keys.join(" + "));
+      else s.task.missing.push(s.keys.map(labelTraining).join(" + "));
     }
     for (const t of tasks.sort((a, b) => priority(a) - priority(b))) {
       if (!t.missing.length) for (let i = 0; i < t.optional; i++) {
-        const p = !t.rules.length && prefs.policy === "any" ? anyOrder.find((p2) => available.has(p2.id)) : !t.rules.length && prefs.policy === "strict" ? free.find((p2) => available.has(p2.id) && p2.trainings.length === 0) : available.values().next().value;
+        const p = !t.rules.length && prefs.policy === "any" ? anyOrder.find((p2) => available.has(p2.id)) : !t.rules.length && prefs.policy === "strict" ? free.find((p2) => available.has(p2.id) && p2.planningTrainings.length === 0) : available.values().next().value;
         if (!p) break;
         add(t, p);
       }
@@ -2954,6 +3030,7 @@
       const missing2 = /* @__PURE__ */ new Map();
       for (const key2 of t.missing) missing2.set(key2, (missing2.get(key2) ?? 0) + 1);
       t.out.reason = missingSeats ? `${missingSeats} Platz/Plätze offen · ` + (missing2.size ? [...missing2].map(([key2, n]) => `${n}× ${key2} fehlt`).join(" · ") : !t.rules.length && prefs.policy === "strict" ? "Ungeschultes verfügbares Personal fehlt" : "Verfügbares Personal fehlt") : t.out.assignments.length ? "Soll und Ausbildungsregeln nach Plan erfüllt" : "Soll und Ausbildungsregeln erfüllt";
+      if (t.future) t.out.reason += ` · ${t.future} im laufenden Lehrgang (zukünftige Qualifikation)`;
     }
     return results;
   }
@@ -2961,7 +3038,7 @@
   // src/modules/personnel-execution.js
   var validId = (id) => /^\d+$/.test(String(id));
   var sameSet = (a, b) => a.size === b.size && [...a].every((x) => b.has(x));
-  var key = (p) => JSON.stringify([String(p.id), [...p.trainings].sort()]);
+  var key = (p) => JSON.stringify([String(p.id), [...p.trainings].sort(), p.pendingTraining ?? null]);
   var planActionCount = (r) => r.assignments.length + (r.removals?.length ?? 0);
   var executable = (r, allowPartial = false) => (r.status === "complete" || allowPartial === true && r.status === "shortage") && planActionCount(r) > 0;
   function sameApprovedPlan(approved, fresh, allowPartial = false) {
@@ -3031,7 +3108,7 @@
       clearTimeout(timer);
     }
   }
-  function vehicleExecutionIO(vehicleId, persons, caption, csrf, shouldAbort = () => false) {
+  function vehicleExecutionIO(vehicleId, persons, caption, csrf, shouldAbort = () => false, onPersonnelMismatch) {
     if (!validId(vehicleId) || !csrf) throw Error("Fahrzeug-ID oder CSRF-Token fehlt");
     return {
       read: async () => {
@@ -3041,6 +3118,17 @@
         try {
           return inspectAssignmentPage(doc, vehicleId, persons, caption, location.origin);
         } catch (e) {
+          if (e.personnelCountMismatch && onPersonnelMismatch) {
+            try {
+              const updated = await onPersonnelMismatch(persons);
+              if (updated) {
+                persons = updated;
+                return inspectAssignmentPage(doc, vehicleId, persons, caption, location.origin);
+              }
+            } catch (retry) {
+              throw scopedError(retry.message, retry.stopVerification ? "all" : "building");
+            }
+          }
           throw scopedError(e.message, "vehicle");
         }
       },
@@ -3111,7 +3199,7 @@
     qualification: "Ausbildung prüfen"
   };
   var policies = [["strict", "Nur Personal ohne Ausbildung"], ["prefer", "Ohne Ausbildung bevorzugen"], ["any", "Beliebiges Personal"]];
-  function createPersonnelAssignmentViews({ state, pageRows, render, dataRevision = () => 0, fetchSchoolings }) {
+  function createPersonnelAssignmentViews({ state, pageRows, render, dataRevision = () => 0, fetchSchoolings, refreshPersonnelCounts }) {
     let saved = loadAssignmentPreferences();
     let draft = structuredClone(saved);
     let cache = loadVerificationCache(), cacheVersion = 0, checking = false, cancelCheck = false;
@@ -3238,7 +3326,18 @@
       });
       return catalogPromise;
     }
-    const planOptions = (d) => ({ validateAdditionalTraining: (r, extra) => customTrainingError(r.station, d.buildingMeta, catalog, extra) });
+    const planOptions = (d) => ({
+      validateAdditionalTraining: (r, extra) => customTrainingError(r.station, d.buildingMeta, catalog, extra),
+      labelTraining: (key2) => trainingLabel(catalog, key2) ?? key2,
+      resolveCourse: (station, course) => courseKeyForStation(station, d.buildingMeta, catalog, course)
+    });
+    function personnelRefreshForRun() {
+      return createPersonnelCountRefresh(refreshPersonnelCounts && (async (shouldStop) => {
+        const changed = await refreshPersonnelCounts(shouldStop);
+        cacheVersion++;
+        state.writeLog.push(`Personalbestand automatisch aktualisiert: ${fmt(changed)} Wachen mit geändertem Personalbestand`);
+      }));
+    }
     function trainingEditor(t, p) {
       const open = editingTraining === String(t.id);
       const rules = Array.isArray(p.additionalTrainings) ? p.additionalTrainings : [];
@@ -3279,6 +3378,8 @@
         ["skipUntrained", "Fahrzeuge ohne Ausbildungsanforderungen überspringen", "Eigene Ausbildungsquoten sind ausgenommen. Eigene Sollwerte bleiben erhalten. Mögliche Ausbildungsanhänger derselben Wache werden berücksichtigt; die tatsächliche Kopplung wird bei der Planung geprüft."],
         ["skipFull", "Schnellmodus: laut API/Cache volle Fahrzeuge überspringen", "Fahrzeuge mit eigenen Ausbildungsquoten werden trotzdem geprüft. Kann sonst falsch als voll gemeldete Fahrzeuge übersehen. Deaktivieren für eine vollständige Einzelprüfung bei Planung und Zuweisung."],
         ["skipBlocked", "Bei blockierten Fahrzeugen fortfahren", "Lokale Probleme überspringen; bei Server-/Anmeldefehlern wird weiterhin gestoppt."],
+        ["includeTraining", "Personal auf Lehrgängen berücksichtigen", "Auch ungebundene Personen in einem eindeutig erkannten Lehrgang einplanen; laufende Ausbildungen zählen nur als zukünftige Qualifikation."],
+        ["includeDeployed", "Personal im Einsatz berücksichtigen", "Auch ungebundenes Personal im Fahrzeug berücksichtigen; verfügbare Personen werden bevorzugt."],
         ["allowPartial", "Teilbesetzungen zulassen", "Passendes Personal auch bei nicht vollständig erreichbarem Soll ergänzen."],
         ["removeExcess", "Überschüssiges Personal entfernen", "Bestehende Bindungen oberhalb des Solls lösen, sofern Ausbildungsquoten erhalten bleiben. Freie Personen beim nächsten Lauf neu einplanen."]
       ];
@@ -3342,7 +3443,7 @@
                 <td><a href="/vehicles/${encodeURIComponent(r.id)}" target="_blank" rel="noopener">${esc(r.name)}</a></td><td>${esc(r.station ?? "Unbekannt")}</td>
                 <td class="num">${display(r.current)}</td><td class="num">${display(r.target)}</td><td class="num">${r.removals?.length ? "-" + fmt(r.removals.length) : "+" + fmt(r.assignments.length)}</td>
                 <td>${esc({ complete: "Vollständig", shortage: "Personalmangel", blocked: "Blockiert", ignored: "Ignoriert" }[r.status])}<div class="muted">${esc(r.reason)}</div>
-                ${planActionCount(r) ? `<details><summary>${r.removals?.length ? "Zu lösende Bindungen" : "Geplantes Personal"} (${planActionCount(r)})</summary>${(r.removals?.length ? r.removals : r.assignments).map((p) => `<div>${esc(p.id)}: ${esc(p.trainings.map((key2) => trainingLabel(catalog, key2) ?? key2).join(", ") || "Ohne Ausbildung")}</div>`).join("")}</details>` : ""}</td></tr>`).join("") || '<tr><td colspan="6">Noch keine Ergebnisse.</td></tr>')}
+                ${planActionCount(r) ? `<details><summary>${r.removals?.length ? "Zu lösende Bindungen" : "Geplantes Personal"} (${planActionCount(r)})</summary>${(r.removals?.length ? r.removals : r.assignments).map((p) => `<div>${esc(p.id)}: ${esc([...p.trainings.map((key2) => trainingLabel(catalog, key2) ?? key2), ...p.pendingTraining ? ["Im Unterricht: " + (trainingLabel(catalog, p.pendingTraining) ?? p.pendingTraining)] : []].join(", ") || "Ohne Ausbildung")}</div>`).join("")}</details>` : ""}</td></tr>`).join("") || '<tr><td colspan="6">Noch keine Ergebnisse.</td></tr>')}
             <div class="toolbar"><button class="lssstat-bulk-action" id="lssstat-assignment-execute-plan" ${busy() || preview.running || preview.partial || !executableCount || !skipBlocked() && blocked ? "disabled" : ""}>Plan ausführen (${fmt(executableCount)} Änderungen)</button><span class="muted">${saved.allowPartial ? "Teilbesetzungen sind zugelassen." : "Nur vollständig planbare Fahrzeuge."}</span></div>
             <div class="toolbar"><button id="lssstat-assignment-plan-prev" ${previewPage === 0 ? "disabled" : ""}>Zurück</button><span>Seite ${previewPage + 1} / ${pages}</span><button id="lssstat-assignment-plan-next" ${previewPage + 1 >= pages ? "disabled" : ""}>Weiter</button></div></div>`;
     }
@@ -3394,7 +3495,7 @@
     async function runVerification(force, planning = false) {
       if (busy() || checking) return;
       const d = state.data;
-      if (planning && !schoolingLoader.isCurrent() && requiredCatalog() && scopedRows().some((r) => r.status !== "ignored" && hasAdditionalTrainings(saved.types[r.v.typeId]))) {
+      if (planning && !schoolingLoader.isCurrent()) {
         const before = [saved, center, type2, state.search, state.tab];
         await ensureCatalog(true);
         if (busy() || checking || d !== state.data || before.some((v, i) => v !== [saved, center, type2, state.search, state.tab][i])) return;
@@ -3426,6 +3527,7 @@
       state.writing = true;
       state.stopWrite = false;
       const batch = state.batchProgress = { label: planning ? "Personal – Zuweisungsplan" : "Personal – Prüfung", total: groups.size, changed: 0, skipped: 0, errors: 0, phase: "running", startedAt: Date.now(), unit: "Wachen" };
+      const refresh = personnelRefreshForRun();
       let done = 0, resolved = 0, ambiguous = 0, failures = 0, lastError = "", lastRender = 0;
       const report = () => {
         batch.changed = done - failures;
@@ -3446,6 +3548,7 @@
               detailed: planning,
               vehicleMeta: d.vehicleMeta,
               forceIndividual,
+              refreshPersonnelCounts: refresh,
               shouldStop: () => cancelCheck || state.stopWrite || state.data !== d || planning && state.search !== selectedSearch
             });
             if (state.data !== d) break;
@@ -3511,7 +3614,7 @@
     async function executePreview(direct = false) {
       if (busy() || checking || !direct && (!preview || preview.running || preview.partial)) return;
       const d = state.data;
-      if (!schoolingLoader.isCurrent() && requiredCatalog() && scopedRows().some((r) => r.status !== "ignored" && hasAdditionalTrainings(saved.types[r.v.typeId]))) {
+      if (!schoolingLoader.isCurrent()) {
         const before = [saved, center, type2, state.search, state.tab, preview];
         await ensureCatalog(true);
         if (busy() || checking || d !== state.data || before.some((v, i) => v !== [saved, center, type2, state.search, state.tab, preview][i])) return;
@@ -3599,6 +3702,7 @@
       let confirmed = 0, removed = 0, finished = 0, partialFinished = 0, skipped = 0, fatal = "", lastRender = 0;
       let processedBuildings = 0, currentBuilding = "", stage = "", lastCacheSave = Date.now();
       const reservedPeople = /* @__PURE__ */ new Set();
+      const refresh = personnelRefreshForRun();
       const hardStop = () => !sameScope();
       const stop = () => cancelCheck || state.stopWrite || hardStop();
       const renderProgress = () => {
@@ -3640,7 +3744,7 @@
             renderProgress();
           }
           try {
-            snapshot = await verifyBuilding(rows[0].station, d.vehiclesByBuilding.get(buildingId) ?? [], { vehicleIds: rows.map((r) => r.v.id), detailed: true, vehicleMeta: d.vehicleMeta, forceIndividual: saved.skipFull === false, shouldStop: stop });
+            snapshot = await verifyBuilding(rows[0].station, d.vehiclesByBuilding.get(buildingId) ?? [], { vehicleIds: rows.map((r) => r.v.id), detailed: true, vehicleMeta: d.vehicleMeta, forceIndividual: saved.skipFull === false, refreshPersonnelCounts: refresh, shouldStop: stop });
             if (stop()) break;
             if ([...snapshot.bindings.values()].some((e) => e.stopVerification)) throw Object.assign(Error("Server hat Prüfung abgebrochen"), { stopVerification: true });
             const plans = planBuilding(rows, snapshot, d.vehicleMeta, saved, planOptions(d));
@@ -3697,7 +3801,13 @@
             }
             try {
               activeVehicle = r.v.name;
-              const io = vehicleExecutionIO(id, snapshot.persons, r.v.name, csrf, hardStop);
+              const io = vehicleExecutionIO(id, snapshot.persons, r.v.name, csrf, hardStop, async (previous) => {
+                if (r.station.personal === previous.length && !await refresh(hardStop)) return null;
+                if (hardStop()) return null;
+                const persons = await readRecruitmentSnapshot(r.station, previous);
+                snapshot.persons = persons;
+                return persons;
+              });
               const result = await executeVehiclePlan(p, snapshot.crew.get(id), io, {
                 shouldStop: stop,
                 shouldAbort: hardStop,
@@ -3706,7 +3816,8 @@
                   confirmed++;
                   if (wasRemoved) removed++;
                   cacheCount(r, count);
-                  log(`${r.v.name} #${id}: Personal ${personId} ${wasRemoved ? "gelöst" : "zugewiesen"} (${count}/${p.target})`, id);
+                  const pending = p.assignments.find((a) => String(a.id) === String(personId))?.pendingTraining;
+                  log(`${r.v.name} #${id}: Personal ${personId} ${wasRemoved ? "gelöst" : "zugewiesen"} (${count}/${p.target})${pending ? " · Im Unterricht: " + (trainingLabel(catalog, pending) ?? pending) : ""}`, id);
                   progress();
                   renderProgress();
                 },
@@ -8899,6 +9010,34 @@ ${p.ready.length ? "" : "disabled"}
         vehicle(id).assignment = assignment;
         revision++;
       },
+      // Aktualisiert den vollständigen Personalbestand atomar, ohne das
+      // Datenobjekt (und damit einen laufenden Zuweisungsplan) auszutauschen.
+      refreshPersonnelCounts(buildings) {
+        if (!Array.isArray(buildings) || !data) throw Error("Gebäudeliste fehlt");
+        const records = /* @__PURE__ */ new Map();
+        for (const b of buildings) {
+          const id = String(b?.id ?? "");
+          if (!/^[1-9]\d*$/.test(id) || records.has(id)) throw Error("Gebäudeliste nicht eindeutig");
+          records.set(id, b);
+        }
+        const updates = [];
+        for (const st of data.stations) {
+          const b = records.get(st.id);
+          if (!b || String(b.building_type) !== st.typeId) throw Error("Gebäudebestand hat sich geändert (Daten neu laden)");
+          if (b.personal_count == null && !st.personal) continue;
+          const count = b.personal_count;
+          if (!Number.isSafeInteger(count) || count < 0) throw Error("Personalbestand nicht eindeutig");
+          const part = data.familyByKey.get(st.familyKey)?.[st.small ? "small" : "normal"];
+          if (!part) throw Error("Gebäudeindex nicht eindeutig");
+          if (count !== st.personal) updates.push({ st, part, count });
+        }
+        for (const { st, part, count } of updates) {
+          part.personal += count - st.personal;
+          st.personal = count;
+        }
+        if (updates.length) revision++;
+        return updates.length;
+      },
       updatePersonnel(id, confirmed) {
         const local = building(id);
         if (confirmed.personal_count_target != null && Number.isFinite(
@@ -9036,7 +9175,22 @@ ${p.ready.length ? "" : "disabled"}
     };
     const personnelManager = management?.createPersonnelManager({ state, dataStore, actionManager, render, progress, scrollToTop });
     const { personnelView, bindPersonnel } = management?.createPersonnelViews({ state, actionManager, personnelManager, pageRows, render }) ?? {};
-    const { personnelAssignmentView, bindPersonnelAssignment } = management?.createPersonnelAssignmentViews({ state, pageRows, render, dataRevision: () => dataStore.revision }) ?? {};
+    const { personnelAssignmentView, bindPersonnelAssignment } = management?.createPersonnelAssignmentViews({
+      state,
+      pageRows,
+      render,
+      dataRevision: () => dataStore.revision,
+      refreshPersonnelCounts: async (shouldStop = () => false) => {
+        const before = dataStore.data;
+        const controller = new AbortController();
+        const buildings = await allPages("buildings", controller.signal, () => {
+          if (shouldStop()) controller.abort();
+        });
+        if (shouldStop()) throw Error("Abgebrochen");
+        if (dataStore.data !== before) throw Error("Datenbestand geändert");
+        return dataStore.refreshPersonnelCounts(buildings);
+      }
+    }) ?? {};
     const { purchaseView, bindPurchase } = management?.createPurchaseViews?.({ state, dataStore, actionManager, pageRows, render }) ?? {};
     const { expansionView, bindExpansion } = management?.createExpansionViews?.({ state, dataStore, actionManager, pageRows, render }) ?? {};
     const { extensionBuildView, bindExtensionBuild } = management?.createExtensionBuildViews?.({ state, dataStore, actionManager, pageRows, render }) ?? {};

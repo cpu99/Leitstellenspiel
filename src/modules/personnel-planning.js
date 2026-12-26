@@ -8,7 +8,7 @@ import { assignmentRow, emptyTrainingTree, definitelyNoTraining, tesiFullCrew } 
 // mit getrennten Personen belegt. Ein benannter Lehrgang mit min:0
 // bleibt relevant (z.B. Dekon-P); wie im bisherigen Personalzuweiser
 // wird dafür mindestens eine qualifizierte Person eingeplant.
-export function trainingRules(metaList, fullCrewKey = null) {
+export function trainingRules(metaList, fullCrewKey = null, labelTraining=key=>key) {
     const rules = new Map();
     // Only documented TeSi combinations pass this policy. The same qualified
     // crew serves the tractor and trailer; preserve every actual minimum.
@@ -30,7 +30,7 @@ export function trainingRules(metaList, fullCrewKey = null) {
                 if (!key || !rule || typeof rule !== 'object' || Object.keys(rule).some(k => !['all','min'].includes(k)) ||
                     ('all' in rule && typeof rule.all !== 'boolean') ||
                     ('min' in rule && (!Number.isSafeInteger(rule.min) || rule.min < 0)) ||
-                    (!('min' in rule) && typeof rule.all !== 'boolean')) throw Error(`Unbekannte Ausbildungsregel: ${key}`);
+                    (!('min' in rule) && typeof rule.all !== 'boolean')) throw Error(`Unbekannte Ausbildungsregel: ${labelTraining(key)}`);
                 entries.push({key,all:rule.all === true,min:rule.all === true ? rule.min ?? 0 : Math.max(1,rule.min ?? 0)});
             }
             entries.sort((a,b)=>a.key.localeCompare(b.key));
@@ -42,14 +42,14 @@ export function trainingRules(metaList, fullCrewKey = null) {
             const prior = rules.get(rule.key) ?? {key:rule.key, all:false, min:0};
             // Ob gleichartige Mindestquoten bei mehreren gekoppelten Einheiten
             // additiv gelten, ist noch nicht bestätigt. Keine Schätzung.
-            if (prior.min > 0 && rule.min > 0 && !prior.all && !rule.all) throw Error(`Überlappende Anhänger-Mindestquote: ${rule.key} – manuell prüfen`);
+            if (prior.min > 0 && rule.min > 0 && !prior.all && !rule.all) throw Error(`Überlappende Anhänger-Mindestquote: ${labelTraining(rule.key)} – manuell prüfen`);
             rules.set(rule.key,{key:rule.key,all:prior.all || rule.all,min:Math.max(prior.min,rule.min)});
         }
     }
     return [...rules.values()].filter(r => r.all || r.min > 0);
 }
 
-const qualifies = (p, keys) => keys.every(k => p.trainings.includes(k));
+const qualifies = (p, keys) => keys.every(k => (p.planningTrainings??p.trainings).includes(k));
 const unique = a => [...new Set(a)];
 const byId = (a,b) => String(a.id).localeCompare(String(b.id), 'de', {numeric:true});
 // Augmentierende Pfade: eine Person je Slot; frühere Slots behalten Vorrang.
@@ -81,12 +81,27 @@ function matchSlots(slots, candidates, eligible) {
 // rows sind bereits durch Leitstelle, Typ und Suche eingeschränkt. Personen
 // außerhalb dieses Filters bleiben gebunden; freie Personen werden nur einmal
 // innerhalb der gesamten Wache vergeben.
-export function planBuilding(rows, snapshot, metaByType, prefs, {validateAdditionalTraining=()=>''}={}) {
+export function planBuilding(rows, snapshot, metaByType, prefs, {validateAdditionalTraining=()=>'', labelTraining=key=>key, resolveCourse=()=>null}={}) {
     const {persons, crew, vehicles, bindings} = snapshot;
     const people = persons.map(p => ({...p,id:String(p.id)}));
     if (new Set(people.map(p=>p.id)).size !== people.length || people.some(p=>
         !Array.isArray(p.trainings) || typeof p.bound !== 'string' || typeof p.available !== 'boolean')) throw Error('Personaldaten unvollständig');
-    const free = people.filter(p => !p.bound && p.available).sort((a,b)=>a.trainings.length-b.trainings.length || byId(a,b));
+    const courseKeys = new Map(), station = rows[0]?.station;
+    const projected = new Map(people.map(p=>{
+        let pendingTraining=null;
+        if(prefs.includeTraining===true && p.course && !p.available) {
+            if(!courseKeys.has(p.course))courseKeys.set(p.course,resolveCourse(station,p.course));
+            pendingTraining=courseKeys.get(p.course)??null;
+        }
+        // Unbekannte laufende Lehrgänge nicht zu erratener Qualifikation machen.
+        const planningTrainings=unique([...p.trainings,...(pendingTraining?[pendingTraining]:[])]);
+        return [p.id,{...p,pendingTraining,planningTrainings}];
+    }));
+    const byAvailability=(a,b)=>Number(!a.available)-Number(!b.available);
+    const free = [...projected.values()].filter(p => !p.bound && (p.available ||
+        (prefs.includeTraining===true && p.course && p.pendingTraining) ||
+        (prefs.includeDeployed===true && p.deployed===true)))
+        .sort((a,b)=>byAvailability(a,b)||a.planningTrainings.length-b.planningTrainings.length||byId(a,b));
     const available = new Map(free.map(p=>[p.id,p]));
     const scarcityByKeys = new Map();
     const countQualified = keys => {
@@ -94,7 +109,7 @@ export function planBuilding(rows, snapshot, metaByType, prefs, {validateAdditio
         if(!scarcityByKeys.has(key)) scarcityByKeys.set(key,free.filter(p=>qualifies(p,keys)).length);
         return scarcityByKeys.get(key);
     };
-    const anyOrder = prefs.policy==='any' ? [...free].sort(byId) : free;
+    const anyOrder = prefs.policy==='any' ? [...free].sort((a,b)=>byAvailability(a,b)||byId(a,b)) : free;
     const raw = new Map(vehicles.map(v=>[String(v.id),v]));
     const trailers = new Map();
     for (const v of vehicles) if (v.tractive_vehicle_id != null && Number(v.tractive_vehicle_id)>0) {
@@ -105,7 +120,7 @@ export function planBuilding(rows, snapshot, metaByType, prefs, {validateAdditio
     const results = [], tasks = [];
     for (const r of rows) {
         const id = String(r.v.id);
-        const current = crew.get(id);
+        const current = crew.get(id)?.map(p=>projected.get(String(p.id)));
         const out = {id, name:r.v.name, type:r.v.type, station:r.station?.name, current:current?.length ?? null,
             target:r.target, assignments:[], status:'blocked', reason:''};
         results.push(out);
@@ -122,7 +137,7 @@ export function planBuilding(rows, snapshot, metaByType, prefs, {validateAdditio
             const expectedTrailer=({'171':'174','172':'175'})[typeId];
             const knownPair=!!expectedTrailer && (attached.length===0 ||
                 (attached.length===1 && String(attached[0].vehicle_type)===expectedTrailer));
-            const official=trainingRules([meta,...attached.map(v=>metaByType[v.vehicle_type])],knownPair?key:null);
+            const official=trainingRules([meta,...attached.map(v=>metaByType[v.vehicle_type])],knownPair?key:null,labelTraining);
             // Retain the existing MTW TeSi full-crew policy; also enforce it
             // for the two tractors when metadata reports only a minimum.
             if (tesiFullCrew(typeId)) {
@@ -151,7 +166,7 @@ export function planBuilding(rows, snapshot, metaByType, prefs, {validateAdditio
                 if (row.target<1) throw Error('Vollständiges Lösen aller Bindungen nicht unterstützt – manuell prüfen');
                 // Erst alle nicht entfernbaren und alle für Pflichtquoten benötigten Personen sichern.
                 // Eine Person je Mindestquoten-Slot, wie bei der Zuweisung.
-                const ordered = current.map(p=>({...p,id:String(p.id)})).sort((a,b)=>
+                const ordered = current.map(p=>({...p,id:String(p.id),planningTrainings:p.trainings})).sort((a,b)=>
                     Number(a.available)-Number(b.available) || b.trainings.length-a.trainings.length || byId(a,b));
                 const keep = new Set(ordered.filter(p=>!p.available).map(p=>p.id));
                 if (ordered.some(p=>keep.has(p.id)&&!qualifies(p,all))) throw Error('Nicht verfügbares Personal ohne Pflichtausbildung – manuell prüfen');
@@ -177,7 +192,7 @@ export function planBuilding(rows, snapshot, metaByType, prefs, {validateAdditio
             const existing = matchSlots(roleSlots,current.map(p=>({...p,id:String(p.id)})),(p,s)=>qualifies(p,s.keys));
             const required = roleSlots.filter(s=>!existing.has(s));
             if (required.length>remaining) throw Error('Bestehende Besatzung erfüllt Mindestquoten nicht – manuell prüfen (keine automatische Umbesetzung)');
-            const task = {out,remaining,all,rules,required,missing:[], optional:remaining-required.length};
+            const task = {out,remaining,all,rules,required,missing:[], optional:remaining-required.length, future:current.filter(p=>p.pendingTraining&&!p.trainings.includes(p.pendingTraining)).length};
             for (const s of required) s.task=task;
             // all:true verlangt auch für jeden übrigen Sitz diese Schlüssel.
             if (all.length) {
@@ -192,10 +207,14 @@ export function planBuilding(rows, snapshot, metaByType, prefs, {validateAdditio
     const scarcity = new Map(slots.map(s=>[s,countQualified(s.keys)]));
     slots.sort((a,b)=>Number(!!a.customOnly)-Number(!!b.customOnly)||priority(a.task)-priority(b.task)||scarcity.get(a)-scarcity.get(b)||b.keys.length-a.keys.length);
     const selected = matchSlots(slots,free,(p,s)=>qualifies(p,s.keys));
-    const add = (t,p) => {t.out.assignments.push({id:p.id,trainings:[...p.trainings]}); available.delete(p.id);};
+    const add = (t,p) => {
+        t.out.assignments.push({id:p.id,trainings:[...p.trainings],...(p.pendingTraining?{pendingTraining:p.pendingTraining}:{})});
+        if(p.pendingTraining&&!p.trainings.includes(p.pendingTraining))t.future++;
+        available.delete(p.id);
+    };
     for (const s of slots) {
         const p=selected.get(s);
-        if (p) add(s.task,p); else s.task.missing.push(s.keys.join(' + '));
+        if (p) add(s.task,p); else s.task.missing.push(s.keys.map(labelTraining).join(' + '));
     }
     // Erst Pflichtqualifikationen aller ausgewählten Fahrzeuge, dann Restplätze.
     for (const t of tasks.sort((a,b)=>priority(a)-priority(b))) {
@@ -203,7 +222,7 @@ export function planBuilding(rows, snapshot, metaByType, prefs, {validateAdditio
             const p = !t.rules.length && prefs.policy==='any'
                 ? anyOrder.find(p=>available.has(p.id))
                 : !t.rules.length && prefs.policy==='strict'
-                    ? free.find(p=>available.has(p.id)&&p.trainings.length===0)
+                    ? free.find(p=>available.has(p.id)&&p.planningTrainings.length===0)
                     : available.values().next().value;
             if (!p) break;
             add(t,p);
@@ -215,6 +234,7 @@ export function planBuilding(rows, snapshot, metaByType, prefs, {validateAdditio
         t.out.reason=missingSeats ? `${missingSeats} Platz/Plätze offen · ` + (missing.size ? [...missing].map(([key,n])=>`${n}× ${key} fehlt`).join(' · ') :
             !t.rules.length&&prefs.policy==='strict'?'Ungeschultes verfügbares Personal fehlt':'Verfügbares Personal fehlt') :
             t.out.assignments.length?'Soll und Ausbildungsregeln nach Plan erfüllt':'Soll und Ausbildungsregeln erfüllt';
+        if(t.future)t.out.reason+=` · ${t.future} im laufenden Lehrgang (zukünftige Qualifikation)`;
     }
     return results;
 }
